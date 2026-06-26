@@ -1,6 +1,8 @@
 #include "Characters/PlayerCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -14,6 +16,8 @@
 #include "InputMappingContext.h"
 #include "Interface/InteractInterface.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogPlayerCharacter, Log, All);
+
 namespace
 {
 	constexpr int32 InteractPromptMessageKey = 1001;
@@ -24,8 +28,15 @@ APlayerCharacter::APlayerCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
+	CameraRoot = CreateDefaultSubobject<USceneComponent>(TEXT("CameraRoot"));
+	CameraRoot->SetupAttachment(GetCapsuleComponent());
+	CameraRoot->SetRelativeLocation(FVector(0.0f, 0.0f, 160.0f));
+	CameraRoot->SetRelativeRotation(FRotator::ZeroRotator);
+
 	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
-	FirstPersonCamera->SetupAttachment(GetMesh());
+	FirstPersonCamera->SetupAttachment(CameraRoot);
+	FirstPersonCamera->SetRelativeLocation(FVector::ZeroVector);
+	FirstPersonCamera->SetRelativeRotation(FRotator::ZeroRotator);
 	FirstPersonCamera->bUsePawnControlRotation = true;
 
 	bUseControllerRotationYaw = false;
@@ -54,6 +65,11 @@ void APlayerCharacter::BeginPlay()
 		}
 	}
 
+	if (IsLocallyControlled())
+	{
+		HideFirstPersonBodyParts();
+	}
+
 	CacheWalkSpeed();
 	ApplyViewRotation();
 }
@@ -62,6 +78,12 @@ void APlayerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	if (ClampViewToCurrentLimits())
+	{
+		ApplyViewRotation();
+	}
+
+	SmoothBodyToViewYaw(DeltaTime);
 	TraceForInteractable();
 	ShowInteractPrompt();
 }
@@ -71,6 +93,7 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
 	bool bBoundRunAction = false;
+	bool bBoundJumpAction = false;
 	bool bBoundInteractAction = false;
 
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
@@ -95,6 +118,14 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 			bBoundRunAction = true;
 		}
 
+		if (JumpAction)
+		{
+			EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &APlayerCharacter::StartJump);
+			EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Completed, this, &APlayerCharacter::StopJump);
+			EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Canceled, this, &APlayerCharacter::StopJump);
+			bBoundJumpAction = true;
+		}
+
 		if (InteractAction)
 		{
 			EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacter::TryInteract);
@@ -106,6 +137,12 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 	{
 		PlayerInputComponent->BindKey(EKeys::LeftShift, IE_Pressed, this, &APlayerCharacter::StartRun);
 		PlayerInputComponent->BindKey(EKeys::LeftShift, IE_Released, this, &APlayerCharacter::StopRun);
+	}
+
+	if (!bBoundJumpAction)
+	{
+		PlayerInputComponent->BindKey(EKeys::SpaceBar, IE_Pressed, this, &APlayerCharacter::StartJump);
+		PlayerInputComponent->BindKey(EKeys::SpaceBar, IE_Released, this, &APlayerCharacter::StopJump);
 	}
 
 	if (!bBoundInteractAction)
@@ -125,10 +162,10 @@ void APlayerCharacter::Move(const FInputActionValue& Value)
 	}
 
 	bHasMoveInput = true;
-	SyncBodyToViewYaw();
 
-	AddMovementInput(GetActorForwardVector(), MoveVector.Y);
-	AddMovementInput(GetActorRightVector(), MoveVector.X);
+	const FRotator ViewYawRotation(0.0f, GetControlRotation().Yaw, 0.0f);
+	AddMovementInput(ViewYawRotation.Vector(), MoveVector.Y);
+	AddMovementInput(FRotationMatrix(ViewYawRotation).GetUnitAxis(EAxis::Y), MoveVector.X);
 }
 
 void APlayerCharacter::StopMove(const FInputActionValue& Value)
@@ -140,39 +177,10 @@ void APlayerCharacter::Look(const FInputActionValue& Value)
 {
 	const FVector2D LookVector = Value.Get<FVector2D>() * MouseSensitivity;
 
-	ViewPitch = FMath::Clamp(ViewPitch + LookVector.Y, MaxPitchDown, MaxPitchUp);
-
-	FRotator ActorRotation = GetActorRotation();
-	ActorRotation.Pitch = 0.0f;
-	ActorRotation.Roll = 0.0f;
-
-	if (bHasMoveInput)
-	{
-		ActorRotation.Yaw += LookVector.X;
-		SetActorRotation(ActorRotation);
-		ViewYawOffset = 0.0f;
-		ApplyViewRotation();
-		return;
-	}
-
-	const float YawLimit = FMath::Abs(MaxYawOffset);
+	ViewPitch += LookVector.Y;
 	ViewYawOffset += LookVector.X;
 
-	if (ViewYawOffset > YawLimit)
-	{
-		const float ExcessYaw = ViewYawOffset - YawLimit;
-		ActorRotation.Yaw += ExcessYaw;
-		ViewYawOffset = YawLimit;
-		SetActorRotation(ActorRotation);
-	}
-	else if (ViewYawOffset < -YawLimit)
-	{
-		const float ExcessYaw = ViewYawOffset + YawLimit;
-		ActorRotation.Yaw += ExcessYaw;
-		ViewYawOffset = -YawLimit;
-		SetActorRotation(ActorRotation);
-	}
-
+	ClampViewToCurrentLimits();
 	ApplyViewRotation();
 }
 
@@ -217,19 +225,96 @@ void APlayerCharacter::StopRun()
 	bIsRunning = false;
 }
 
-void APlayerCharacter::SyncBodyToViewYaw()
+void APlayerCharacter::StartJump()
 {
-	if (FMath::IsNearlyZero(ViewYawOffset))
+	Jump();
+}
+
+void APlayerCharacter::StopJump()
+{
+	StopJumping();
+}
+
+bool APlayerCharacter::ShouldUseAirborneViewLimits() const
+{
+	const UCharacterMovementComponent* MovementComponent = GetCharacterMovement();
+	return bPressedJump || (MovementComponent && MovementComponent->IsFalling());
+}
+
+float APlayerCharacter::GetCurrentMaxPitchDown() const
+{
+	return ShouldUseAirborneViewLimits() ? AirborneMaxPitchDown : MaxPitchDown;
+}
+
+float APlayerCharacter::GetCurrentMaxYawOffset() const
+{
+	return ShouldUseAirborneViewLimits() ? AirborneMaxYawOffset : MaxYawOffset;
+}
+
+float APlayerCharacter::GetCurrentBodyYawFollowSpeed() const
+{
+	return ShouldUseAirborneViewLimits() ? AirborneBodyYawFollowSpeed : BodyYawFollowSpeed;
+}
+
+bool APlayerCharacter::ClampViewToCurrentLimits()
+{
+	bool bChangedView = false;
+
+	const float ClampedPitch = FMath::Clamp(ViewPitch, GetCurrentMaxPitchDown(), MaxPitchUp);
+	if (!FMath::IsNearlyEqual(ViewPitch, ClampedPitch))
+	{
+		ViewPitch = ClampedPitch;
+		bChangedView = true;
+	}
+
+	const float YawLimit = FMath::Abs(GetCurrentMaxYawOffset());
+	FRotator ActorRotation = GetActorRotation();
+	ActorRotation.Pitch = 0.0f;
+	ActorRotation.Roll = 0.0f;
+
+	if (ViewYawOffset > YawLimit)
+	{
+		const float ExcessYaw = ViewYawOffset - YawLimit;
+		ActorRotation.Yaw += ExcessYaw;
+		ViewYawOffset = YawLimit;
+		SetActorRotation(ActorRotation);
+		bChangedView = true;
+	}
+	else if (ViewYawOffset < -YawLimit)
+	{
+		const float ExcessYaw = ViewYawOffset + YawLimit;
+		ActorRotation.Yaw += ExcessYaw;
+		ViewYawOffset = -YawLimit;
+		SetActorRotation(ActorRotation);
+		bChangedView = true;
+	}
+
+	return bChangedView;
+}
+
+void APlayerCharacter::SmoothBodyToViewYaw(float DeltaTime)
+{
+	const float CurrentBodyYawFollowSpeed = GetCurrentBodyYawFollowSpeed();
+	if (!bHasMoveInput || FMath::IsNearlyZero(ViewYawOffset) || CurrentBodyYawFollowSpeed <= 0.0f)
 	{
 		return;
 	}
 
+	const float MaxYawStep = CurrentBodyYawFollowSpeed * DeltaTime;
+	const float YawStep = FMath::Clamp(ViewYawOffset, -MaxYawStep, MaxYawStep);
+
 	FRotator ActorRotation = GetActorRotation();
 	ActorRotation.Pitch = 0.0f;
-	ActorRotation.Yaw += ViewYawOffset;
+	ActorRotation.Yaw += YawStep;
 	ActorRotation.Roll = 0.0f;
 	SetActorRotation(ActorRotation);
-	ViewYawOffset = 0.0f;
+
+	ViewYawOffset -= YawStep;
+	if (FMath::IsNearlyZero(ViewYawOffset, 0.1f))
+	{
+		ViewYawOffset = 0.0f;
+	}
+
 	ApplyViewRotation();
 }
 
@@ -242,6 +327,39 @@ void APlayerCharacter::ApplyViewRotation()
 
 	const float ActorYaw = GetActorRotation().Yaw;
 	Controller->SetControlRotation(FRotator(ViewPitch, ActorYaw + ViewYawOffset, 0.0f));
+}
+
+void APlayerCharacter::HideFirstPersonBodyParts()
+{
+	USkeletalMeshComponent* CharacterMesh = GetMesh();
+	if (!CharacterMesh)
+	{
+		UE_LOG(LogPlayerCharacter, Warning, TEXT("PlayerCharacter could not hide first-person body parts because GetMesh() returned null."));
+		return;
+	}
+
+	const auto HideFirstExistingBone = [CharacterMesh](TConstArrayView<FName> BoneNames) -> bool
+	{
+		for (const FName BoneName : BoneNames)
+		{
+			if (CharacterMesh->GetBoneIndex(BoneName) == INDEX_NONE)
+			{
+				UE_LOG(LogPlayerCharacter, Warning, TEXT("PlayerCharacter first-person hide bone '%s' was not found on mesh '%s'."), *BoneName.ToString(), *GetNameSafe(CharacterMesh));
+				continue;
+			}
+
+			CharacterMesh->HideBoneByName(BoneName, EPhysBodyOp::PBO_None);
+			return true;
+		}
+
+		return false;
+	};
+
+	const FName HeadBoneCandidates[] = { TEXT("head"), TEXT("Head"), TEXT("head_01") };
+	HideFirstExistingBone(HeadBoneCandidates);
+
+	const FName NeckBoneCandidates[] = { TEXT("neck"), TEXT("neck_01") };
+	HideFirstExistingBone(NeckBoneCandidates);
 }
 
 void APlayerCharacter::TraceForInteractable()

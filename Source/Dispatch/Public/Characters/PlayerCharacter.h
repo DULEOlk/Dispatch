@@ -5,6 +5,7 @@
 #include "PlayerCharacter.generated.h"
 
 class UCameraComponent;
+class USceneComponent;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
@@ -19,6 +20,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+	USceneComponent* CameraRoot;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	UCameraComponent* FirstPersonCamera;
@@ -38,6 +42,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	UInputAction* RunAction;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	UInputAction* JumpAction;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "0.0"))
 	float RunSpeed = 600.0f;
 
@@ -56,11 +63,23 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "View")
 	float MaxPitchDown = -70.0f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "View|Airborne")
+	float AirborneMaxPitchDown = -25.0f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "View")
 	float MaxYawOffset = 80.0f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "View|Airborne", meta = (ClampMin = "0.0"))
+	float AirborneMaxYawOffset = 15.0f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "View")
 	float MouseSensitivity = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "View", meta = (ClampMin = "0.0"))
+	float BodyYawFollowSpeed = 540.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "View|Airborne", meta = (ClampMin = "0.0"))
+	float AirborneBodyYawFollowSpeed = 1600.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
 	float InteractionTraceDistance = 300.0f;
@@ -73,9 +92,12 @@ protected:
 
 	void Move(const FInputActionValue& Value);
 	void StopMove(const FInputActionValue& Value);
-	void Look(const FInputActionValue& Value);
 	void CacheWalkSpeed();
-	void SyncBodyToViewYaw();
+	bool ShouldUseAirborneViewLimits() const;
+	float GetCurrentMaxPitchDown() const;
+	float GetCurrentMaxYawOffset() const;
+	float GetCurrentBodyYawFollowSpeed() const;
+	void SmoothBodyToViewYaw(float DeltaTime);
 	void ApplyViewRotation();
 	void TraceForInteractable();
 	void SetCurrentInteractable(AActor* NewInteractableActor);
@@ -83,9 +105,14 @@ protected:
 	void TryInteract();
 
 public:
+	void Look(const FInputActionValue& Value);
+	bool ClampViewToCurrentLimits();
+
 	virtual void Tick(float DeltaTime) override;
 
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+	void HideFirstPersonBodyParts();
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	AActor* GetCurrentInteractableActor() const;
@@ -95,4 +122,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Movement")
 	void StopRun();
+
+	UFUNCTION(BlueprintCallable, Category = "Movement")
+	void StartJump();
+
+	UFUNCTION(BlueprintCallable, Category = "Movement")
+	void StopJump();
 };
