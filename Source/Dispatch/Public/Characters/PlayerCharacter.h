@@ -82,6 +82,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "View|Airborne", meta = (ClampMin = "0.0"))
 	float AirborneBodyYawFollowSpeed = 1600.0f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "View|Teleport", meta = (ClampMin = "0.0"))
+	float TeleportViewBlendDuration = 0.3f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
 	float InteractionTraceDistance = 300.0f;
 
@@ -91,6 +94,10 @@ protected:
 	bool bHasMoveInput = false;
 	bool bIsRunning = false;
 	bool bCurrentInteractableFromOverlap = false;
+	bool bTeleportViewBlendActive = false;
+	float TeleportViewBlendElapsed = 0.0f;
+	FRotator TeleportViewBlendStartRotation = FRotator::ZeroRotator;
+	FRotator TeleportViewBlendTargetRotation = FRotator::ZeroRotator;
 
 	void Move(const FInputActionValue& Value);
 	void StopMove(const FInputActionValue& Value);
@@ -101,6 +108,8 @@ protected:
 	float GetCurrentBodyYawFollowSpeed() const;
 	void SmoothBodyToViewYaw(float DeltaTime);
 	void ApplyViewRotation();
+	void SetViewRotationFromWorldRotation(const FRotator& WorldRotation);
+	void UpdateTeleportViewBlend(float DeltaTime);
 	void TraceForInteractable();
 	void SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable);
 	void ShowInteractPrompt() const;
@@ -115,6 +124,9 @@ public:
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 
 	void HideFirstPersonBodyParts();
+
+	UFUNCTION(BlueprintCallable, Category = "View|Teleport")
+	void BeginTeleportViewBlend(const FRotator& TargetViewRotation);
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	void SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable);

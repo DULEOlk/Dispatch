@@ -44,7 +44,13 @@ void ADoorTeleportActor::Interact(AActor* Interactor)
 
 	if (IsValid(TargetActor))
 	{
-		Interactor->TeleportTo(TargetActor->GetActorLocation(), TargetActor->GetActorRotation(), false, true);
+		const FRotator TargetRotation = TargetActor->GetActorRotation();
+		Interactor->TeleportTo(TargetActor->GetActorLocation(), TargetRotation, false, true);
+
+		if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(Interactor))
+		{
+			PlayerCharacter->BeginTeleportViewBlend(TargetRotation);
+		}
 		return;
 	}
 
