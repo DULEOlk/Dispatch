@@ -78,12 +78,20 @@ void APlayerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	if (ClampViewToCurrentLimits())
+	if (bTeleportViewBlendActive)
 	{
-		ApplyViewRotation();
+		UpdateTeleportViewBlend(DeltaTime);
+	}
+	else
+	{
+		if (ClampViewToCurrentLimits())
+		{
+			ApplyViewRotation();
+		}
+
+		SmoothBodyToViewYaw(DeltaTime);
 	}
 
-	SmoothBodyToViewYaw(DeltaTime);
 	TraceForInteractable();
 	ShowInteractPrompt();
 }
@@ -170,6 +178,8 @@ void APlayerCharacter::StopMove(const FInputActionValue& Value)
 
 void APlayerCharacter::Look(const FInputActionValue& Value)
 {
+	bTeleportViewBlendActive = false;
+
 	const FVector2D LookVector = Value.Get<FVector2D>() * MouseSensitivity;
 
 	ViewPitch += LookVector.Y;
@@ -322,6 +332,54 @@ void APlayerCharacter::ApplyViewRotation()
 
 	const float ActorYaw = GetActorRotation().Yaw;
 	Controller->SetControlRotation(FRotator(ViewPitch, ActorYaw + ViewYawOffset, 0.0f));
+}
+
+void APlayerCharacter::SetViewRotationFromWorldRotation(const FRotator& WorldRotation)
+{
+	const FRotator NormalizedWorldRotation = WorldRotation.GetNormalized();
+	const float ActorYaw = GetActorRotation().Yaw;
+
+	ViewPitch = FMath::ClampAngle(NormalizedWorldRotation.Pitch, GetCurrentMaxPitchDown(), MaxPitchUp);
+	ViewYawOffset = FMath::FindDeltaAngleDegrees(ActorYaw, NormalizedWorldRotation.Yaw);
+	ApplyViewRotation();
+}
+
+void APlayerCharacter::BeginTeleportViewBlend(const FRotator& TargetViewRotation)
+{
+	const FRotator CurrentViewRotation = Controller ? Controller->GetControlRotation() : GetActorRotation();
+	TeleportViewBlendStartRotation = CurrentViewRotation.GetNormalized();
+	TeleportViewBlendTargetRotation = TargetViewRotation.GetNormalized();
+	TeleportViewBlendTargetRotation.Roll = 0.0f;
+	TeleportViewBlendElapsed = 0.0f;
+	bTeleportViewBlendActive = TeleportViewBlendDuration > 0.0f;
+
+	if (!bTeleportViewBlendActive)
+	{
+		SetViewRotationFromWorldRotation(TeleportViewBlendTargetRotation);
+		ViewYawOffset = 0.0f;
+		ApplyViewRotation();
+		return;
+	}
+
+	SetViewRotationFromWorldRotation(TeleportViewBlendStartRotation);
+}
+
+void APlayerCharacter::UpdateTeleportViewBlend(float DeltaTime)
+{
+	TeleportViewBlendElapsed += DeltaTime;
+	const float Alpha = FMath::Clamp(TeleportViewBlendElapsed / TeleportViewBlendDuration, 0.0f, 1.0f);
+	const float SmoothAlpha = FMath::InterpEaseInOut(0.0f, 1.0f, Alpha, 2.0f);
+	const FQuat BlendedViewQuat = FQuat::Slerp(TeleportViewBlendStartRotation.Quaternion(), TeleportViewBlendTargetRotation.Quaternion(), SmoothAlpha);
+
+	SetViewRotationFromWorldRotation(BlendedViewQuat.Rotator());
+
+	if (Alpha >= 1.0f)
+	{
+		bTeleportViewBlendActive = false;
+		ViewPitch = FMath::ClampAngle(TeleportViewBlendTargetRotation.Pitch, GetCurrentMaxPitchDown(), MaxPitchUp);
+		ViewYawOffset = 0.0f;
+		ApplyViewRotation();
+	}
 }
 
 void APlayerCharacter::HideFirstPersonBodyParts()
