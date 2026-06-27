@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Characters/BaseCharacter.h"
+#include "Interface/InteractInterface.h"
 #include "PlayerCharacter.generated.h"
 
 class UCameraComponent;
@@ -85,10 +86,11 @@ protected:
 	float InteractionTraceDistance = 300.0f;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Interaction")
-	AActor* CurrentInteractableActor;
+	TScriptInterface<IInteractInterface> CurrentInteractable;
 
 	bool bHasMoveInput = false;
 	bool bIsRunning = false;
+	bool bCurrentInteractableFromOverlap = false;
 
 	void Move(const FInputActionValue& Value);
 	void StopMove(const FInputActionValue& Value);
@@ -100,7 +102,7 @@ protected:
 	void SmoothBodyToViewYaw(float DeltaTime);
 	void ApplyViewRotation();
 	void TraceForInteractable();
-	void SetCurrentInteractable(AActor* NewInteractableActor);
+	void SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable);
 	void ShowInteractPrompt() const;
 	void TryInteract();
 
@@ -113,6 +115,12 @@ public:
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 
 	void HideFirstPersonBodyParts();
+
+	UFUNCTION(BlueprintCallable, Category = "Interaction")
+	void SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable);
+
+	UFUNCTION(BlueprintCallable, Category = "Interaction")
+	void ClearCurrentInteractable(UObject* InteractableObject);
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	AActor* GetCurrentInteractableActor() const;

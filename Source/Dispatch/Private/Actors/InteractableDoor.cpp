@@ -20,9 +20,9 @@ FText AInteractableDoor::GetInteractText_Implementation() const
 	return InteractText;
 }
 
-void AInteractableDoor::Interact_Implementation()
+void AInteractableDoor::Interact(AActor* Interactor)
 {
-	UE_LOG(LogTemp, Log, TEXT("Interactable door triggered: %s"), *GetName());
+	UE_LOG(LogTemp, Log, TEXT("Interactable door triggered: %s by %s"), *GetName(), *GetNameSafe(Interactor));
 
 	if (GEngine)
 	{

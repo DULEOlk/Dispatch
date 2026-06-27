@@ -15,7 +15,12 @@ FText IInteractInterface::GetInteractTextFromObject(const UObject* Object)
 	return Execute_GetInteractText(Object);
 }
 
-void IInteractInterface::InteractWithObject(UObject* Object)
+void IInteractInterface::InteractWithObject(UObject* Object, AActor* Interactor)
+{
+	Execute_Interact(Object, Interactor);
+}
+
+void IInteractInterface::Execute_Interact(UObject* Object, AActor* Interactor)
 {
 	if (!Object || !Object->GetClass()->ImplementsInterface(UInteractInterface::StaticClass()))
 	{
@@ -24,9 +29,6 @@ void IInteractInterface::InteractWithObject(UObject* Object)
 
 	if (IInteractInterface* NativeInterface = Cast<IInteractInterface>(Object))
 	{
-		NativeInterface->Interact_Implementation();
-		return;
+		NativeInterface->Interact(Interactor);
 	}
-
-	Execute_Interact(Object);
 }

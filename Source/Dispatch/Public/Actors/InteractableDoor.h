@@ -15,13 +15,10 @@ class DISPATCH_API AInteractableDoor : public AActor, public IInteractInterface
 public:
 	AInteractableDoor();
 
-	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "Interaction")
-	FText GetInteractText() const;
 	virtual FText GetInteractText_Implementation() const override;
 
-	UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "Interaction")
-	void Interact();
-	virtual void Interact_Implementation() override;
+	UFUNCTION(BlueprintCallable, Category = "Interaction")
+	virtual void Interact(AActor* Interactor) override;
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Door")

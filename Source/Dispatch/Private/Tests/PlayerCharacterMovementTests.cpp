@@ -6,8 +6,11 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
+#include "EnhancedInputComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "InputAction.h"
 #include "InputActionValue.h"
+#include "InputCoreTypes.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -181,6 +184,43 @@ bool FPlayerCharacterHideFirstPersonBodyPartsCallableTest::RunTest(const FString
 	}
 
 	PlayerCharacter->HideFirstPersonBodyParts();
+
+	PlayerCharacter->Destroy();
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerCharacterNativeInteractKeyFallbackTest, "Dispatch.Player.NativeInteractKeyFallback", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerCharacterNativeInteractKeyFallbackTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = FAutomationEditorCommonUtils::CreateNewMap();
+	TestNotNull(TEXT("World should be created"), World);
+	if (!World)
+	{
+		return false;
+	}
+
+	APlayerCharacter* PlayerCharacter = World->SpawnActor<APlayerCharacter>();
+	TestNotNull(TEXT("Player character should be spawned"), PlayerCharacter);
+	if (!PlayerCharacter)
+	{
+		return false;
+	}
+
+	PlayerCharacter->InteractAction = NewObject<UInputAction>(PlayerCharacter);
+	UEnhancedInputComponent* InputComponent = NewObject<UEnhancedInputComponent>(PlayerCharacter);
+	PlayerCharacter->SetupPlayerInputComponent(InputComponent);
+
+	bool bHasNativeEInteractBinding = false;
+	for (const FInputKeyBinding& Binding : InputComponent->KeyBindings)
+	{
+		if (Binding.Chord.Key == EKeys::E && Binding.KeyEvent == IE_Pressed)
+		{
+			bHasNativeEInteractBinding = true;
+			break;
+		}
+	}
+
+	TestTrue(TEXT("Player should bind native E interact fallback even when InteractAction exists"), bHasNativeEInteractBinding);
 
 	PlayerCharacter->Destroy();
 	return true;

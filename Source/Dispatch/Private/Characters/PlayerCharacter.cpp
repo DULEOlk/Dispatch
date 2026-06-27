@@ -44,7 +44,7 @@ APlayerCharacter::APlayerCharacter()
 	bUseControllerRotationRoll = false;
 
 	GetCharacterMovement()->bOrientRotationToMovement = false;
-	CurrentInteractableActor = nullptr;
+	CurrentInteractable = TScriptInterface<IInteractInterface>();
 }
 
 void APlayerCharacter::BeginPlay()
@@ -94,7 +94,6 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 
 	bool bBoundRunAction = false;
 	bool bBoundJumpAction = false;
-	bool bBoundInteractAction = false;
 
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
 	{
@@ -129,7 +128,6 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		if (InteractAction)
 		{
 			EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacter::TryInteract);
-			bBoundInteractAction = true;
 		}
 	}
 
@@ -145,10 +143,7 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		PlayerInputComponent->BindKey(EKeys::SpaceBar, IE_Released, this, &APlayerCharacter::StopJump);
 	}
 
-	if (!bBoundInteractAction)
-	{
-		PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &APlayerCharacter::TryInteract);
-	}
+	PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &APlayerCharacter::TryInteract);
 }
 
 void APlayerCharacter::Move(const FInputActionValue& Value)
@@ -366,7 +361,10 @@ void APlayerCharacter::TraceForInteractable()
 {
 	if (!GetWorld() || !FirstPersonCamera)
 	{
-		SetCurrentInteractable(nullptr);
+		if (!bCurrentInteractableFromOverlap)
+		{
+			SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface>());
+		}
 		return;
 	}
 
@@ -380,40 +378,64 @@ void APlayerCharacter::TraceForInteractable()
 	AActor* HitActor = bHit ? HitResult.GetActor() : nullptr;
 	if (HitActor && HitActor->GetClass()->ImplementsInterface(UInteractInterface::StaticClass()))
 	{
-		SetCurrentInteractable(HitActor);
+		TScriptInterface<IInteractInterface> HitInteractable;
+		HitInteractable.SetObject(HitActor);
+		HitInteractable.SetInterface(Cast<IInteractInterface>(HitActor));
+		SetCurrentInteractableFromTrace(HitInteractable);
 		return;
 	}
 
-	SetCurrentInteractable(nullptr);
+	if (!bCurrentInteractableFromOverlap)
+	{
+		SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface>());
+	}
 }
 
-void APlayerCharacter::SetCurrentInteractable(AActor* NewInteractableActor)
+void APlayerCharacter::SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable)
 {
-	CurrentInteractableActor = NewInteractableActor;
+	CurrentInteractable = NewInteractable;
+	bCurrentInteractableFromOverlap = false;
+}
+
+void APlayerCharacter::SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable)
+{
+	CurrentInteractable = NewInteractable;
+	bCurrentInteractableFromOverlap = CurrentInteractable.GetObject() != nullptr;
+}
+
+void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
+{
+	if (!InteractableObject || CurrentInteractable.GetObject() == InteractableObject)
+	{
+		CurrentInteractable = TScriptInterface<IInteractInterface>();
+		bCurrentInteractableFromOverlap = false;
+	}
 }
 
 void APlayerCharacter::ShowInteractPrompt() const
 {
-	if (!GEngine || !CurrentInteractableActor)
+	UObject* CurrentInteractableObject = CurrentInteractable.GetObject();
+	if (!GEngine || !CurrentInteractableObject)
 	{
 		return;
 	}
 
-	const FText PromptText = IInteractInterface::GetInteractTextFromObject(CurrentInteractableActor);
+	const FText PromptText = IInteractInterface::GetInteractTextFromObject(CurrentInteractableObject);
 	GEngine->AddOnScreenDebugMessage(InteractPromptMessageKey, InteractPromptRefreshTime, FColor::Yellow, PromptText.ToString());
 }
 
 void APlayerCharacter::TryInteract()
 {
-	if (!CurrentInteractableActor)
+	UObject* CurrentInteractableObject = CurrentInteractable.GetObject();
+	if (!CurrentInteractableObject)
 	{
 		return;
 	}
 
-	IInteractInterface::InteractWithObject(CurrentInteractableActor);
+	IInteractInterface::Execute_Interact(CurrentInteractableObject, this);
 }
 
 AActor* APlayerCharacter::GetCurrentInteractableActor() const
 {
-	return CurrentInteractableActor;
+	return Cast<AActor>(CurrentInteractable.GetObject());
 }
