@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Items/Item.h"
 
@@ -34,7 +34,7 @@ AItem::AItem()
 
 FText AItem::GetInteractText_Implementation() const
 {
-	return InteractorsInRange.Num() > 0 ? FText::FromString(TEXT("Press E")) : FText::GetEmpty();
+	return FText::FromString(TEXT("E \u62FE\u53D6"));
 }
 
 void AItem::Interact(AActor* Interactor)
@@ -61,6 +61,11 @@ void AItem::OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponen
 	}
 
 	InteractorsInRange.Add(PlayerCharacter);
+
+	TScriptInterface<IInteractInterface> ItemInteractable;
+	ItemInteractable.SetObject(this);
+	ItemInteractable.SetInterface(Cast<IInteractInterface>(this));
+	PlayerCharacter->SetCurrentInteractable(ItemInteractable);
 }
 
 void AItem::OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)

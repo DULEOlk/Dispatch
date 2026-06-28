@@ -26,7 +26,7 @@ ADoorTeleportActor::ADoorTeleportActor()
 
 FText ADoorTeleportActor::GetInteractText_Implementation() const
 {
-	return FText::FromString(TEXT("Press E"));
+	return FText::FromString(TEXT("E \u5F00\u95E8"));
 }
 
 void ADoorTeleportActor::Interact(AActor* Interactor)

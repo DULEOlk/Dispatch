@@ -1,0 +1,94 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "Misc/AutomationTest.h"
+
+#include "Camera/CameraComponent.h"
+#include "Characters/PlayerCharacter.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Editor.h"
+#include "Tests/AutomationEditorCommon.h"
+#include "Interactable/DoorTeleportActor.h"
+#include "Interface/InteractInterface.h"
+#include "Items/Item.h"
+#include "Items/NoticeBoard.h"
+#include "Items/Pickup/PickupItems.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoticeBoardDefaultsTest, "Dispatch.Items.NoticeBoard.Defaults", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNoticeBoardDefaultsTest::RunTest(const FString& Parameters)
+{
+	const ANoticeBoard* NoticeBoardDefaults = GetDefault<ANoticeBoard>();
+
+	TestTrue(TEXT("Notice board implements the interaction interface"), NoticeBoardDefaults->GetClass()->ImplementsInterface(UInteractInterface::StaticClass()));
+	TestNotNull(TEXT("Notice board has a static mesh component"), NoticeBoardDefaults->FindComponentByClass<UStaticMeshComponent>());
+	TestNotNull(TEXT("Notice board has an interaction box component"), NoticeBoardDefaults->FindComponentByClass<UBoxComponent>());
+	TestNotNull(TEXT("Notice board has an inspect camera component"), NoticeBoardDefaults->GetInspectCamera());
+	TestFalse(TEXT("Notice board does not tick by default"), NoticeBoardDefaults->PrimaryActorTick.bCanEverTick);
+	TestEqual(TEXT("Notice board interact prompt"), NoticeBoardDefaults->GetInteractText_Implementation().ToString(), FString(TEXT("E \u67E5\u770B\u544A\u793A\u724C")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerCharacterInspectModeApiTest, "Dispatch.Player.InspectMode.Api", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
+{
+	APlayerCharacter* PlayerDefaults = GetMutableDefault<APlayerCharacter>();
+	ANoticeBoard* NoticeBoardDefaults = GetMutableDefault<ANoticeBoard>();
+
+	TestNotNull(TEXT("Player character exposes an EscapeAction input property"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("EscapeAction")));
+	TestNotNull(TEXT("Player character stores CurrentInteractActor"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentInteractActor")));
+
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TestNotNull(TEXT("Test world exists for overlap candidate fallback"), TestWorld);
+	if (TestWorld)
+	{
+		APlayerCharacter* TestPlayer = TestWorld->SpawnActor<APlayerCharacter>(APlayerCharacter::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
+		AItem* TestItem = TestWorld->SpawnActor<AItem>(AItem::StaticClass(), FVector(100.0f, 0.0f, 0.0f), FRotator::ZeroRotator);
+		ADoorTeleportActor* TestDoor = TestWorld->SpawnActor<ADoorTeleportActor>(ADoorTeleportActor::StaticClass(), FVector(50.0f, 0.0f, 0.0f), FRotator::ZeroRotator);
+
+		TestNotNull(TEXT("Test player spawned"), TestPlayer);
+		TestNotNull(TEXT("Test item spawned"), TestItem);
+		TestNotNull(TEXT("Test door spawned"), TestDoor);
+
+		if (TestPlayer && TestItem && TestDoor)
+		{
+			TScriptInterface<IInteractInterface> ItemInteractable;
+			ItemInteractable.SetObject(TestItem);
+			ItemInteractable.SetInterface(Cast<IInteractInterface>(TestItem));
+			TestPlayer->SetCurrentInteractable(ItemInteractable);
+
+			TScriptInterface<IInteractInterface> DoorInteractable;
+			DoorInteractable.SetObject(TestDoor);
+			DoorInteractable.SetInterface(Cast<IInteractInterface>(TestDoor));
+			TestPlayer->SetCurrentInteractable(DoorInteractable);
+
+			TestEqual(TEXT("Nearest overlap candidate is current"), TestPlayer->GetCurrentInteractableActor(), Cast<AActor>(TestDoor));
+			TestPlayer->ClearCurrentInteractable(TestDoor);
+			TestEqual(TEXT("Clearing current overlap falls back to another overlap candidate"), TestPlayer->GetCurrentInteractableActor(), Cast<AActor>(TestItem));
+		}
+	}
+
+	PlayerDefaults->EnterInspectMode(NoticeBoardDefaults);
+	PlayerDefaults->ExitInspectMode();
+
+	TestFalse(TEXT("Default player is not left inspecting"), PlayerDefaults->IsInspecting());
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FInteractTextDefaultsTest, "Dispatch.Interaction.InteractTextDefaults", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FInteractTextDefaultsTest::RunTest(const FString& Parameters)
+{
+	TestEqual(TEXT("Base item interact prompt"), GetDefault<AItem>()->GetInteractText_Implementation().ToString(), FString(TEXT("E \u62FE\u53D6")));
+	TestEqual(TEXT("Pickup item interact prompt"), GetDefault<APickupItems>()->GetInteractText_Implementation().ToString(), FString(TEXT("E \u62FE\u53D6")));
+	TestEqual(TEXT("Door interact prompt"), GetDefault<ADoorTeleportActor>()->GetInteractText_Implementation().ToString(), FString(TEXT("E \u5F00\u95E8")));
+	TestEqual(TEXT("Notice board interact prompt"), GetDefault<ANoticeBoard>()->GetInteractText_Implementation().ToString(), FString(TEXT("E \u67E5\u770B\u544A\u793A\u724C")));
+
+	return true;
+}
+
+#endif
