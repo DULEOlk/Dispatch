@@ -15,14 +15,12 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "Interface/InteractInterface.h"
+#include "Items/NoticeBoard.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Widget/PlayerHUDWidget.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPlayerCharacter, Log, All);
-
-namespace
-{
-	constexpr int32 InteractPromptMessageKey = 1001;
-	constexpr float InteractPromptRefreshTime = 0.05f;
-}
 
 APlayerCharacter::APlayerCharacter()
 {
@@ -44,7 +42,9 @@ APlayerCharacter::APlayerCharacter()
 	bUseControllerRotationRoll = false;
 
 	GetCharacterMovement()->bOrientRotationToMovement = false;
+	CurrentInteractActor = nullptr;
 	CurrentInteractable = TScriptInterface<IInteractInterface>();
+	OverlapInteractCandidates.Reset();
 }
 
 void APlayerCharacter::BeginPlay()
@@ -93,7 +93,6 @@ void APlayerCharacter::Tick(float DeltaTime)
 	}
 
 	TraceForInteractable();
-	ShowInteractPrompt();
 }
 
 void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -102,6 +101,7 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 
 	bool bBoundRunAction = false;
 	bool bBoundJumpAction = false;
+	bool bBoundEscapeAction = false;
 
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
 	{
@@ -137,6 +137,12 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		{
 			EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacter::TryInteract);
 		}
+
+		if (EscapeAction)
+		{
+			EnhancedInputComponent->BindAction(EscapeAction, ETriggerEvent::Started, this, &APlayerCharacter::HandleEscape);
+			bBoundEscapeAction = true;
+		}
 	}
 
 	if (!bBoundRunAction)
@@ -152,10 +158,18 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 	}
 
 	PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &APlayerCharacter::TryInteract);
+	if (!bBoundEscapeAction)
+	{
+		PlayerInputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &APlayerCharacter::HandleEscape);
+	}
 }
 
 void APlayerCharacter::Move(const FInputActionValue& Value)
 {
+	if (bIsInspecting)
+	{
+		return;
+	}
 	const FVector2D MoveVector = Value.Get<FVector2D>();
 
 	if (MoveVector.IsNearlyZero())
@@ -178,6 +192,10 @@ void APlayerCharacter::StopMove(const FInputActionValue& Value)
 
 void APlayerCharacter::Look(const FInputActionValue& Value)
 {
+	if (bIsInspecting)
+	{
+		return;
+	}
 	bTeleportViewBlendActive = false;
 
 	const FVector2D LookVector = Value.Get<FVector2D>() * MouseSensitivity;
@@ -382,6 +400,82 @@ void APlayerCharacter::UpdateTeleportViewBlend(float DeltaTime)
 	}
 }
 
+void APlayerCharacter::EnterInspectMode(ANoticeBoard* Board)
+{
+	if (!Board || bIsInspecting)
+	{
+		return;
+	}
+
+	bIsInspecting = true;
+	UpdateInteractPrompt();
+	bHasMoveInput = false;
+	bTeleportViewBlendActive = false;
+	CurrentInspectBoard = Board;
+	StopRun();
+
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (!PlayerController)
+	{
+		return;
+	}
+
+	PlayerController->SetIgnoreMoveInput(true);
+	PlayerController->SetIgnoreLookInput(true);
+	PlayerController->SetViewTargetWithBlend(Board, InspectViewBlendDuration);
+	PlayerController->bShowMouseCursor = true;
+
+	FInputModeGameAndUI InputMode;
+	InputMode.SetHideCursorDuringCapture(false);
+	PlayerController->SetInputMode(InputMode);
+
+	if (!BoardInspectWidget)
+	{
+		UClass* WidgetClass = BoardInspectWidgetClass.Get();
+		if (!WidgetClass)
+		{
+			WidgetClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UI/WBP_BoardInspect.WBP_BoardInspect_C"));
+		}
+		if (WidgetClass)
+		{
+			BoardInspectWidget = CreateWidget<UUserWidget>(PlayerController, WidgetClass);
+			if (BoardInspectWidget)
+			{
+				BoardInspectWidget->AddToViewport();
+			}
+		}
+	}
+}
+
+void APlayerCharacter::ExitInspectMode()
+{
+	if (!bIsInspecting)
+	{
+		return;
+	}
+
+	bIsInspecting = false;
+	bHasMoveInput = false;
+	CurrentInspectBoard = nullptr;
+
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (PlayerController)
+	{
+		PlayerController->SetViewTargetWithBlend(this, InspectViewBlendDuration);
+		PlayerController->SetIgnoreMoveInput(false);
+		PlayerController->SetIgnoreLookInput(false);
+		PlayerController->bShowMouseCursor = false;
+		PlayerController->SetInputMode(FInputModeGameOnly());
+	}
+
+	if (BoardInspectWidget)
+	{
+		BoardInspectWidget->RemoveFromParent();
+		BoardInspectWidget = nullptr;
+	}
+
+	UpdateInteractPrompt();
+}
 void APlayerCharacter::HideFirstPersonBodyParts()
 {
 	USkeletalMeshComponent* CharacterMesh = GetMesh();
@@ -451,40 +545,151 @@ void APlayerCharacter::TraceForInteractable()
 
 void APlayerCharacter::SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable)
 {
-	CurrentInteractable = NewInteractable;
-	bCurrentInteractableFromOverlap = false;
+	AActor* TraceActor = Cast<AActor>(NewInteractable.GetObject());
+	if (TraceActor)
+	{
+		SetCurrentInteractActor(TraceActor, false);
+		return;
+	}
+
+	SetCurrentInteractActor(ChooseOverlapInteractCandidate(), true);
 }
 
 void APlayerCharacter::SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable)
 {
-	CurrentInteractable = NewInteractable;
-	bCurrentInteractableFromOverlap = CurrentInteractable.GetObject() != nullptr;
-}
-
-void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
-{
-	if (!InteractableObject || CurrentInteractable.GetObject() == InteractableObject)
-	{
-		CurrentInteractable = TScriptInterface<IInteractInterface>();
-		bCurrentInteractableFromOverlap = false;
-	}
-}
-
-void APlayerCharacter::ShowInteractPrompt() const
-{
-	UObject* CurrentInteractableObject = CurrentInteractable.GetObject();
-	if (!GEngine || !CurrentInteractableObject)
+	AActor* OverlapActor = Cast<AActor>(NewInteractable.GetObject());
+	if (!OverlapActor)
 	{
 		return;
 	}
 
-	const FText PromptText = IInteractInterface::GetInteractTextFromObject(CurrentInteractableObject);
-	GEngine->AddOnScreenDebugMessage(InteractPromptMessageKey, InteractPromptRefreshTime, FColor::Yellow, PromptText.ToString());
+	OverlapInteractCandidates.AddUnique(OverlapActor);
+	if (!CurrentInteractActor || bCurrentInteractableFromOverlap)
+	{
+		SetCurrentInteractActor(OverlapActor, true);
+	}
 }
 
+void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
+{
+	if (!InteractableObject)
+	{
+		OverlapInteractCandidates.Reset();
+		SetCurrentInteractActor(nullptr, false);
+		return;
+	}
+
+	OverlapInteractCandidates.Remove(Cast<AActor>(InteractableObject));
+	if (CurrentInteractActor == InteractableObject)
+	{
+		SetCurrentInteractActor(ChooseOverlapInteractCandidate(), true);
+	}
+}
+
+void APlayerCharacter::SetCurrentInteractActor(AActor* NewInteractActor, bool bFromOverlap)
+{
+	if (CurrentInteractActor == NewInteractActor && bCurrentInteractableFromOverlap == bFromOverlap)
+	{
+		return;
+	}
+
+	CurrentInteractActor = NewInteractActor;
+	CurrentInteractable = TScriptInterface<IInteractInterface>();
+	if (NewInteractActor && NewInteractActor->GetClass()->ImplementsInterface(UInteractInterface::StaticClass()))
+	{
+		CurrentInteractable.SetObject(NewInteractActor);
+		CurrentInteractable.SetInterface(Cast<IInteractInterface>(NewInteractActor));
+	}
+
+	bCurrentInteractableFromOverlap = bFromOverlap && CurrentInteractActor != nullptr;
+	UpdateInteractPrompt();
+}
+
+void APlayerCharacter::RemoveInvalidOverlapInteractCandidates()
+{
+	OverlapInteractCandidates.RemoveAll([](const TObjectPtr<AActor>& Candidate)
+	{
+		return !IsValid(Candidate) || !Candidate->GetClass()->ImplementsInterface(UInteractInterface::StaticClass());
+	});
+}
+
+AActor* APlayerCharacter::ChooseOverlapInteractCandidate()
+{
+	RemoveInvalidOverlapInteractCandidates();
+
+	AActor* BestCandidate = nullptr;
+	float BestDistanceSquared = TNumericLimits<float>::Max();
+	const FVector ReferenceLocation = FirstPersonCamera ? FirstPersonCamera->GetComponentLocation() : GetActorLocation();
+
+	for (AActor* Candidate : OverlapInteractCandidates)
+	{
+		if (!Candidate)
+		{
+			continue;
+		}
+
+		const float DistanceSquared = FVector::DistSquared(ReferenceLocation, Candidate->GetActorLocation());
+		if (!BestCandidate || DistanceSquared < BestDistanceSquared)
+		{
+			BestCandidate = Candidate;
+			BestDistanceSquared = DistanceSquared;
+		}
+	}
+
+	return BestCandidate;
+}
+
+UPlayerHUDWidget* APlayerCharacter::FindPlayerHUD() const
+{
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (!PlayerController || !PlayerController->IsLocalController())
+	{
+		return nullptr;
+	}
+
+	TArray<UUserWidget*> FoundWidgets;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(PlayerController, FoundWidgets, UPlayerHUDWidget::StaticClass(), false);
+	for (UUserWidget* Widget : FoundWidgets)
+	{
+		if (UPlayerHUDWidget* PlayerHUD = Cast<UPlayerHUDWidget>(Widget))
+		{
+			return PlayerHUD;
+		}
+	}
+
+	return nullptr;
+}
+
+void APlayerCharacter::UpdateInteractPrompt() const
+{
+	UPlayerHUDWidget* PlayerHUD = FindPlayerHUD();
+	if (!PlayerHUD)
+	{
+		return;
+	}
+
+	if (bIsInspecting || !CurrentInteractActor)
+	{
+		PlayerHUD->HideInteractPrompt();
+		return;
+	}
+
+	const FText PromptText = IInteractInterface::GetInteractTextFromObject(CurrentInteractActor);
+	if (PromptText.IsEmpty())
+	{
+		PlayerHUD->HideInteractPrompt();
+		return;
+	}
+
+	PlayerHUD->ShowInteractPrompt(PromptText);
+}
 void APlayerCharacter::TryInteract()
 {
-	UObject* CurrentInteractableObject = CurrentInteractable.GetObject();
+	if (bIsInspecting)
+	{
+		return;
+	}
+	AActor* CurrentInteractableObject = CurrentInteractActor;
 	if (!CurrentInteractableObject)
 	{
 		return;
@@ -493,7 +698,18 @@ void APlayerCharacter::TryInteract()
 	IInteractInterface::Execute_Interact(CurrentInteractableObject, this);
 }
 
+void APlayerCharacter::HandleEscape()
+{
+	if (bIsInspecting)
+	{
+		ExitInspectMode();
+	}
+}
+
 AActor* APlayerCharacter::GetCurrentInteractableActor() const
 {
-	return Cast<AActor>(CurrentInteractable.GetObject());
+	return CurrentInteractActor;
 }
+
+
+

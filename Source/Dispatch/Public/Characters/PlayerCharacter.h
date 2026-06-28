@@ -5,8 +5,11 @@
 #include "Interface/InteractInterface.h"
 #include "PlayerCharacter.generated.h"
 
+class ANoticeBoard;
 class UCameraComponent;
 class USceneComponent;
+class UUserWidget;
+class UPlayerHUDWidget;
 class UInputAction;
 class UInputMappingContext;
 struct FInputActionValue;
@@ -39,6 +42,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	UInputAction* InteractAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	UInputAction* EscapeAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	UInputAction* RunAction;
@@ -88,8 +94,29 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
 	float InteractionTraceDistance = 300.0f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inspection", meta = (ClampMin = "0.0"))
+	float InspectViewBlendDuration = 0.25f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inspection")
+	TSubclassOf<UUserWidget> BoardInspectWidgetClass;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inspection")
+	bool bIsInspecting = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ANoticeBoard> CurrentInspectBoard;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> BoardInspectWidget;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Interaction")
+	TObjectPtr<AActor> CurrentInteractActor;
+
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Interaction")
 	TScriptInterface<IInteractInterface> CurrentInteractable;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> OverlapInteractCandidates;
 
 	bool bHasMoveInput = false;
 	bool bIsRunning = false;
@@ -112,8 +139,13 @@ protected:
 	void UpdateTeleportViewBlend(float DeltaTime);
 	void TraceForInteractable();
 	void SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable);
-	void ShowInteractPrompt() const;
+	void SetCurrentInteractActor(AActor* NewInteractActor, bool bFromOverlap);
+	AActor* ChooseOverlapInteractCandidate();
+	void RemoveInvalidOverlapInteractCandidates();
+	void UpdateInteractPrompt() const;
+	UPlayerHUDWidget* FindPlayerHUD() const;
 	void TryInteract();
+	void HandleEscape();
 
 public:
 	void Look(const FInputActionValue& Value);
@@ -127,6 +159,15 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "View|Teleport")
 	void BeginTeleportViewBlend(const FRotator& TargetViewRotation);
+
+	UFUNCTION(BlueprintCallable, Category = "Inspection")
+	void EnterInspectMode(ANoticeBoard* Board);
+
+	UFUNCTION(BlueprintCallable, Category = "Inspection")
+	void ExitInspectMode();
+
+	UFUNCTION(BlueprintCallable, Category = "Inspection")
+	bool IsInspecting() const { return bIsInspecting; }
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	void SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable);
