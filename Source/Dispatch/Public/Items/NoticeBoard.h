@@ -8,9 +8,37 @@
 class APlayerCharacter;
 class UBoxComponent;
 class UCameraComponent;
+class UNiagaraComponent;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
 
+UENUM(BlueprintType)
+enum class EQuestState : uint8
+{
+	Locked UMETA(DisplayName = "Locked"),
+	Available UMETA(DisplayName = "Available"),
+	Accepted UMETA(DisplayName = "Accepted"),
+	Completed UMETA(DisplayName = "Completed"),
+	TurnedIn UMETA(DisplayName = "TurnedIn")
+};
+
+USTRUCT(BlueprintType)
+struct FNoticeQuest
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FName QuestID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FText Title;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FText Description;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	EQuestState State = EQuestState::Locked;
+};
 UCLASS()
 class DISPATCH_API ANoticeBoard : public AActor, public IInteractInterface
 {
@@ -19,7 +47,27 @@ class DISPATCH_API ANoticeBoard : public AActor, public IInteractInterface
 public:
 	ANoticeBoard();
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	TArray<FNoticeQuest> QuestList;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Quest")
+	UNiagaraComponent* NoticeNiagara;
+
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	bool HasAvailableQuest() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	void RefreshNoticeState();
+
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	bool AcceptQuest(FName QuestID);
+
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	bool AcceptFirstAvailableQuest();
+
 protected:
+	virtual void BeginPlay() override;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NoticeBoard")
 	UStaticMeshComponent* BoardMesh;
 

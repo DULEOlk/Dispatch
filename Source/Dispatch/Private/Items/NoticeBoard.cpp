@@ -4,6 +4,7 @@
 #include "Characters/PlayerCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "NiagaraComponent.h"
 
 ANoticeBoard::ANoticeBoard()
 {
@@ -11,6 +12,10 @@ ANoticeBoard::ANoticeBoard()
 
 	BoardMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BoardMesh"));
 	SetRootComponent(BoardMesh);
+
+	NoticeNiagara = CreateDefaultSubobject<UNiagaraComponent>(TEXT("NoticeNiagara"));
+	NoticeNiagara->SetupAttachment(BoardMesh);
+	NoticeNiagara->bAutoActivate = false;
 
 	InteractionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("InteractionBox"));
 	InteractionBox->SetupAttachment(BoardMesh);
@@ -30,6 +35,73 @@ ANoticeBoard::ANoticeBoard()
 	InspectCamera->bAutoActivate = true;
 
 	InteractText = FText::FromString(TEXT("E \u67E5\u770B\u544A\u793A\u724C"));
+}
+
+void ANoticeBoard::BeginPlay()
+{
+	Super::BeginPlay();
+
+	RefreshNoticeState();
+}
+
+bool ANoticeBoard::HasAvailableQuest() const
+{
+	for (const FNoticeQuest& Quest : QuestList)
+	{
+		if (Quest.State == EQuestState::Available)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void ANoticeBoard::RefreshNoticeState()
+{
+	if (!NoticeNiagara)
+	{
+		return;
+	}
+
+	if (HasAvailableQuest())
+	{
+		NoticeNiagara->Activate();
+	}
+	else
+	{
+		NoticeNiagara->Deactivate();
+	}
+}
+
+bool ANoticeBoard::AcceptQuest(FName QuestID)
+{
+	for (FNoticeQuest& Quest : QuestList)
+	{
+		if (Quest.QuestID == QuestID && Quest.State == EQuestState::Available)
+		{
+			Quest.State = EQuestState::Accepted;
+			RefreshNoticeState();
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool ANoticeBoard::AcceptFirstAvailableQuest()
+{
+	for (FNoticeQuest& Quest : QuestList)
+	{
+		if (Quest.State == EQuestState::Available)
+		{
+			Quest.State = EQuestState::Accepted;
+			RefreshNoticeState();
+			return true;
+		}
+	}
+
+	return false;
 }
 
 FText ANoticeBoard::GetInteractText_Implementation() const
