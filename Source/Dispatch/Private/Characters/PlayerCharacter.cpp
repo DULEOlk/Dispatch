@@ -424,6 +424,8 @@ void APlayerCharacter::EnterInspectMode(ANoticeBoard* Board)
 	PlayerController->SetIgnoreLookInput(true);
 	PlayerController->SetViewTargetWithBlend(Board, InspectViewBlendDuration);
 	PlayerController->bShowMouseCursor = true;
+	bClickEventsEnabledBeforeInspect = PlayerController->bEnableClickEvents;
+	PlayerController->bEnableClickEvents = true;
 
 	FInputModeGameAndUI InputMode;
 	InputMode.SetHideCursorDuringCapture(false);
@@ -441,6 +443,7 @@ void APlayerCharacter::EnterInspectMode(ANoticeBoard* Board)
 			BoardInspectWidget = CreateWidget<UUserWidget>(PlayerController, WidgetClass);
 			if (BoardInspectWidget)
 			{
+				BoardInspectWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
 				BoardInspectWidget->AddToViewport();
 			}
 		}
@@ -458,14 +461,10 @@ void APlayerCharacter::ExitInspectMode()
 	bHasMoveInput = false;
 	CurrentInspectBoard = nullptr;
 
-	APlayerController* PlayerController = Cast<APlayerController>(GetController());
-	if (PlayerController)
+	if (CurrentQuestDetailUI)
 	{
-		PlayerController->SetViewTargetWithBlend(this, InspectViewBlendDuration);
-		PlayerController->SetIgnoreMoveInput(false);
-		PlayerController->SetIgnoreLookInput(false);
-		PlayerController->bShowMouseCursor = false;
-		PlayerController->SetInputMode(FInputModeGameOnly());
+		CurrentQuestDetailUI->RemoveFromParent();
+		CurrentQuestDetailUI = nullptr;
 	}
 
 	if (BoardInspectWidget)
@@ -474,7 +473,28 @@ void APlayerCharacter::ExitInspectMode()
 		BoardInspectWidget = nullptr;
 	}
 
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (PlayerController)
+	{
+		PlayerController->SetViewTargetWithBlend(this, InspectViewBlendDuration);
+		PlayerController->SetIgnoreMoveInput(false);
+		PlayerController->SetIgnoreLookInput(false);
+		PlayerController->bShowMouseCursor = false;
+		PlayerController->bEnableClickEvents = bClickEventsEnabledBeforeInspect;
+		PlayerController->SetInputMode(FInputModeGameOnly());
+	}
+
 	UpdateInteractPrompt();
+}
+
+void APlayerCharacter::SetCurrentQuestDetailUI(UUserWidget* InWidget)
+{
+	CurrentQuestDetailUI = InWidget;
+}
+
+void APlayerCharacter::ClearCurrentQuestDetailUI()
+{
+	CurrentQuestDetailUI = nullptr;
 }
 void APlayerCharacter::HideFirstPersonBodyParts()
 {
