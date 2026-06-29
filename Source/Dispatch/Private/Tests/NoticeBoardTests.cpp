@@ -2,12 +2,15 @@
 
 #include "Misc/AutomationTest.h"
 
+#include "Blueprint/UserWidget.h"
+
 #include "Camera/CameraComponent.h"
 #include "Characters/PlayerCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "Tests/DispatchTestUserWidget.h"
 #include "Interactable/DoorTeleportActor.h"
 #include "Interface/InteractInterface.h"
 #include "Items/Item.h"
@@ -39,6 +42,12 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 
 	TestNotNull(TEXT("Player character exposes an EscapeAction input property"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("EscapeAction")));
 	TestNotNull(TEXT("Player character stores CurrentInteractActor"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentInteractActor")));
+	FObjectPropertyBase* QuestDetailProperty = FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentQuestDetailUI"));
+	TestNotNull(TEXT("Player character stores CurrentQuestDetailUI"), QuestDetailProperty);
+	if (QuestDetailProperty)
+	{
+		TestTrue(TEXT("CurrentQuestDetailUI is blueprint visible"), QuestDetailProperty->HasAnyPropertyFlags(CPF_BlueprintVisible));
+	}
 
 	FAutomationEditorCommonUtils::CreateNewMap();
 	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
@@ -68,6 +77,27 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Nearest overlap candidate is current"), TestPlayer->GetCurrentInteractableActor(), Cast<AActor>(TestDoor));
 			TestPlayer->ClearCurrentInteractable(TestDoor);
 			TestEqual(TEXT("Clearing current overlap falls back to another overlap candidate"), TestPlayer->GetCurrentInteractableActor(), Cast<AActor>(TestItem));
+
+			if (QuestDetailProperty)
+			{
+				UUserWidget* DetailWidget = NewObject<UDispatchTestUserWidget>(TestPlayer);
+				TestPlayer->SetCurrentQuestDetailUI(DetailWidget);
+				TestTrue(TEXT("Quest detail UI can be stored by blueprints"), QuestDetailProperty->GetObjectPropertyValue_InContainer(TestPlayer) == DetailWidget);
+
+				TestPlayer->ClearCurrentQuestDetailUI();
+				TestNull(TEXT("Quest detail UI can be cleared by blueprints"), QuestDetailProperty->GetObjectPropertyValue_InContainer(TestPlayer));
+
+				ANoticeBoard* TestBoard = TestWorld->SpawnActor<ANoticeBoard>(ANoticeBoard::StaticClass(), FVector(150.0f, 0.0f, 0.0f), FRotator::ZeroRotator);
+				TestNotNull(TEXT("Test notice board spawned"), TestBoard);
+				if (TestBoard)
+				{
+					UUserWidget* ExitDetailWidget = NewObject<UDispatchTestUserWidget>(TestPlayer);
+					TestPlayer->SetCurrentQuestDetailUI(ExitDetailWidget);
+					TestPlayer->EnterInspectMode(TestBoard);
+					TestPlayer->ExitInspectMode();
+					TestNull(TEXT("Exit inspect mode clears quest detail UI"), QuestDetailProperty->GetObjectPropertyValue_InContainer(TestPlayer));
+				}
+			}
 		}
 	}
 

@@ -109,6 +109,9 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UUserWidget> BoardInspectWidget;
 
+	UPROPERTY(Transient, BlueprintReadWrite, Category = "Inspection")
+	UUserWidget* CurrentQuestDetailUI = nullptr;
+
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Interaction")
 	TObjectPtr<AActor> CurrentInteractActor;
 
@@ -121,6 +124,7 @@ protected:
 	bool bHasMoveInput = false;
 	bool bIsRunning = false;
 	bool bCurrentInteractableFromOverlap = false;
+	bool bClickEventsEnabledBeforeInspect = false;
 	bool bTeleportViewBlendActive = false;
 	float TeleportViewBlendElapsed = 0.0f;
 	FRotator TeleportViewBlendStartRotation = FRotator::ZeroRotator;
@@ -165,6 +169,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Inspection")
 	void ExitInspectMode();
+
+	UFUNCTION(BlueprintCallable, Category = "Inspection")
+	void SetCurrentQuestDetailUI(UUserWidget* InWidget);
+
+	UFUNCTION(BlueprintCallable, Category = "Inspection")
+	void ClearCurrentQuestDetailUI();
 
 	UFUNCTION(BlueprintCallable, Category = "Inspection")
 	bool IsInspecting() const { return bIsInspecting; }
