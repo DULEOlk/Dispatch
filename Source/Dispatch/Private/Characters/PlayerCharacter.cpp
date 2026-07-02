@@ -166,7 +166,7 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 
 void APlayerCharacter::Move(const FInputActionValue& Value)
 {
-	if (bIsInspecting)
+	if (bBlockPlayerInput || bIsInspecting)
 	{
 		return;
 	}
@@ -192,7 +192,7 @@ void APlayerCharacter::StopMove(const FInputActionValue& Value)
 
 void APlayerCharacter::Look(const FInputActionValue& Value)
 {
-	if (bIsInspecting)
+	if (bBlockPlayerInput || bIsInspecting)
 	{
 		return;
 	}
@@ -485,6 +485,15 @@ void APlayerCharacter::ExitInspectMode()
 	}
 
 	UpdateInteractPrompt();
+}
+
+void APlayerCharacter::SetBlockPlayerInput(bool bBlock)
+{
+	bBlockPlayerInput = bBlock;
+	if (bBlockPlayerInput)
+	{
+		bHasMoveInput = false;
+	}
 }
 
 void APlayerCharacter::SetCurrentQuestDetailUI(UUserWidget* InWidget)

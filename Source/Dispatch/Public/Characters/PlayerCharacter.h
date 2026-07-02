@@ -103,6 +103,9 @@ protected:
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inspection")
 	bool bIsInspecting = false;
 
+	UPROPERTY(Transient, BlueprintReadWrite, Category = "Input")
+	bool bBlockPlayerInput = false;
+
 	UPROPERTY(Transient)
 	TObjectPtr<ANoticeBoard> CurrentInspectBoard;
 
@@ -178,6 +181,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Inspection")
 	bool IsInspecting() const { return bIsInspecting; }
+
+	UFUNCTION(BlueprintCallable, Category = "Input")
+	void SetBlockPlayerInput(bool bBlock);
+
+	UFUNCTION(BlueprintPure, Category = "Input")
+	bool IsPlayerInputBlocked() const { return bBlockPlayerInput; }
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	void SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable);

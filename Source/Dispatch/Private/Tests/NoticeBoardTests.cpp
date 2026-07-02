@@ -41,6 +41,27 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 	ANoticeBoard* NoticeBoardDefaults = GetMutableDefault<ANoticeBoard>();
 
 	TestNotNull(TEXT("Player character exposes an EscapeAction input property"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("EscapeAction")));
+	FBoolProperty* BlockInputProperty = FindFProperty<FBoolProperty>(APlayerCharacter::StaticClass(), TEXT("bBlockPlayerInput"));
+	TestNotNull(TEXT("Player character stores bBlockPlayerInput"), BlockInputProperty);
+	if (BlockInputProperty)
+	{
+		TestTrue(TEXT("bBlockPlayerInput is blueprint visible"), BlockInputProperty->HasAnyPropertyFlags(CPF_BlueprintVisible));
+	}
+
+	UFunction* SetBlockInputFunction = APlayerCharacter::StaticClass()->FindFunctionByName(TEXT("SetBlockPlayerInput"));
+	TestNotNull(TEXT("Player character exposes SetBlockPlayerInput"), SetBlockInputFunction);
+	if (SetBlockInputFunction)
+	{
+		TestTrue(TEXT("SetBlockPlayerInput is blueprint callable"), SetBlockInputFunction->HasAnyFunctionFlags(FUNC_BlueprintCallable));
+	}
+
+	UFunction* IsInputBlockedFunction = APlayerCharacter::StaticClass()->FindFunctionByName(TEXT("IsPlayerInputBlocked"));
+	TestNotNull(TEXT("Player character exposes IsPlayerInputBlocked"), IsInputBlockedFunction);
+	if (IsInputBlockedFunction)
+	{
+		TestTrue(TEXT("IsPlayerInputBlocked is blueprint pure"), IsInputBlockedFunction->HasAnyFunctionFlags(FUNC_BlueprintPure));
+	}
+
 	TestNotNull(TEXT("Player character stores CurrentInteractActor"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentInteractActor")));
 	FObjectPropertyBase* QuestDetailProperty = FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentQuestDetailUI"));
 	TestNotNull(TEXT("Player character stores CurrentQuestDetailUI"), QuestDetailProperty);
@@ -64,6 +85,12 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 
 		if (TestPlayer && TestItem && TestDoor)
 		{
+			TestFalse(TEXT("Player input is unblocked by default"), TestPlayer->IsPlayerInputBlocked());
+			TestPlayer->SetBlockPlayerInput(true);
+			TestTrue(TEXT("Player input can be blocked"), TestPlayer->IsPlayerInputBlocked());
+			TestPlayer->SetBlockPlayerInput(false);
+			TestFalse(TEXT("Player input can be unblocked"), TestPlayer->IsPlayerInputBlocked());
+
 			TScriptInterface<IInteractInterface> ItemInteractable;
 			ItemInteractable.SetObject(TestItem);
 			ItemInteractable.SetInterface(Cast<IInteractInterface>(TestItem));
