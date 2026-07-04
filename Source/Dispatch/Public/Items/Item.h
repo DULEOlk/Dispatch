@@ -11,7 +11,32 @@ class UBoxComponent;
 class UPrimitiveComponent;
 class USceneComponent;
 class UStaticMeshComponent;
+class UTexture2D;
 struct FHitResult;
+
+USTRUCT(BlueprintType, meta = (DisplayName = "DispatchItemInfo", HasNativeBreak = "/Script/Dispatch.Item.BreakDispatchItemInfo"))
+struct FDispatchItemInfo
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	FName ItemID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	FText ItemName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	FText Description;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	UTexture2D* Icon = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	int32 Count = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
+	int32 MaxStack = 99;
+};
 
 UCLASS(Blueprintable)
 class DISPATCH_API AItem : public AActor, public IInteractInterface
@@ -30,10 +55,19 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
 	UBoxComponent* InteractionBox;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item")
+	FDispatchItemInfo ItemInfo;
+
 	virtual FText GetInteractText_Implementation() const override;
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	virtual void Interact(AActor* Interactor) override;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Item")
+	FDispatchItemInfo GetItemInfo() const;
+
+	UFUNCTION(BlueprintPure, Category = "Item", meta = (DisplayName = "Break DispatchItemInfo", NativeBreakFunc))
+	static void BreakDispatchItemInfo(const FDispatchItemInfo& InItemInfo, FName& ItemID, FText& ItemName, FText& Description, UTexture2D*& Icon, int32& Count, int32& MaxStack);
 
 	UFUNCTION()
 	void OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);

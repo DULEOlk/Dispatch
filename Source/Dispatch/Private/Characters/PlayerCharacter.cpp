@@ -739,6 +739,28 @@ AActor* APlayerCharacter::GetCurrentInteractableActor() const
 {
 	return CurrentInteractActor;
 }
+void APlayerCharacter::AddItem(const FDispatchItemInfo& NewItem)
+{
+	for (FDispatchItemInfo& ExistingItem : InventoryItems)
+	{
+		if (ExistingItem.ItemID != NewItem.ItemID)
+		{
+			continue;
+		}
+
+		if (ExistingItem.Count < ExistingItem.MaxStack)
+		{
+			ExistingItem.Count = FMath::Min(ExistingItem.Count + NewItem.Count, ExistingItem.MaxStack);
+		}
+		return;
+	}
+
+	InventoryItems.Add(NewItem);
+}
+TArray<FDispatchItemInfo> APlayerCharacter::GetInventoryItems() const
+{
+	return InventoryItems;
+}
 
 
 

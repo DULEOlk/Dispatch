@@ -52,6 +52,21 @@ void AItem::Interact(AActor* Interactor)
 	}
 }
 
+FDispatchItemInfo AItem::GetItemInfo() const
+{
+	return ItemInfo;
+}
+
+void AItem::BreakDispatchItemInfo(const FDispatchItemInfo& InItemInfo, FName& ItemID, FText& ItemName, FText& Description, UTexture2D*& Icon, int32& Count, int32& MaxStack)
+{
+	ItemID = InItemInfo.ItemID;
+	ItemName = InItemInfo.ItemName;
+	Description = InItemInfo.Description;
+	Icon = InItemInfo.Icon;
+	Count = InItemInfo.Count;
+	MaxStack = InItemInfo.MaxStack;
+}
+
 void AItem::OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(OtherActor);
