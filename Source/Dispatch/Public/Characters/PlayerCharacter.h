@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Characters/BaseCharacter.h"
 #include "Interface/InteractInterface.h"
+#include "Items/Item.h"
 #include "PlayerCharacter.generated.h"
 
 class ANoticeBoard;
@@ -21,6 +22,9 @@ class DISPATCH_API APlayerCharacter : public ABaseCharacter
 
 public:
 	APlayerCharacter();
+
+	UPROPERTY(BlueprintReadOnly, Category = "Inventory")
+	TArray<FDispatchItemInfo> InventoryItems;
 
 protected:
 	virtual void BeginPlay() override;
@@ -196,6 +200,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	AActor* GetCurrentInteractableActor() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Inventory")
+	void AddItem(const FDispatchItemInfo& NewItem);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
+	TArray<FDispatchItemInfo> GetInventoryItems() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Movement")
 	void StartRun();

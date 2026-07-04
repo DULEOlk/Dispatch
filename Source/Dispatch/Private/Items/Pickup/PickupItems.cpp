@@ -30,6 +30,7 @@ void APickupItems::Interact(AActor* Interactor)
 	}
 
 	PlayerCharacter->ClearCurrentInteractable(this);
+	PlayerCharacter->AddItem(GetItemInfo());
 
 	SetActorEnableCollision(false);
 	SetActorHiddenInGame(true);
