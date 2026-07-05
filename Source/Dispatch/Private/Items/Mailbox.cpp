@@ -1,0 +1,133 @@
+﻿// Fill out your copyright notice in the Description page of Project Settings.
+
+#include "Items/Mailbox.h"
+
+#include "Characters/PlayerCharacter.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "NiagaraComponent.h"
+
+AMailbox::AMailbox()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	MailboxMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MailboxMesh"));
+	SetRootComponent(MailboxMesh);
+
+	LetterNiagara = CreateDefaultSubobject<UNiagaraComponent>(TEXT("LetterNiagara"));
+	LetterNiagara->SetupAttachment(MailboxMesh);
+	LetterNiagara->bAutoActivate = false;
+	LetterNiagara->SetVisibility(false, true);
+
+	InteractionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("InteractionBox"));
+	InteractionBox->SetupAttachment(MailboxMesh);
+	InteractionBox->SetBoxExtent(FVector(120.0f, 120.0f, 120.0f));
+	InteractionBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	InteractionBox->SetCollisionObjectType(ECC_WorldDynamic);
+	InteractionBox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	InteractionBox->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	InteractionBox->SetGenerateOverlapEvents(true);
+	InteractionBox->OnComponentBeginOverlap.AddDynamic(this, &AMailbox::OnInteractionBoxBeginOverlap);
+	InteractionBox->OnComponentEndOverlap.AddDynamic(this, &AMailbox::OnInteractionBoxEndOverlap);
+}
+
+void AMailbox::BeginPlay()
+{
+	Super::BeginPlay();
+
+	RefreshMailboxState();
+}
+
+FText AMailbox::GetInteractText_Implementation() const
+{
+	return bHasLetter ? FText::FromString(TEXT("E \u6253\u5F00\u90AE\u7BB1")) : FText::FromString(TEXT("E \u65E0\u90AE\u4EF6"));
+}
+
+void AMailbox::Interact(AActor* Interactor)
+{
+	if (Interactor)
+	{
+		const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(Interactor);
+		if (!PlayerCharacter || !IsInteractorInRange(PlayerCharacter))
+		{
+			return;
+		}
+	}
+
+	if (bHasLetter)
+	{
+		OnLetterTaken(Interactor, LetterItemInfo);
+		SetHasLetter(false);
+
+		if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(Interactor))
+		{
+			TScriptInterface<IInteractInterface> MailboxInteractable;
+			MailboxInteractable.SetObject(this);
+			MailboxInteractable.SetInterface(Cast<IInteractInterface>(this));
+			PlayerCharacter->ClearCurrentInteractable(this);
+			PlayerCharacter->SetCurrentInteractable(MailboxInteractable);
+		}
+
+		return;
+	}
+
+	OnMailboxEmpty(Interactor);
+}
+
+void AMailbox::SetHasLetter(bool bNewHasLetter)
+{
+	bHasLetter = bNewHasLetter;
+	RefreshMailboxState();
+}
+
+void AMailbox::RefreshMailboxState()
+{
+	if (!LetterNiagara)
+	{
+		return;
+	}
+
+	LetterNiagara->SetVisibility(bHasLetter, true);
+	if (bHasLetter)
+	{
+		LetterNiagara->Activate(true);
+	}
+	else
+	{
+		LetterNiagara->Deactivate();
+	}
+}
+
+void AMailbox::OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(OtherActor);
+	if (!PlayerCharacter)
+	{
+		return;
+	}
+
+	InteractorsInRange.Add(PlayerCharacter);
+
+	TScriptInterface<IInteractInterface> MailboxInteractable;
+	MailboxInteractable.SetObject(this);
+	MailboxInteractable.SetInterface(Cast<IInteractInterface>(this));
+	PlayerCharacter->SetCurrentInteractable(MailboxInteractable);
+}
+
+void AMailbox::OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(OtherActor);
+	if (!PlayerCharacter)
+	{
+		return;
+	}
+
+	InteractorsInRange.Remove(PlayerCharacter);
+	PlayerCharacter->ClearCurrentInteractable(this);
+}
+
+bool AMailbox::IsInteractorInRange(const APlayerCharacter* PlayerCharacter) const
+{
+	return PlayerCharacter && InteractorsInRange.Contains(PlayerCharacter);
+}
+
