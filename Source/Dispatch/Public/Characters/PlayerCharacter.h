@@ -110,6 +110,9 @@ protected:
 	UPROPERTY(Transient, BlueprintReadWrite, Category = "Input")
 	bool bBlockPlayerInput = false;
 
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Input|NPC Dialogue")
+	bool bIsInNPCDialogue = false;
+
 	UPROPERTY(Transient)
 	TObjectPtr<ANoticeBoard> CurrentInspectBoard;
 
@@ -191,6 +194,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Input")
 	bool IsPlayerInputBlocked() const { return bBlockPlayerInput; }
+
+	UFUNCTION(BlueprintCallable, Category = "Input|NPC Dialogue")
+	void EnterNPCDialogueMode(UUserWidget* FocusWidget);
+
+	UFUNCTION(BlueprintCallable, Category = "Input|NPC Dialogue")
+	void ExitNPCDialogueMode();
+
+	UFUNCTION(BlueprintCallable, Category = "Input|NPC Dialogue")
+	bool IsInNPCDialogueMode() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	void SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable);

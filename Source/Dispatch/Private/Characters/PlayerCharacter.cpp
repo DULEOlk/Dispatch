@@ -166,7 +166,7 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 
 void APlayerCharacter::Move(const FInputActionValue& Value)
 {
-	if (bBlockPlayerInput || bIsInspecting)
+	if (bIsInNPCDialogue || bBlockPlayerInput || bIsInspecting)
 	{
 		return;
 	}
@@ -192,7 +192,7 @@ void APlayerCharacter::StopMove(const FInputActionValue& Value)
 
 void APlayerCharacter::Look(const FInputActionValue& Value)
 {
-	if (bBlockPlayerInput || bIsInspecting)
+	if (bIsInNPCDialogue || bBlockPlayerInput || bIsInspecting)
 	{
 		return;
 	}
@@ -217,6 +217,11 @@ void APlayerCharacter::CacheWalkSpeed()
 
 void APlayerCharacter::StartRun()
 {
+	if (bIsInNPCDialogue || bBlockPlayerInput)
+	{
+		return;
+	}
+
 	UCharacterMovementComponent* MovementComponent = GetCharacterMovement();
 	if (!MovementComponent)
 	{
@@ -250,6 +255,11 @@ void APlayerCharacter::StopRun()
 
 void APlayerCharacter::StartJump()
 {
+	if (bIsInNPCDialogue || bBlockPlayerInput)
+	{
+		return;
+	}
+
 	Jump();
 }
 
@@ -496,6 +506,76 @@ void APlayerCharacter::SetBlockPlayerInput(bool bBlock)
 	}
 }
 
+void APlayerCharacter::EnterNPCDialogueMode(UUserWidget* FocusWidget)
+{
+	const bool bWasInNPCDialogue = bIsInNPCDialogue;
+	bIsInNPCDialogue = true;
+	bHasMoveInput = false;
+	bTeleportViewBlendActive = false;
+
+	if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())
+	{
+		MovementComponent->StopMovementImmediately();
+	}
+
+	StopRun();
+	StopJump();
+
+	AController* OwningController = GetController();
+	if (OwningController && !bWasInNPCDialogue)
+	{
+		OwningController->SetIgnoreMoveInput(true);
+		OwningController->SetIgnoreLookInput(true);
+	}
+
+	APlayerController* PlayerController = Cast<APlayerController>(OwningController);
+	if (!PlayerController)
+	{
+		return;
+	}
+
+	PlayerController->bShowMouseCursor = true;
+
+	FInputModeGameAndUI InputMode;
+	if (FocusWidget)
+	{
+		InputMode.SetWidgetToFocus(FocusWidget->TakeWidget());
+	}
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	InputMode.SetHideCursorDuringCapture(false);
+	PlayerController->SetInputMode(InputMode);
+}
+
+void APlayerCharacter::ExitNPCDialogueMode()
+{
+	if (!bIsInNPCDialogue)
+	{
+		return;
+	}
+
+	bIsInNPCDialogue = false;
+	bHasMoveInput = false;
+
+	AController* OwningController = GetController();
+	if (OwningController)
+	{
+		OwningController->SetIgnoreMoveInput(false);
+		OwningController->SetIgnoreLookInput(false);
+	}
+
+	APlayerController* PlayerController = Cast<APlayerController>(OwningController);
+	if (PlayerController)
+	{
+		PlayerController->bShowMouseCursor = false;
+		PlayerController->SetInputMode(FInputModeGameOnly());
+	}
+}
+
+bool APlayerCharacter::IsInNPCDialogueMode() const
+{
+	return bIsInNPCDialogue;
+}
+
 void APlayerCharacter::SetCurrentQuestDetailUI(UUserWidget* InWidget)
 {
 	CurrentQuestDetailUI = InWidget;
@@ -714,6 +794,11 @@ void APlayerCharacter::UpdateInteractPrompt() const
 }
 void APlayerCharacter::TryInteract()
 {
+	if (bIsInNPCDialogue || bBlockPlayerInput)
+	{
+		return;
+	}
+
 	if (bIsInspecting)
 	{
 		return;

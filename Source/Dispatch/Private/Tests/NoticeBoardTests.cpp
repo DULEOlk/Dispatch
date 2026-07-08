@@ -9,6 +9,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
+#include "GameFramework/PlayerController.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Tests/DispatchTestUserWidget.h"
 #include "Interactable/DoorTeleportActor.h"
@@ -48,6 +49,12 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("bBlockPlayerInput is blueprint visible"), BlockInputProperty->HasAnyPropertyFlags(CPF_BlueprintVisible));
 	}
 
+	FBoolProperty* NPCDialogueProperty = FindFProperty<FBoolProperty>(APlayerCharacter::StaticClass(), TEXT("bIsInNPCDialogue"));
+	TestNotNull(TEXT("Player character stores bIsInNPCDialogue"), NPCDialogueProperty);
+	if (NPCDialogueProperty)
+	{
+		TestTrue(TEXT("bIsInNPCDialogue is blueprint visible"), NPCDialogueProperty->HasAnyPropertyFlags(CPF_BlueprintVisible));
+	}
 	UFunction* SetBlockInputFunction = APlayerCharacter::StaticClass()->FindFunctionByName(TEXT("SetBlockPlayerInput"));
 	TestNotNull(TEXT("Player character exposes SetBlockPlayerInput"), SetBlockInputFunction);
 	if (SetBlockInputFunction)
@@ -62,6 +69,20 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("IsPlayerInputBlocked is blueprint pure"), IsInputBlockedFunction->HasAnyFunctionFlags(FUNC_BlueprintPure));
 	}
 
+	const TArray<FName> NPCDialogueModeFunctionNames = {
+		TEXT("EnterNPCDialogueMode"),
+		TEXT("ExitNPCDialogueMode"),
+		TEXT("IsInNPCDialogueMode")
+	};
+	for (const FName FunctionName : NPCDialogueModeFunctionNames)
+	{
+		UFunction* Function = APlayerCharacter::StaticClass()->FindFunctionByName(FunctionName);
+		TestNotNull(FString::Printf(TEXT("Player character exposes %s"), *FunctionName.ToString()), Function);
+		if (Function)
+		{
+			TestTrue(FString::Printf(TEXT("%s is blueprint callable"), *FunctionName.ToString()), Function->HasAnyFunctionFlags(FUNC_BlueprintCallable));
+		}
+	}
 	TestNotNull(TEXT("Player character stores CurrentInteractActor"), FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentInteractActor")));
 	FObjectPropertyBase* QuestDetailProperty = FindFProperty<FObjectPropertyBase>(APlayerCharacter::StaticClass(), TEXT("CurrentQuestDetailUI"));
 	TestNotNull(TEXT("Player character stores CurrentQuestDetailUI"), QuestDetailProperty);
@@ -75,22 +96,37 @@ bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Test world exists for overlap candidate fallback"), TestWorld);
 	if (TestWorld)
 	{
+		APlayerController* TestPlayerController = TestWorld->SpawnActor<APlayerController>();
 		APlayerCharacter* TestPlayer = TestWorld->SpawnActor<APlayerCharacter>(APlayerCharacter::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator);
 		AItem* TestItem = TestWorld->SpawnActor<AItem>(AItem::StaticClass(), FVector(100.0f, 0.0f, 0.0f), FRotator::ZeroRotator);
 		ADoorTeleportActor* TestDoor = TestWorld->SpawnActor<ADoorTeleportActor>(ADoorTeleportActor::StaticClass(), FVector(50.0f, 0.0f, 0.0f), FRotator::ZeroRotator);
 
+		TestNotNull(TEXT("Test player controller spawned"), TestPlayerController);
 		TestNotNull(TEXT("Test player spawned"), TestPlayer);
 		TestNotNull(TEXT("Test item spawned"), TestItem);
 		TestNotNull(TEXT("Test door spawned"), TestDoor);
 
-		if (TestPlayer && TestItem && TestDoor)
+		if (TestPlayerController && TestPlayer && TestItem && TestDoor)
 		{
+			TestPlayerController->Possess(TestPlayer);
 			TestFalse(TEXT("Player input is unblocked by default"), TestPlayer->IsPlayerInputBlocked());
 			TestPlayer->SetBlockPlayerInput(true);
 			TestTrue(TEXT("Player input can be blocked"), TestPlayer->IsPlayerInputBlocked());
 			TestPlayer->SetBlockPlayerInput(false);
 			TestFalse(TEXT("Player input can be unblocked"), TestPlayer->IsPlayerInputBlocked());
 
+			UUserWidget* FocusWidget = NewObject<UDispatchTestUserWidget>(TestPlayer);
+			TestFalse(TEXT("Player is not in NPC dialogue by default"), TestPlayer->IsInNPCDialogueMode());
+			TestPlayer->EnterNPCDialogueMode(FocusWidget);
+			TestTrue(TEXT("Entering NPC dialogue marks player dialogue mode"), TestPlayer->IsInNPCDialogueMode());
+			TestTrue(TEXT("NPC dialogue ignores movement input"), TestPlayerController->IsMoveInputIgnored());
+			TestTrue(TEXT("NPC dialogue ignores look input"), TestPlayerController->IsLookInputIgnored());
+			TestTrue(TEXT("NPC dialogue shows mouse cursor"), TestPlayerController->bShowMouseCursor);
+			TestPlayer->ExitNPCDialogueMode();
+			TestFalse(TEXT("Exiting NPC dialogue clears player dialogue mode"), TestPlayer->IsInNPCDialogueMode());
+			TestFalse(TEXT("NPC dialogue exit restores movement input"), TestPlayerController->IsMoveInputIgnored());
+			TestFalse(TEXT("NPC dialogue exit restores look input"), TestPlayerController->IsLookInputIgnored());
+			TestFalse(TEXT("NPC dialogue exit hides mouse cursor"), TestPlayerController->bShowMouseCursor);
 			TScriptInterface<IInteractInterface> ItemInteractable;
 			ItemInteractable.SetObject(TestItem);
 			ItemInteractable.SetInterface(Cast<IInteractInterface>(TestItem));
