@@ -23,9 +23,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HUD|Interaction")
 	void HideInteractPrompt();
 
+	UFUNCTION(BlueprintCallable, Category = "HUD|Day Night")
+	void UpdateDayNightDisplay(int32 NewCurrentDay, bool bNewIsDay);
+
 protected:
 	virtual void NativeConstruct() override;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "HUD|Interaction")
 	TObjectPtr<UTextBlock> Text_InteractPrompt;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "HUD|Day Night")
+	TObjectPtr<UTextBlock> day;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "HUD|Day Night")
+	TObjectPtr<UTextBlock> time;
 };
