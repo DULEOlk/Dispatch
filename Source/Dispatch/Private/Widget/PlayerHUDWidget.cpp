@@ -31,3 +31,16 @@ void UPlayerHUDWidget::HideInteractPrompt()
 
 	Text_InteractPrompt->SetVisibility(ESlateVisibility::Collapsed);
 }
+
+void UPlayerHUDWidget::UpdateDayNightDisplay(int32 NewCurrentDay, bool bNewIsDay)
+{
+	if (day)
+	{
+		day->SetText(FText::AsNumber(NewCurrentDay));
+	}
+
+	if (time)
+	{
+		time->SetText(FText::FromString(bNewIsDay ? TEXT("Day") : TEXT("Night")));
+	}
+}
