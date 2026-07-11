@@ -7,6 +7,7 @@
 #include "Editor.h"
 #include "Engine/World.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "Tests/DayNightTestListener.h"
 #include "UObject/UnrealType.h"
 
 namespace Dispatch::Tests
@@ -130,6 +131,13 @@ bool FDayNightManagerApiTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	FMulticastDelegateProperty* ChangedProperty = FindFProperty<FMulticastDelegateProperty>(ManagerClass, TEXT("OnDayNightChanged"));
+	TestNotNull(TEXT("OnDayNightChanged delegate exists"), ChangedProperty);
+	if (ChangedProperty)
+	{
+		TestTrue(TEXT("OnDayNightChanged is blueprint assignable"), ChangedProperty->HasAnyPropertyFlags(CPF_BlueprintAssignable));
+	}
+
 	TestFalse(TEXT("Day night manager does not tick by default"), Defaults->PrimaryActorTick.bCanEverTick);
 
 	return true;
@@ -178,10 +186,24 @@ bool FDayNightManagerBehaviorTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Night actor visible at night"), NightActor->IsHidden());
 	TestFalse(TEXT("Day component hidden at night"), DayComponent->IsVisible());
 	TestTrue(TEXT("Night component visible at night"), NightComponent->IsVisible());
+	TestEqual(TEXT("Night time text is localized for HUD"), Manager->GetTimeOfDayText().ToString(), FString(TEXT("黑夜")));
+
+	UDayNightTestListener* Listener = NewObject<UDayNightTestListener>();
+	TestNotNull(TEXT("Day night event listener can be created"), Listener);
+	if (Listener)
+	{
+		Manager->OnDayNightChanged.AddDynamic(Listener, &UDayNightTestListener::HandleDayNightChanged);
+	}
 
 	Manager->EndCurrentDay();
 	TestTrue(TEXT("bIsDay can be read after EndCurrentDay"), Dispatch::Tests::GetBoolPropertyValue(Manager, TEXT("bIsDay"), bIsDay));
 	TestFalse(TEXT("EndCurrentDay switches to night"), bIsDay);
+	if (Listener)
+	{
+		TestEqual(TEXT("Night event keeps the current day"), Listener->ReceivedDay, 1);
+		TestFalse(TEXT("Night event reports night"), Listener->bReceivedIsDay);
+		TestEqual(TEXT("Night transition broadcasts once"), Listener->BroadcastCount, 1);
+	}
 
 	Manager->StartNextDay();
 	int32 CurrentDay = 0;
@@ -193,9 +215,15 @@ bool FDayNightManagerBehaviorTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Night actor hidden during day"), NightActor->IsHidden());
 	TestTrue(TEXT("Day component visible during day"), DayComponent->IsVisible());
 	TestFalse(TEXT("Night component hidden during day"), NightComponent->IsVisible());
+	if (Listener)
+	{
+		TestEqual(TEXT("Day event reports the incremented date"), Listener->ReceivedDay, 2);
+		TestTrue(TEXT("Day event reports daytime"), Listener->bReceivedIsDay);
+		TestEqual(TEXT("Both transitions broadcast"), Listener->BroadcastCount, 2);
+	}
 
 	TestEqual(TEXT("Current day text is suitable for HUD day binding"), Manager->GetCurrentDayText().ToString(), FString(TEXT("2")));
-	TestEqual(TEXT("Time text is suitable for HUD time binding"), Manager->GetTimeOfDayText().ToString(), FString(TEXT("Day")));
+	TestEqual(TEXT("Time text is suitable for HUD time binding"), Manager->GetTimeOfDayText().ToString(), FString(TEXT("白天")));
 
 	return true;
 }

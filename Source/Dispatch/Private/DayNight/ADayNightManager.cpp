@@ -25,6 +25,8 @@ void ADayNightManager::SetDayNight(bool bNewIsDay)
 	SetActorGroupVisible(DayActors, bIsDay);
 	SetActorGroupVisible(NightActors, !bIsDay);
 
+	OnDayNightChanged.Broadcast(CurrentDay, bIsDay);
+
 	UE_LOG(LogDayNightManager, Log, TEXT("Switched to %s. CurrentDay=%d"), bIsDay ? TEXT("Day") : TEXT("Night"), CurrentDay);
 }
 
@@ -46,7 +48,9 @@ FText ADayNightManager::GetCurrentDayText() const
 
 FText ADayNightManager::GetTimeOfDayText() const
 {
-	return FText::FromString(bIsDay ? TEXT("Day") : TEXT("Night"));
+	return bIsDay
+		? NSLOCTEXT("DispatchDayNight", "Day", "白天")
+		: NSLOCTEXT("DispatchDayNight", "Night", "黑夜");
 }
 
 void ADayNightManager::SetActorGroupVisible(const TArray<TObjectPtr<AActor>>& Actors, bool bVisible) const
