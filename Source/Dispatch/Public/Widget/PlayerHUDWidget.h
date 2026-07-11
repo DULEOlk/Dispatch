@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "PlayerHUDWidget.generated.h"
 
+class ADayNightManager;
 class UTextBlock;
 
 /**
@@ -28,13 +29,20 @@ public:
 
 protected:
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "HUD|Interaction")
 	TObjectPtr<UTextBlock> Text_InteractPrompt;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "HUD|Day Night")
-	TObjectPtr<UTextBlock> day;
+	TObjectPtr<UTextBlock> Text_Day;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "HUD|Day Night")
-	TObjectPtr<UTextBlock> time;
+	TObjectPtr<UTextBlock> Text_Time;
+
+private:
+	void BindToDayNightManager();
+	void UnbindFromDayNightManager();
+
+	TWeakObjectPtr<ADayNightManager> BoundDayNightManager;
 };

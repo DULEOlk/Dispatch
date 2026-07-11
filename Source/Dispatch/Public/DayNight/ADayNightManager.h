@@ -6,6 +6,8 @@
 #include "GameFramework/Actor.h"
 #include "ADayNightManager.generated.h"
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDayNightChanged, int32, NewCurrentDay, bool, bNewIsDay);
+
 UCLASS()
 class DISPATCH_API ADayNightManager : public AActor
 {
@@ -13,6 +15,9 @@ class DISPATCH_API ADayNightManager : public AActor
 
 public:
 	ADayNightManager();
+
+	UPROPERTY(BlueprintAssignable, Category = "Day Night")
+	FOnDayNightChanged OnDayNightChanged;
 
 	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "Day Night")
 	int32 CurrentDay = 1;

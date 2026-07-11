@@ -28,7 +28,7 @@ bool FPlayerHUDWidgetDayNightApiTest::RunTest(const FString& Parameters)
 {
 	const UClass* WidgetClass = UPlayerHUDWidget::StaticClass();
 
-	for (const FName PropertyName : {TEXT("day"), TEXT("time")})
+	for (const FName PropertyName : {TEXT("Text_Day"), TEXT("Text_Time")})
 	{
 		FObjectPropertyBase* TextBlockProperty = FindFProperty<FObjectPropertyBase>(WidgetClass, PropertyName);
 		TestNotNull(FString::Printf(TEXT("%s text block binding exists"), *PropertyName.ToString()), TextBlockProperty);
@@ -67,10 +67,10 @@ bool FPlayerHUDWidgetDayNightBehaviorTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	UTextBlock* DayText = Dispatch::Tests::AssignTextBlock(Widget, TEXT("day"));
-	UTextBlock* TimeText = Dispatch::Tests::AssignTextBlock(Widget, TEXT("time"));
-	TestNotNull(TEXT("day text block can be assigned"), DayText);
-	TestNotNull(TEXT("time text block can be assigned"), TimeText);
+	UTextBlock* DayText = Dispatch::Tests::AssignTextBlock(Widget, TEXT("Text_Day"));
+	UTextBlock* TimeText = Dispatch::Tests::AssignTextBlock(Widget, TEXT("Text_Time"));
+	TestNotNull(TEXT("Text_Day text block can be assigned"), DayText);
+	TestNotNull(TEXT("Text_Time text block can be assigned"), TimeText);
 	if (!DayText || !TimeText)
 	{
 		return false;
@@ -86,13 +86,13 @@ bool FPlayerHUDWidgetDayNightBehaviorTest::RunTest(const FString& Parameters)
 	Widget->ProcessEvent(UpdateFunction, &NightParams);
 
 	TestEqual(TEXT("HUD day text shows the current day number"), DayText->GetText().ToString(), FString(TEXT("3")));
-	TestEqual(TEXT("HUD time text shows night"), TimeText->GetText().ToString(), FString(TEXT("Night")));
+	TestEqual(TEXT("HUD time text shows night"), TimeText->GetText().ToString(), FString(TEXT("黑夜")));
 
 	FUpdateDayNightDisplayParams DayParams{4, true};
 	Widget->ProcessEvent(UpdateFunction, &DayParams);
 
 	TestEqual(TEXT("HUD day text updates to the next day number"), DayText->GetText().ToString(), FString(TEXT("4")));
-	TestEqual(TEXT("HUD time text shows day"), TimeText->GetText().ToString(), FString(TEXT("Day")));
+	TestEqual(TEXT("HUD time text shows day"), TimeText->GetText().ToString(), FString(TEXT("白天")));
 
 	return true;
 }
