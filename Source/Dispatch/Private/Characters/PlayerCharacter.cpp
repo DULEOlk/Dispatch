@@ -510,6 +510,7 @@ void APlayerCharacter::EnterNPCDialogueMode(UUserWidget* FocusWidget)
 {
 	const bool bWasInNPCDialogue = bIsInNPCDialogue;
 	bIsInNPCDialogue = true;
+	UpdateInteractPrompt();
 	bHasMoveInput = false;
 	bTeleportViewBlendActive = false;
 
@@ -569,6 +570,8 @@ void APlayerCharacter::ExitNPCDialogueMode()
 		PlayerController->bShowMouseCursor = false;
 		PlayerController->SetInputMode(FInputModeGameOnly());
 	}
+
+	UpdateInteractPrompt();
 }
 
 bool APlayerCharacter::IsInNPCDialogueMode() const
@@ -777,7 +780,7 @@ void APlayerCharacter::UpdateInteractPrompt() const
 		return;
 	}
 
-	if (bIsInspecting || !CurrentInteractActor)
+	if (bIsInspecting || bIsInNPCDialogue || !CurrentInteractActor)
 	{
 		PlayerHUD->HideInteractPrompt();
 		return;

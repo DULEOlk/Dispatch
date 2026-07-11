@@ -6,6 +6,7 @@
 #include "NPCCharacter.generated.h"
 
 class UBoxComponent;
+class USphereComponent;
 class UPrimitiveComponent;
 class UNPCCommissionComponent;
 class UNPCDialogueComponent;
@@ -15,6 +16,24 @@ class UNPCStoryMemoryComponent;
 class APlayerCharacter;
 struct FHitResult;
 
+UENUM(BlueprintType)
+enum class ENPCBehaviorMode : uint8
+{
+	StoryLocked,
+	FreeRoam,
+	InConversation
+};
+
+UENUM(BlueprintType)
+enum class ENPCProximityTalkState : uint8
+{
+	Idle,
+	NoticedPlayer,
+	ApproachingPlayer,
+	WaitingForChoice,
+	Cooldown
+};
+
 UCLASS()
 class DISPATCH_API ANPCCharacter : public ACharacter, public IInteractInterface
 {
@@ -23,8 +42,13 @@ class DISPATCH_API ANPCCharacter : public ACharacter, public IInteractInterface
 public:
 	ANPCCharacter();
 
+	virtual void Tick(float DeltaTime) override;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
 	UBoxComponent* InteractionBox;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
+	USphereComponent* VisionSphere;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
 	UNPCInfoComponent* NPCInfoComponent;
@@ -41,9 +65,32 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
 	UNPCStoryMemoryComponent* NPCStoryMemoryComponent;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NPC|Behavior")
+	ENPCBehaviorMode BehaviorMode = ENPCBehaviorMode::StoryLocked;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Behavior")
+	ENPCProximityTalkState ProximityTalkState = ENPCProximityTalkState::Idle;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Vision", meta = (ClampMin = "0.0"))
+	float NoticeRadius = 1000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Vision", meta = (ClampMin = "0.0", ClampMax = "180.0"))
+	float VisionHalfAngle = 70.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Vision", meta = (ClampMin = "0.0"))
+	float ConversationRadius = 220.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Vision", meta = (ClampMin = "0.0"))
+	float LoseInterestRadius = 1500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "NPC|Story")
+	bool bHasOfferedProximityStory = false;
+
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "NPC|Conversation")
 	TObjectPtr<APlayerCharacter> ConversationPlayer;
 
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "NPC|Proximity")
+	TObjectPtr<APlayerCharacter> ProximityTargetPlayer;
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Interaction")
 	void InteractWithPlayer(AActor* Interactor);
@@ -57,9 +104,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")
 	bool TryAssignCommission(FName CommissionID);
 
+	UFUNCTION(BlueprintCallable, Category = "NPC|Behavior")
+	void SetBehaviorMode(ENPCBehaviorMode NewMode);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Proximity")
+	bool TryNoticePlayer(APlayerCharacter* PlayerCharacter);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Proximity")
+	void AbortProximityTalk();
+
 	UFUNCTION(BlueprintCallable, Category = "NPC|Conversation")
 	void EnterConversation(AActor* Interactor);
-
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Conversation")
 	void StartProactiveStoryOffer(AActor* Interactor);
@@ -138,4 +193,16 @@ protected:
 
 	UFUNCTION()
 	void OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
+
+	UFUNCTION()
+	void OnVisionSphereBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	bool CanStartProximityTalk(APlayerCharacter* PlayerCharacter) const;
+	bool CanSeePlayer(APlayerCharacter* PlayerCharacter) const;
+	void BeginApproachPlayer(APlayerCharacter* PlayerCharacter);
+	void UpdateApproachPlayer(float DeltaTime);
+	void FinishApproachAndShowChoices();
+
+private:
+	ENPCBehaviorMode BehaviorModeBeforeConversation = ENPCBehaviorMode::StoryLocked;
 };

@@ -1,5 +1,6 @@
 #include "Characters/NPCCharacter.h"
 
+#include "AIController.h"
 #include "Characters/PlayerCharacter.h"
 #include "Component/NPCCommissionComponent.h"
 #include "Component/NPCDialogueComponent.h"
@@ -7,6 +8,7 @@
 #include "Component/NPCRoutineComponent.h"
 #include "Component/NPCStoryMemoryComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/SphereComponent.h"
 
 namespace
 {
@@ -18,11 +20,6 @@ FText GetNPCSpeakerName(const ANPCCharacter* NPC)
 	}
 
 	return NPC ? FText::FromString(NPC->GetName()) : FText::GetEmpty();
-}
-
-int32 GetNPCTrust(const ANPCCharacter* NPC)
-{
-	return NPC && NPC->NPCInfoComponent ? NPC->NPCInfoComponent->GetNPCInfo().Trust : 0;
 }
 
 FText GetDialogueLineOrFallback(const UNPCDialogueComponent* DialogueComponent, ENPCDialogueContext Context, const FText& Fallback)
@@ -44,7 +41,7 @@ FText GetDialogueLineOrFallback(const UNPCDialogueComponent* DialogueComponent, 
 
 ANPCCharacter::ANPCCharacter()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 
 	InteractionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("InteractionBox"));
 	InteractionBox->SetupAttachment(GetRootComponent());
@@ -57,11 +54,31 @@ ANPCCharacter::ANPCCharacter()
 	InteractionBox->OnComponentBeginOverlap.AddDynamic(this, &ANPCCharacter::OnInteractionBoxBeginOverlap);
 	InteractionBox->OnComponentEndOverlap.AddDynamic(this, &ANPCCharacter::OnInteractionBoxEndOverlap);
 
+	VisionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("VisionSphere"));
+	VisionSphere->SetupAttachment(GetRootComponent());
+	VisionSphere->SetSphereRadius(NoticeRadius);
+	VisionSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	VisionSphere->SetCollisionObjectType(ECC_WorldDynamic);
+	VisionSphere->SetCollisionResponseToAllChannels(ECR_Ignore);
+	VisionSphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	VisionSphere->SetGenerateOverlapEvents(true);
+	VisionSphere->OnComponentBeginOverlap.AddDynamic(this, &ANPCCharacter::OnVisionSphereBeginOverlap);
+
 	NPCInfoComponent = CreateDefaultSubobject<UNPCInfoComponent>(TEXT("NPCInfoComponent"));
 	NPCDialogueComponent = CreateDefaultSubobject<UNPCDialogueComponent>(TEXT("NPCDialogueComponent"));
 	NPCCommissionComponent = CreateDefaultSubobject<UNPCCommissionComponent>(TEXT("NPCCommissionComponent"));
 	NPCRoutineComponent = CreateDefaultSubobject<UNPCRoutineComponent>(TEXT("NPCRoutineComponent"));
 	NPCStoryMemoryComponent = CreateDefaultSubobject<UNPCStoryMemoryComponent>(TEXT("NPCStoryMemoryComponent"));
+}
+
+void ANPCCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	if (ProximityTalkState == ENPCProximityTalkState::ApproachingPlayer)
+	{
+		UpdateApproachPlayer(DeltaTime);
+	}
 }
 
 void ANPCCharacter::InteractWithPlayer(AActor* Interactor)
@@ -98,8 +115,63 @@ bool ANPCCharacter::TryAssignCommission(FName CommissionID)
 	return true;
 }
 
+void ANPCCharacter::SetBehaviorMode(ENPCBehaviorMode NewMode)
+{
+	if (BehaviorMode == NewMode)
+	{
+		return;
+	}
+
+	if (NewMode == ENPCBehaviorMode::StoryLocked)
+	{
+		AbortProximityTalk();
+	}
+
+	BehaviorMode = NewMode;
+}
+
+bool ANPCCharacter::TryNoticePlayer(APlayerCharacter* PlayerCharacter)
+{
+	if (!CanStartProximityTalk(PlayerCharacter) || !CanSeePlayer(PlayerCharacter))
+	{
+		return false;
+	}
+
+	bHasOfferedProximityStory = true;
+	ProximityTargetPlayer = PlayerCharacter;
+	ProximityTalkState = ENPCProximityTalkState::NoticedPlayer;
+
+	const FText Line = NPCStoryMemoryComponent
+		? NPCStoryMemoryComponent->GetAvailableHook(0)
+		: FText::FromString(TEXT("\u6211\u6709\u4E9B\u8BDD\u60F3\u8DDF\u4F60\u8BF4\u3002"));
+
+	OnNPCSubtitleRequested(GetNPCSpeakerName(this), Line);
+	BeginApproachPlayer(PlayerCharacter);
+	return true;
+}
+
+void ANPCCharacter::AbortProximityTalk()
+{
+	if (AAIController* AIController = Cast<AAIController>(GetController()))
+	{
+		AIController->StopMovement();
+	}
+
+	ProximityTargetPlayer = nullptr;
+	ProximityTalkState = ENPCProximityTalkState::Idle;
+
+	if (BehaviorMode == ENPCBehaviorMode::InConversation)
+	{
+		BehaviorMode = BehaviorModeBeforeConversation;
+	}
+}
+
 void ANPCCharacter::EnterConversation(AActor* Interactor)
 {
+	BehaviorModeBeforeConversation = BehaviorMode;
+	BehaviorMode = ENPCBehaviorMode::InConversation;
+	ProximityTalkState = ENPCProximityTalkState::WaitingForChoice;
+
 	ConversationPlayer = Cast<APlayerCharacter>(Interactor);
 	if (ConversationPlayer)
 	{
@@ -115,9 +187,12 @@ void ANPCCharacter::EnterConversation(AActor* Interactor)
 	OnShowManualChoices();
 }
 
-
 void ANPCCharacter::StartProactiveStoryOffer(AActor* Interactor)
 {
+	BehaviorModeBeforeConversation = BehaviorMode;
+	BehaviorMode = ENPCBehaviorMode::InConversation;
+	ProximityTalkState = ENPCProximityTalkState::WaitingForChoice;
+
 	ConversationPlayer = Cast<APlayerCharacter>(Interactor);
 	if (ConversationPlayer)
 	{
@@ -130,7 +205,7 @@ void ANPCCharacter::StartProactiveStoryOffer(AActor* Interactor)
 	}
 
 	const FText Line = NPCStoryMemoryComponent
-		? NPCStoryMemoryComponent->GetAvailableHook(GetNPCTrust(this))
+		? NPCStoryMemoryComponent->GetAvailableHook(0)
 		: FText::FromString(TEXT("\u6211\u6709\u4E9B\u4E8B\u60F3\u544A\u8BC9\u4F60\u3002"));
 
 	OnNPCSubtitleRequested(GetNPCSpeakerName(this), Line);
@@ -154,12 +229,16 @@ void ANPCCharacter::ExitConversation()
 		ConversationPlayer->ExitNPCDialogueMode();
 		ConversationPlayer = nullptr;
 	}
+
+	ProximityTargetPlayer = nullptr;
+	ProximityTalkState = ENPCProximityTalkState::Idle;
+	BehaviorMode = BehaviorModeBeforeConversation;
 }
 
 void ANPCCharacter::AcceptStoryOffer()
 {
 	const FText Line = NPCStoryMemoryComponent
-		? NPCStoryMemoryComponent->GetAvailableStory(GetNPCTrust(this))
+		? NPCStoryMemoryComponent->GetAvailableStory(0)
 		: FText::FromString(TEXT("\u6211\u73B0\u5728\u8FD8\u6CA1\u6709\u66F4\u591A\u6D88\u606F\u3002"));
 
 	OnNPCSubtitleRequested(GetNPCSpeakerName(this), Line);
@@ -169,6 +248,10 @@ void ANPCCharacter::AcceptStoryOffer()
 		ConversationPlayer->ExitNPCDialogueMode();
 		ConversationPlayer = nullptr;
 	}
+
+	ProximityTargetPlayer = nullptr;
+	ProximityTalkState = ENPCProximityTalkState::Idle;
+	BehaviorMode = BehaviorModeBeforeConversation;
 }
 
 void ANPCCharacter::DeclineStoryOffer()
@@ -185,12 +268,16 @@ void ANPCCharacter::DeclineStoryOffer()
 		ConversationPlayer->ExitNPCDialogueMode();
 		ConversationPlayer = nullptr;
 	}
+
+	ProximityTargetPlayer = nullptr;
+	ProximityTalkState = ENPCProximityTalkState::Idle;
+	BehaviorMode = BehaviorModeBeforeConversation;
 }
 
 void ANPCCharacter::AskRecentEvent()
 {
 	const FText Line = NPCStoryMemoryComponent
-		? NPCStoryMemoryComponent->GetAvailableStory(GetNPCTrust(this))
+		? NPCStoryMemoryComponent->GetAvailableStory(0)
 		: FText::FromString(TEXT("\u6211\u73B0\u5728\u8FD8\u6CA1\u6709\u66F4\u591A\u6D88\u606F\u3002"));
 
 	OnNPCSubtitleRequested(GetNPCSpeakerName(this), Line);
@@ -199,7 +286,7 @@ void ANPCCharacter::AskRecentEvent()
 FText ANPCCharacter::AskOutsideStory()
 {
 	const FText Line = NPCStoryMemoryComponent
-		? NPCStoryMemoryComponent->GetAvailableStory(GetNPCTrust(this))
+		? NPCStoryMemoryComponent->GetAvailableStory(0)
 		: FText::FromString(TEXT("\u6211\u73B0\u5728\u8FD8\u6CA1\u6709\u66F4\u591A\u6D88\u606F\u3002"));
 
 	OnNPCSubtitleRequested(GetNPCSpeakerName(this), Line);
@@ -228,10 +315,6 @@ FText ANPCCharacter::GetCommissionOpinion(FName CommissionID)
 	if (!NPCCommissionComponent || NPCCommissionComponent->GetCommissionState() != ENPCCommissionState::Available)
 	{
 		Line = FText::FromString(TEXT("\u6211\u73B0\u5728\u6CA1\u529E\u6CD5\u63A5\u65B0\u7684\u59D4\u6258\u3002"));
-	}
-	else if (NPCInfoComponent && NPCInfoComponent->GetNPCInfo().Energy < 30)
-	{
-		Line = FText::FromString(TEXT("\u6211\u4ECA\u5929\u72B6\u6001\u4E0D\u597D\uFF0C\u53EF\u80FD\u6491\u4E0D\u5230\u56DE\u6765\u3002"));
 	}
 	else
 	{
@@ -299,4 +382,114 @@ void ANPCCharacter::OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedCo
 	}
 
 	PlayerCharacter->ClearCurrentInteractable(this);
+}
+
+void ANPCCharacter::OnVisionSphereBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(OtherActor);
+	if (!PlayerCharacter)
+	{
+		return;
+	}
+
+	TryNoticePlayer(PlayerCharacter);
+}
+
+bool ANPCCharacter::CanStartProximityTalk(APlayerCharacter* PlayerCharacter) const
+{
+	return PlayerCharacter
+		&& BehaviorMode == ENPCBehaviorMode::FreeRoam
+		&& ProximityTalkState == ENPCProximityTalkState::Idle
+		&& !bHasOfferedProximityStory
+		&& !PlayerCharacter->IsInNPCDialogueMode();
+}
+
+bool ANPCCharacter::CanSeePlayer(APlayerCharacter* PlayerCharacter) const
+{
+	if (!PlayerCharacter)
+	{
+		return false;
+	}
+
+	const FVector ToPlayer = PlayerCharacter->GetActorLocation() - GetActorLocation();
+	if (ToPlayer.SizeSquared() > FMath::Square(NoticeRadius))
+	{
+		return false;
+	}
+
+	const FVector DirectionToPlayer = ToPlayer.GetSafeNormal();
+	if (DirectionToPlayer.IsNearlyZero())
+	{
+		return true;
+	}
+
+	const float Dot = FVector::DotProduct(GetActorForwardVector(), DirectionToPlayer);
+	const float MinDot = FMath::Cos(FMath::DegreesToRadians(VisionHalfAngle));
+	return Dot >= MinDot;
+}
+
+void ANPCCharacter::BeginApproachPlayer(APlayerCharacter* PlayerCharacter)
+{
+	if (!PlayerCharacter)
+	{
+		AbortProximityTalk();
+		return;
+	}
+
+	ProximityTargetPlayer = PlayerCharacter;
+	ProximityTalkState = ENPCProximityTalkState::ApproachingPlayer;
+
+	if (AAIController* AIController = Cast<AAIController>(GetController()))
+	{
+		AIController->MoveToActor(PlayerCharacter, ConversationRadius);
+	}
+}
+
+void ANPCCharacter::UpdateApproachPlayer(float DeltaTime)
+{
+	if (!ProximityTargetPlayer)
+	{
+		AbortProximityTalk();
+		return;
+	}
+
+	const float DistanceSquared = FVector::DistSquared(GetActorLocation(), ProximityTargetPlayer->GetActorLocation());
+	if (DistanceSquared > FMath::Square(LoseInterestRadius))
+	{
+		AbortProximityTalk();
+		return;
+	}
+
+	if (DistanceSquared <= FMath::Square(ConversationRadius))
+	{
+		FinishApproachAndShowChoices();
+	}
+}
+
+void ANPCCharacter::FinishApproachAndShowChoices()
+{
+	if (!ProximityTargetPlayer)
+	{
+		AbortProximityTalk();
+		return;
+	}
+
+	if (AAIController* AIController = Cast<AAIController>(GetController()))
+	{
+		AIController->StopMovement();
+	}
+
+	BehaviorModeBeforeConversation = BehaviorMode;
+	BehaviorMode = ENPCBehaviorMode::InConversation;
+	ProximityTalkState = ENPCProximityTalkState::WaitingForChoice;
+	ConversationPlayer = ProximityTargetPlayer;
+
+	ConversationPlayer->EnterNPCDialogueMode(nullptr);
+
+	if (NPCRoutineComponent)
+	{
+		NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Talking);
+	}
+
+	OnShowStoryOfferChoices();
 }

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Quest/QuestTypes.h"
 #include "NPCCommissionComponent.generated.h"
 
 UENUM(BlueprintType)
@@ -28,10 +29,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Commission")
 	FName CurrentCommissionID = NAME_None;
 
-	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission")
+	bool bHasActiveCommission = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission")
+	FQuestInfo ActiveCommission;
+
+	UFUNCTION(BlueprintCallable, Category = "Commission")
+	bool CanAcceptCommission(const FQuestInfo& QuestInfo) const;
+
 	bool CanAcceptCommission(FName CommissionID) const;
 
-	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")
+	UFUNCTION(BlueprintCallable, Category = "Commission")
+	bool AssignCommission(const FQuestInfo& QuestInfo);
+
 	bool AssignCommission(FName CommissionID);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")

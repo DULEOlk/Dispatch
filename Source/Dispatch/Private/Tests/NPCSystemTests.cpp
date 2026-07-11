@@ -10,10 +10,31 @@
 #include "Component/NPCRoutineComponent.h"
 #include "Component/NPCStoryMemoryComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/SphereComponent.h"
+#include "Components/TextBlock.h"
 #include "Controller/DispatchPlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Interface/InteractInterface.h"
+#include "Quest/QuestTypes.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "UObject/UnrealType.h"
+#include "Widget/PlayerHUDWidget.h"
+
+namespace Dispatch::NPCTests
+{
+static UTextBlock* AssignInteractPromptTextBlock(UPlayerHUDWidget* Widget)
+{
+	FObjectPropertyBase* PromptProperty = FindFProperty<FObjectPropertyBase>(Widget->GetClass(), TEXT("Text_InteractPrompt"));
+	if (!PromptProperty || !PromptProperty->PropertyClass->IsChildOf(UTextBlock::StaticClass()))
+	{
+		return nullptr;
+	}
+
+	UTextBlock* PromptTextBlock = NewObject<UTextBlock>(Widget);
+	PromptProperty->SetObjectPropertyValue_InContainer(Widget, PromptTextBlock);
+	return PromptTextBlock;
+}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNPCComponentsApiTest, "Dispatch.NPC.Components.Api", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -23,10 +44,15 @@ bool FNPCComponentsApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("DialogueLines property exists"), FindFProperty<FArrayProperty>(UNPCDialogueComponent::StaticClass(), TEXT("DialogueLines")));
 	TestNotNull(TEXT("CommissionState property exists"), FindFProperty<FEnumProperty>(UNPCCommissionComponent::StaticClass(), TEXT("CommissionState")));
 	TestNotNull(TEXT("CurrentCommissionID property exists"), FindFProperty<FNameProperty>(UNPCCommissionComponent::StaticClass(), TEXT("CurrentCommissionID")));
+	TestNotNull(TEXT("Has active commission property exists"), FindFProperty<FBoolProperty>(UNPCCommissionComponent::StaticClass(), TEXT("bHasActiveCommission")));
+	TestNotNull(TEXT("Active commission property exists"), FindFProperty<FStructProperty>(UNPCCommissionComponent::StaticClass(), TEXT("ActiveCommission")));
 	TestNotNull(TEXT("RoutineState property exists"), FindFProperty<FEnumProperty>(UNPCRoutineComponent::StaticClass(), TEXT("RoutineState")));
 	TestNotNull(TEXT("KnownStories property exists"), FindFProperty<FArrayProperty>(UNPCStoryMemoryComponent::StaticClass(), TEXT("KnownStories")));
 	TestNotNull(TEXT("Story hook property exists"), FindFProperty<FTextProperty>(FNPCStoryMemory::StaticStruct(), TEXT("HookText")));
 	TestNotNull(TEXT("NPC interaction box property exists"), FindFProperty<FObjectProperty>(ANPCCharacter::StaticClass(), TEXT("InteractionBox")));
+	TestNotNull(TEXT("NPC vision sphere property exists"), FindFProperty<FObjectProperty>(ANPCCharacter::StaticClass(), TEXT("VisionSphere")));
+	TestNotNull(TEXT("NPC behavior mode property exists"), FindFProperty<FEnumProperty>(ANPCCharacter::StaticClass(), TEXT("BehaviorMode")));
+	TestNotNull(TEXT("NPC proximity talk state property exists"), FindFProperty<FEnumProperty>(ANPCCharacter::StaticClass(), TEXT("ProximityTalkState")));
 	TestNotNull(TEXT("NPC story memory component property exists"), FindFProperty<FObjectProperty>(ANPCCharacter::StaticClass(), TEXT("NPCStoryMemoryComponent")));
 
 	const TArray<UClass*> ApiClasses = {
@@ -40,10 +66,6 @@ bool FNPCComponentsApiTest::RunTest(const FString& Parameters)
 
 	const TArray<FName> RequiredBlueprintCallableNames = {
 		TEXT("GetNPCInfo"),
-		TEXT("SetTrust"),
-		TEXT("AddTrust"),
-		TEXT("SetEnergy"),
-		TEXT("HasSkill"),
 		TEXT("GetDialogueLine"),
 		TEXT("CanAcceptCommission"),
 		TEXT("AssignCommission"),
@@ -57,6 +79,9 @@ bool FNPCComponentsApiTest::RunTest(const FString& Parameters)
 		TEXT("GetAvailableStory"),
 		TEXT("EnterConversation"),
 		TEXT("StartProactiveStoryOffer"),
+		TEXT("SetBehaviorMode"),
+		TEXT("TryNoticePlayer"),
+		TEXT("AbortProximityTalk"),
 		TEXT("ExitConversation"),
 		TEXT("AcceptStoryOffer"),
 		TEXT("DeclineStoryOffer"),
@@ -115,14 +140,8 @@ bool FNPCComponentsBehaviorTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	InfoComponent->NPCInfo.Skills.Add(TEXT("Cooking"));
-	InfoComponent->SetTrust(10);
-	InfoComponent->AddTrust(5);
-	InfoComponent->SetEnergy(80);
-	TestEqual(TEXT("Trust can be set and added"), InfoComponent->GetNPCInfo().Trust, 15);
-	TestEqual(TEXT("Energy can be set"), InfoComponent->GetNPCInfo().Energy, 80);
-	TestTrue(TEXT("Skill lookup finds existing skill"), InfoComponent->HasSkill(TEXT("Cooking")));
-	TestFalse(TEXT("Skill lookup rejects missing skill"), InfoComponent->HasSkill(TEXT("Mining")));
+	InfoComponent->NPCInfo.NPCID = TEXT("Mara");
+	TestEqual(TEXT("GetNPCInfo returns the stored NPC ID"), InfoComponent->GetNPCInfo().NPCID, FName(TEXT("Mara")));
 
 	UNPCDialogueComponent* DialogueComponent = NewObject<UNPCDialogueComponent>();
 	DialogueComponent->DialogueLines.Add({ENPCDialogueContext::ProactiveHook, FText::FromString(TEXT("Something happened outside."))});
@@ -152,6 +171,21 @@ bool FNPCComponentsBehaviorTest::RunTest(const FString& Parameters)
 	CommissionComponent->ClearCommission();
 	TestEqual(TEXT("Clear commission empties id"), CommissionComponent->CurrentCommissionID, NAME_None);
 	TestEqual(TEXT("Clear commission restores availability"), CommissionComponent->GetCommissionState(), ENPCCommissionState::Available);
+	TestFalse(TEXT("Clear commission removes active commission flag"), CommissionComponent->bHasActiveCommission);
+
+	FQuestInfo EmptyQuest;
+	TestFalse(TEXT("Quest without id cannot be accepted"), CommissionComponent->CanAcceptCommission(EmptyQuest));
+
+	FQuestInfo QuestInfo;
+	QuestInfo.QuestID = TEXT("BridgeRun");
+	QuestInfo.QuestTitle = FText::FromString(TEXT("Bridge Run"));
+	TestTrue(TEXT("Quest info can be accepted when no active commission exists"), CommissionComponent->CanAcceptCommission(QuestInfo));
+	TestTrue(TEXT("Assign quest info succeeds when no active commission exists"), CommissionComponent->AssignCommission(QuestInfo));
+	TestTrue(TEXT("Assign quest info marks active commission"), CommissionComponent->bHasActiveCommission);
+	TestEqual(TEXT("Assign quest info stores active quest id"), CommissionComponent->ActiveCommission.QuestID, FName(TEXT("BridgeRun")));
+	TestEqual(TEXT("Assign quest info keeps legacy id in sync"), CommissionComponent->CurrentCommissionID, FName(TEXT("BridgeRun")));
+	TestEqual(TEXT("Assign quest info keeps legacy state in sync"), CommissionComponent->GetCommissionState(), ENPCCommissionState::OnCommission);
+	TestFalse(TEXT("Active commission blocks another quest info"), CommissionComponent->CanAcceptCommission(QuestInfo));
 
 	UNPCRoutineComponent* RoutineComponent = NewObject<UNPCRoutineComponent>();
 	TestEqual(TEXT("Routine starts idle"), RoutineComponent->GetRoutineState(), ENPCRoutineState::Idle);
@@ -186,6 +220,13 @@ bool FNPCCharacterCompositionTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("NPC has routine component"), NPC->NPCRoutineComponent);
 	TestNotNull(TEXT("NPC has story memory component"), NPC->NPCStoryMemoryComponent);
 	TestNotNull(TEXT("NPC has interaction box"), NPC->InteractionBox);
+	TestNotNull(TEXT("NPC has vision sphere"), NPC->VisionSphere);
+	TestEqual(TEXT("NPC starts story locked"), NPC->BehaviorMode, ENPCBehaviorMode::StoryLocked);
+	TestEqual(TEXT("NPC proximity talk starts idle"), NPC->ProximityTalkState, ENPCProximityTalkState::Idle);
+	if (NPC->VisionSphere)
+	{
+		TestEqual(TEXT("NPC vision sphere overlaps pawns"), NPC->VisionSphere->GetCollisionResponseToChannel(ECC_Pawn), ECR_Overlap);
+	}
 	if (NPC->InteractionBox)
 	{
 		TestEqual(TEXT("NPC interaction box overlaps pawns"), NPC->InteractionBox->GetCollisionResponseToChannel(ECC_Pawn), ECR_Overlap);
@@ -200,6 +241,111 @@ bool FNPCCharacterCompositionTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNPCProximityConversationTest, "Dispatch.NPC.Character.ProximityConversation", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNPCProximityConversationTest::RunTest(const FString& Parameters)
+{
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TestNotNull(TEXT("Test world exists"), TestWorld);
+	if (!TestWorld)
+	{
+		return false;
+	}
+
+	ADispatchPlayerController* PlayerController = TestWorld->SpawnActor<ADispatchPlayerController>();
+	APlayerCharacter* Player = TestWorld->SpawnActor<APlayerCharacter>(FVector(120.0f, 0.0f, 0.0f), FRotator::ZeroRotator);
+	ANPCCharacter* NPC = TestWorld->SpawnActor<ANPCCharacter>(FVector::ZeroVector, FRotator::ZeroRotator);
+	TestNotNull(TEXT("Player controller spawned"), PlayerController);
+	TestNotNull(TEXT("Player spawned"), Player);
+	TestNotNull(TEXT("NPC spawned"), NPC);
+	if (!PlayerController || !Player || !NPC)
+	{
+		return false;
+	}
+
+	PlayerController->Possess(Player);
+	NPC->NPCInfoComponent->NPCInfo.DisplayName = FText::FromString(TEXT("Mara"));
+	NPC->NPCStoryMemoryComponent->KnownStories.Add({TEXT("Proximity01"), FText::FromString(TEXT("Wait, I need to tell you something.")), FText::FromString(TEXT("The bridge patrol is missing.")), 0, {TEXT("Road")}});
+
+	TestFalse(TEXT("Story locked NPC does not start proximity talk"), NPC->TryNoticePlayer(Player));
+	TestEqual(TEXT("Story locked NPC stays idle"), NPC->ProximityTalkState, ENPCProximityTalkState::Idle);
+	TestFalse(TEXT("Story locked NPC does not lock player"), Player->IsInNPCDialogueMode());
+
+	NPC->SetBehaviorMode(ENPCBehaviorMode::FreeRoam);
+	TestTrue(TEXT("Free roam NPC notices visible nearby player"), NPC->TryNoticePlayer(Player));
+	TestEqual(TEXT("Notice starts approach state"), NPC->ProximityTalkState, ENPCProximityTalkState::ApproachingPlayer);
+	TestFalse(TEXT("Noticing player does not immediately lock player"), Player->IsInNPCDialogueMode());
+
+	NPC->Tick(0.0f);
+	TestEqual(TEXT("Nearby target opens choice state"), NPC->ProximityTalkState, ENPCProximityTalkState::WaitingForChoice);
+	TestEqual(TEXT("Choice state marks NPC in conversation"), NPC->BehaviorMode, ENPCBehaviorMode::InConversation);
+	TestTrue(TEXT("Choice state enters NPC dialogue mode"), Player->IsInNPCDialogueMode());
+	TestTrue(TEXT("Choice state ignores movement"), PlayerController->IsMoveInputIgnored());
+
+	NPC->ExitConversation();
+	TestFalse(TEXT("Exit proximity conversation restores player dialogue mode"), Player->IsInNPCDialogueMode());
+	TestEqual(TEXT("Exit proximity conversation returns NPC to free roam"), NPC->BehaviorMode, ENPCBehaviorMode::FreeRoam);
+
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNPCDialogueInteractPromptTest, "Dispatch.NPC.Character.DialogueInteractPrompt", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNPCDialogueInteractPromptTest::RunTest(const FString& Parameters)
+{
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TestNotNull(TEXT("Test world exists"), TestWorld);
+	if (!TestWorld)
+	{
+		return false;
+	}
+
+	ADispatchPlayerController* PlayerController = TestWorld->SpawnActor<ADispatchPlayerController>();
+	APlayerCharacter* Player = TestWorld->SpawnActor<APlayerCharacter>();
+	ANPCCharacter* NPC = TestWorld->SpawnActor<ANPCCharacter>();
+	TestNotNull(TEXT("Player controller spawned"), PlayerController);
+	TestNotNull(TEXT("Player spawned"), Player);
+	TestNotNull(TEXT("NPC spawned"), NPC);
+	if (!PlayerController || !Player || !NPC)
+	{
+		return false;
+	}
+
+	PlayerController->Possess(Player);
+	UPlayerHUDWidget* PlayerHUD = NewObject<UPlayerHUDWidget>(TestWorld);
+	TestNotNull(TEXT("Player HUD created"), PlayerHUD);
+	if (!PlayerHUD)
+	{
+		return false;
+	}
+
+	UTextBlock* PromptTextBlock = Dispatch::NPCTests::AssignInteractPromptTextBlock(PlayerHUD);
+	TestNotNull(TEXT("Interaction prompt text block assigned"), PromptTextBlock);
+	if (!PromptTextBlock)
+	{
+		return false;
+	}
+
+	TScriptInterface<IInteractInterface> NPCInteractable;
+	NPCInteractable.SetObject(NPC);
+	NPCInteractable.SetInterface(Cast<IInteractInterface>(NPC));
+	Player->SetCurrentInteractable(NPCInteractable);
+	TestEqual(TEXT("NPC in range shows interaction prompt"), PromptTextBlock->GetVisibility(), ESlateVisibility::HitTestInvisible);
+
+	NPC->InteractWithPlayer(Player);
+	TestEqual(TEXT("Manual conversation hides interaction prompt"), PromptTextBlock->GetVisibility(), ESlateVisibility::Collapsed);
+	NPC->ExitConversation();
+	TestEqual(TEXT("Leaving manual conversation restores prompt while NPC remains in range"), PromptTextBlock->GetVisibility(), ESlateVisibility::HitTestInvisible);
+
+	NPC->StartProactiveStoryOffer(Player);
+	TestEqual(TEXT("Proactive conversation hides interaction prompt"), PromptTextBlock->GetVisibility(), ESlateVisibility::Collapsed);
+	NPC->DeclineStoryOffer();
+	TestEqual(TEXT("Leaving proactive conversation restores prompt while NPC remains in range"), PromptTextBlock->GetVisibility(), ESlateVisibility::HitTestInvisible);
+
+	return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNPCCharacterProactiveConversationTest, "Dispatch.NPC.Character.ProactiveConversation", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FNPCCharacterProactiveConversationTest::RunTest(const FString& Parameters)
@@ -225,8 +371,6 @@ bool FNPCCharacterProactiveConversationTest::RunTest(const FString& Parameters)
 
 	PlayerController->Possess(Player);
 	NPC->NPCInfoComponent->NPCInfo.DisplayName = FText::FromString(TEXT("Mara"));
-	NPC->NPCInfoComponent->SetTrust(10);
-	NPC->NPCInfoComponent->SetEnergy(80);
 	NPC->NPCDialogueComponent->DialogueLines.Add({ENPCDialogueContext::StoryDeclined, FText::FromString(TEXT("No hurry."))});
 	NPC->NPCDialogueComponent->DialogueLines.Add({ENPCDialogueContext::CommissionIntro, FText::FromString(TEXT("Show me the commission."))});
 	NPC->NPCDialogueComponent->DialogueLines.Add({ENPCDialogueContext::CommissionOpinion, FText::FromString(TEXT("I know that route."))});
@@ -257,10 +401,6 @@ bool FNPCCharacterProactiveConversationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Food supply gets food response"), NPC->GetSupplyResponse(TEXT("BridgeRun"), TArray<FName>{TEXT("Food")}).ToString(), FString(TEXT("\u8DEF\u4E0A\u81F3\u5C11\u4E0D\u7528\u6D6A\u8D39\u65F6\u95F4\u627E\u5403\u7684\u3002")));
 	TestEqual(TEXT("Empty supply gets caution response"), NPC->GetSupplyResponse(TEXT("BridgeRun"), TArray<FName>{}).ToString(), FString(TEXT("\u5C31\u8FD9\u6837\u51FA\u53D1\uFF1F\u8FD9\u53EF\u4E0D\u7B97\u7A33\u59A5\u3002")));
 
-	NPC->NPCInfoComponent->SetEnergy(20);
-	TestEqual(TEXT("Low energy NPC warns about commission risk"), NPC->GetCommissionOpinion(TEXT("BridgeRun")).ToString(), FString(TEXT("\u6211\u4ECA\u5929\u72B6\u6001\u4E0D\u597D\uFF0C\u53EF\u80FD\u6491\u4E0D\u5230\u56DE\u6765\u3002")));
-
-	NPC->NPCInfoComponent->SetEnergy(80);
 	NPC->NPCCommissionComponent->SetCommissionState(ENPCCommissionState::Busy);
 	TestEqual(TEXT("Unavailable NPC refuses new commission"), NPC->GetCommissionOpinion(TEXT("BridgeRun")).ToString(), FString(TEXT("\u6211\u73B0\u5728\u6CA1\u529E\u6CD5\u63A5\u65B0\u7684\u59D4\u6258\u3002")));
 
