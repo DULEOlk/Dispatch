@@ -24,3 +24,5 @@ DerivedDataCache/
 # Optional IDE files
 .vscode/
 .idea/
+docs/
+.superpowers/
