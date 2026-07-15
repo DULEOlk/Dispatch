@@ -2,9 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Story/State/StoryStateTypes.h"
 #include "StoryDirector.generated.h"
 
 class AStoryEventBase;
+class UStoryEventRuleAsset;
 
 USTRUCT(BlueprintType)
 struct DISPATCH_API FStoryEventDefinition
@@ -33,12 +35,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story")
 	TArray<FStoryEventDefinition> StoryEventDefinitions;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story")
+	TArray<TSoftObjectPtr<UStoryEventRuleAsset>> EventRuleCatalog;
+
 	/** 已完成的一次性剧情；后续可由存档系统恢复此数组。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story")
 	TArray<FName> CompletedStoryEventIDs;
 
 	UFUNCTION(BlueprintCallable, Category = "Story")
 	bool TryStartStoryEvent(FName EventID);
+
+	UFUNCTION(BlueprintCallable, Category = "Story")
+	bool SubmitStorySignal(const FStorySignal& Signal);
 
 	UFUNCTION(BlueprintPure, Category = "Story")
 	bool IsStoryEventCompleted(FName EventID) const;

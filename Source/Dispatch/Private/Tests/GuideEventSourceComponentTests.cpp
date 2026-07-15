@@ -30,6 +30,20 @@ bool FGuideEventSourceComponentApiTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("NotifyGuideEventFromActor is blueprint callable"), NotifyFunction->HasAnyFunctionFlags(FUNC_BlueprintCallable));
 	}
 
+	TestNotNull(TEXT("PlayerHUDWidgetClass property exists"),
+		FindFProperty<FClassProperty>(ADispatchPlayerController::StaticClass(), TEXT("PlayerHUDWidgetClass")));
+
+	for (const FName FunctionName : {TEXT("GetPlayerHUDWidget"), TEXT("SetPlayerHUDVisible")})
+	{
+		UFunction* Function = ADispatchPlayerController::StaticClass()->FindFunctionByName(FunctionName);
+		TestNotNull(*FString::Printf(TEXT("%s exists"), *FunctionName.ToString()), Function);
+		if (Function)
+		{
+			TestTrue(TEXT("HUD controller function is blueprint callable"),
+				Function->HasAnyFunctionFlags(FUNC_BlueprintCallable));
+		}
+	}
+
 
 	return true;
 }

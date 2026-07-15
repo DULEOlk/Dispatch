@@ -1,0 +1,63 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "Story/State/StoryStateTypes.h"
+#include "StoryRuleTypes.generated.h"
+
+class AStoryEventBase;
+
+UCLASS(Abstract, Blueprintable, EditInlineNew, DefaultToInstanced)
+class DISPATCH_API UStoryConditionBase : public UObject
+{
+	GENERATED_BODY()
+public:
+	UFUNCTION(BlueprintNativeEvent, Category = "Story") bool Matches(const FStoryEvaluationContext& Context) const;
+	virtual bool Matches_Implementation(const FStoryEvaluationContext& Context) const { return true; }
+};
+
+UCLASS(BlueprintType, EditInlineNew)
+class DISPATCH_API UStoryDayCondition : public UStoryConditionBase
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story") int32 ExpectedDay = 1;
+	virtual bool Matches_Implementation(const FStoryEvaluationContext& Context) const override { return Context.CurrentDay == ExpectedDay; }
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FStoryConditionList
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story") EStoryConditionMatchMode MatchMode = EStoryConditionMatchMode::MatchAll;
+	UPROPERTY(EditAnywhere, Instanced, BlueprintReadWrite, Category = "Story") TArray<TObjectPtr<UStoryConditionBase>> Conditions;
+	bool Matches(const FStoryEvaluationContext& Context) const;
+};
+
+UCLASS(BlueprintType)
+class DISPATCH_API UStoryEventRuleAsset : public UDataAsset
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") bool bEnabled = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") FName EventID = NAME_None;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") FGameplayTag Trigger;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") FName SourceID = NAME_None;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") int32 Priority = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") bool bRunOnce = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") bool bBlocking = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") FStoryConditionList Conditions;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story") TSoftClassPtr<AStoryEventBase> EventClass;
+	bool Matches(const FStoryEvaluationContext& Context) const;
+};
+
+UCLASS(BlueprintType)
+class DISPATCH_API UDayDefinition : public UDataAsset
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") int32 DayNumber = 1;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") FText DayTitle;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") int32 RequiredWorkCount = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") TArray<TSoftObjectPtr<UStoryEventRuleAsset>> AvailableEvents;
+};
