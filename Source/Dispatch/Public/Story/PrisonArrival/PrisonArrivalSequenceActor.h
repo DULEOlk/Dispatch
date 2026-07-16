@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/SlateWrapperTypes.h"
 #include "GameFramework/Actor.h"
+#include "GameplayTagContainer.h"
 #include "PrisonArrivalSequenceActor.generated.h"
 
 class ADayNightManager;
@@ -88,6 +89,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Prison Arrival|Audio")
 	TObjectPtr<USoundBase> FootstepSound = nullptr;
 
+	/** Starts the level-local music manager after the sequence restores player control. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Prison Arrival|Audio")
+	bool bStartLevelMusicOnFinish = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Prison Arrival|Audio", meta = (ClampMin = "0.0"))
 	float FootstepVolume = 1.0f;
 
@@ -168,6 +173,14 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Story|Prison Arrival")
 	FPrisonArrivalSequenceSignature OnSequenceFinished;
+
+	/** Generic signal sent to the root story tree after this sequence finishes. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Prison Arrival|Flow")
+	FGameplayTag CompletionSignal;
+
+	/** Generic signal sent when the final morning blackout begins, before its hold duration elapses. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Prison Arrival|Flow")
+	FGameplayTag MorningBlackoutSignal;
 
 	UFUNCTION(BlueprintCallable, Category = "Story|Prison Arrival")
 	bool StartSequence();

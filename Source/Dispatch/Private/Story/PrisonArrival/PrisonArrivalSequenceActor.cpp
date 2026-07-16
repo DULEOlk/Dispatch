@@ -1,6 +1,7 @@
 #include "Story/PrisonArrival/PrisonArrivalSequenceActor.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Audio/LevelMusicManager.h"
 #include "Animation/AnimSequence.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Characters/NPCCharacter.h"
@@ -14,6 +15,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Story/IntroSequenceActor.h"
+#include "Story/Flow/StoryFlowBlueprintLibrary.h"
 #include "Story/PrisonArrival/BlinkTransitionWidget.h"
 #include "Story/PrisonArrival/PrisonArrivalSubtitleWidget.h"
 #include "Widget/PlayerHUDWidget.h"
@@ -24,6 +26,8 @@ APrisonArrivalSequenceActor::APrisonArrivalSequenceActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
+	CompletionSignal = FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.OpeningFinished"), false);
+	MorningBlackoutSignal = FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.MorningBlackout"), false);
 }
 
 void APrisonArrivalSequenceActor::BeginPlay()
@@ -473,6 +477,11 @@ void APrisonArrivalSequenceActor::BeginClosingForMorning()
 void APrisonArrivalSequenceActor::EnterMorningBlackout()
 {
 	ChangeState(EPrisonArrivalState::MorningBlackout);
+	if (MorningBlackoutSignal.IsValid())
+	{
+		UStoryFlowBlueprintLibrary::SubmitStorySignal(
+			this, MorningBlackoutSignal, TEXT("PrisonArrival.MorningBlackout"));
+	}
 
 	ADayNightManager* Manager = ResolveDayNightManager();
 	if (IsValid(Manager))
@@ -533,6 +542,23 @@ void APrisonArrivalSequenceActor::FinishSequence()
 	SetActorTickEnabled(false);
 	ChangeState(EPrisonArrivalState::Finished);
 	CleanupSequence();
+	if (bStartLevelMusicOnFinish)
+	{
+		if (ALevelMusicManager* LevelMusicManager = Cast<ALevelMusicManager>(
+			UGameplayStatics::GetActorOfClass(this, ALevelMusicManager::StaticClass())))
+		{
+			LevelMusicManager->SetMusicEnabled(true);
+		}
+		else
+		{
+			UE_LOG(LogPrisonArrival, Verbose,
+				TEXT("Opening finished without a level music manager in the current map."));
+		}
+	}
+	if (CompletionSignal.IsValid())
+	{
+		UStoryFlowBlueprintLibrary::SubmitStorySignal(this, CompletionSignal, TEXT("PrisonArrival"));
+	}
 
 	if (!bCompletionBroadcast)
 	{

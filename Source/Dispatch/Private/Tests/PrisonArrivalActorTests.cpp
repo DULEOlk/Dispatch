@@ -38,6 +38,8 @@ bool FPrisonArrivalSequenceActorApiTest::RunTest(const FString& Parameters)
 		Defaults->GetCurrentState(), EPrisonArrivalState::WaitingForIntro);
 	TestFalse(TEXT("Sequence is not playing by default"), Defaults->IsSequencePlaying());
 	TestFalse(TEXT("Actor tick starts disabled"), Defaults->PrimaryActorTick.bStartWithTickEnabled);
+	TestTrue(TEXT("Finished opening starts the level music manager by default"),
+		Defaults->bStartLevelMusicOnFinish);
 
 	APrisonArrivalSequenceActor* UnworldedActor = NewObject<APrisonArrivalSequenceActor>();
 	TestFalse(TEXT("Sequence refuses to start without required world references"), UnworldedActor->StartSequence());
@@ -52,7 +54,8 @@ bool FPrisonArrivalSequenceActorApiTest::RunTest(const FString& Parameters)
 		TEXT("GuardWalkStartMarker"), TEXT("GuardWalkEndMarker"), TEXT("GuardCageMarker"),
 		TEXT("GuardWalkAnimation"), TEXT("GuardIdleAnimation"), TEXT("GuardFootstepSound"),
 		TEXT("GuardFootstepVolume"), TEXT("GuardStepDistance"), TEXT("EscortGuardSubtitle"),
-		TEXT("EscortGuardDialogueSound"), TEXT("GuardDialogueSound"), TEXT("bStartArrivalAtNight")})
+		TEXT("EscortGuardDialogueSound"), TEXT("GuardDialogueSound"), TEXT("bStartArrivalAtNight"),
+		TEXT("bStartLevelMusicOnFinish")})
 	{
 		const FProperty* Property = FindFProperty<FProperty>(ActorClass, PropertyName);
 		TestNotNull(*FString::Printf(TEXT("%s property exists"), *PropertyName.ToString()), Property);
