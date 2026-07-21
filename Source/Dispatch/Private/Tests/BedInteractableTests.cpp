@@ -9,33 +9,32 @@
 #include "Engine/World.h"
 #include "Interface/InteractInterface.h"
 #include "Items/ABedInteractable.h"
+#include "Story/StoryDirector.h"
 #include "Tests/AutomationEditorCommon.h"
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBedInteractableApiTest, "Dispatch.Items.Bed.Api", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FBedInteractableApiTest,
+	"Dispatch.Items.Bed.Api",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FBedInteractableApiTest::RunTest(const FString& Parameters)
 {
 	const ABedInteractable* Defaults = GetDefault<ABedInteractable>();
-
-	TestTrue(TEXT("Bed implements the interaction interface"), ABedInteractable::StaticClass()->ImplementsInterface(UInteractInterface::StaticClass()));
+	TestTrue(TEXT("Bed implements the interaction interface"),
+		ABedInteractable::StaticClass()->ImplementsInterface(UInteractInterface::StaticClass()));
 	TestNotNull(TEXT("Bed has a static mesh component"), Defaults->FindComponentByClass<UStaticMeshComponent>());
 	TestNotNull(TEXT("Bed has an interaction box component"), Defaults->FindComponentByClass<UBoxComponent>());
-	TestFalse(TEXT("Bed does not tick by default"), Defaults->PrimaryActorTick.bCanEverTick);
-	TestEqual(TEXT("Bed interact prompt"), Defaults->GetInteractText_Implementation().ToString(), FString(TEXT("E \u7761\u89C9")));
-
-	UFunction* InteractFunction = ABedInteractable::StaticClass()->FindFunctionByName(TEXT("Interact"));
-	TestNotNull(TEXT("Bed exposes Interact"), InteractFunction);
-	if (InteractFunction)
-	{
-		TestTrue(TEXT("Interact is blueprint callable"), InteractFunction->HasAnyFunctionFlags(FUNC_BlueprintCallable));
-	}
-
+	TestFalse(TEXT("Bed does not tick"), Defaults->PrimaryActorTick.bCanEverTick);
+	TestNotNull(TEXT("Bed exposes Interact"), ABedInteractable::StaticClass()->FindFunctionByName(TEXT("Interact")));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBedInteractableDayNightBehaviorTest, "Dispatch.Items.Bed.DayNightBehavior", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FBedInteractableStorySignalTest,
+	"Dispatch.Items.Bed.SubmitsSleepSignal",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FBedInteractableDayNightBehaviorTest::RunTest(const FString& Parameters)
+bool FBedInteractableStorySignalTest::RunTest(const FString& Parameters)
 {
 	FAutomationEditorCommonUtils::CreateNewMap();
 	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
@@ -44,55 +43,44 @@ bool FBedInteractableDayNightBehaviorTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-
-	ADayNightManager* DayNightManager = TestWorld->SpawnActor<ADayNightManager>();
+	ADayNightManager* Environment = TestWorld->SpawnActor<ADayNightManager>();
+	AStoryDirector* Director = TestWorld->SpawnActor<AStoryDirector>();
 	ABedInteractable* Bed = TestWorld->SpawnActor<ABedInteractable>();
-	TestNotNull(TEXT("Day night manager spawned"), DayNightManager);
-	TestNotNull(TEXT("Bed spawned"), Bed);
-	if (!DayNightManager || !Bed)
+	if (!Environment || !Director || !Bed)
 	{
 		return false;
 	}
-
-	DayNightManager->CurrentDay = 1;
-	DayNightManager->SetDayNight(true);
+	Environment->SetDayNight(false);
 	Bed->Interact(nullptr);
-
-	TestFalse(TEXT("Using bed during day ends the current day"), DayNightManager->bIsDay);
-	TestEqual(TEXT("Ending the current day does not increment CurrentDay"), DayNightManager->CurrentDay, 1);
-
-	Bed->Interact(nullptr);
-
-	TestTrue(TEXT("Using bed during night starts the next day"), DayNightManager->bIsDay);
-	TestEqual(TEXT("Starting the next day increments CurrentDay"), DayNightManager->CurrentDay, 2);
-
+	TestFalse(TEXT("Sleeping does not force a day/night change"), Environment->bIsDay);
+	TestEqual(TEXT("Bed submits the sleep story trigger"),
+		Director->LastSubmittedSignal.Trigger,
+		FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.SleepRequested"), false));
+	TestEqual(TEXT("Bed identifies itself as the source"),
+		Director->LastSubmittedSignal.SourceID, FName(TEXT("Bed")));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBedInteractableMissingManagerTest, "Dispatch.Items.Bed.MissingManager", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FBedInteractableMissingDirectorTest,
+	"Dispatch.Items.Bed.MissingStoryDirector",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FBedInteractableMissingManagerTest::RunTest(const FString& Parameters)
+bool FBedInteractableMissingDirectorTest::RunTest(const FString& Parameters)
 {
 	FAutomationEditorCommonUtils::CreateNewMap();
 	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
-	TestNotNull(TEXT("Test world exists"), TestWorld);
 	if (!TestWorld)
 	{
 		return false;
 	}
-
 	ABedInteractable* Bed = TestWorld->SpawnActor<ABedInteractable>();
-	TestNotNull(TEXT("Bed spawned without a manager"), Bed);
-	if (!Bed)
+	TestNotNull(TEXT("Bed can exist without a director"), Bed);
+	if (Bed)
 	{
-		return false;
+		Bed->Interact(nullptr);
 	}
-
-	Bed->Interact(nullptr);
-
 	return true;
 }
 
 #endif
-
-

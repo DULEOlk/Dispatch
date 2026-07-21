@@ -3,8 +3,19 @@
 #include "Controller/DispatchPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Component/GuideCommentSystemComponent.h"
 #include "Component/GuideEventSourceComponent.h"
 #include "Widget/PlayerHUDWidget.h"
+
+#include "Component/StoryHUDMessageComponent.h"
+
+ADispatchPlayerController::ADispatchPlayerController()
+{
+	StoryHUDMessageComponent = CreateDefaultSubobject<UStoryHUDMessageComponent>(
+		GET_MEMBER_NAME_CHECKED(ADispatchPlayerController, StoryHUDMessageComponent));
+	GuideCommentSystemComponent = CreateDefaultSubobject<UGuideCommentSystemComponent>(
+		TEXT("GuideCommentSystemComponent"));
+}
 
 void ADispatchPlayerController::BeginPlay()
 {
@@ -17,6 +28,11 @@ void ADispatchPlayerController::BeginPlay()
 			PlayerHUDWidget->SetVisibility(
 				bPlayerHUDRequestedVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		}
+	}
+
+	if (GuideCommentSystemComponent)
+	{
+		GuideCommentSystemComponent->Initialize(PlayerHUDWidget);
 	}
 
 	// Super triggers the Blueprint BeginPlay event, which can now safely read the managed HUD.

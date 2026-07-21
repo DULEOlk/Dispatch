@@ -1,14 +1,19 @@
 #include "Story/StoryDirector.h"
 
 #include "Components/StateTreeComponent.h"
+#include "Component/GuideCommentSystemComponent.h"
+#include "Controller/DispatchPlayerController.h"
 #include "Engine/GameInstance.h"
 #include "Kismet/GameplayStatics.h"
 #include "StateTree.h"
 #include "StateTreeExecutionTypes.h"
+#include "Story/Debug/StoryDebugPreset.h"
 #include "Story/Flow/DayFlowManager.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryEventBase.h"
+#include "TimerManager.h"
+#include "Widget/PlayerHUDWidget.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogStoryDirector, Log, All);
 
@@ -29,7 +34,15 @@ void AStoryDirector::BeginPlay()
 		Flow->OnSevenDaysFinished.AddUniqueDynamic(this, &AStoryDirector::HandleSevenDaysFinished);
 	}
 
-	if (bStartStoryFlowAutomatically)
+	if (IsDebugStartEnabled())
+	{
+		GetWorldTimerManager().SetTimerForNextTick(
+			FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				StartDebugFromPreset();
+			}));
+	}
+	else if (bStartStoryFlowAutomatically)
 	{
 		StartStoryFlow();
 	}
@@ -51,7 +64,10 @@ bool AStoryDirector::StartStoryFlow()
 {
 	if (!IsValid(StoryStateTreeComponent) || !IsValid(RootStoryTree))
 	{
-		UE_LOG(LogStoryDirector, Warning, TEXT("Story flow did not start: RootStoryTree is not assigned."));
+		UE_LOG(LogStoryDirector, Warning,
+			TEXT("Story flow did not start: ComponentValid=%s RootStoryTree=%s."),
+			IsValid(StoryStateTreeComponent) ? TEXT("true") : TEXT("false"),
+			*GetNameSafe(RootStoryTree));
 		return false;
 	}
 	if (StoryStateTreeComponent->IsRunning())
@@ -60,7 +76,22 @@ bool AStoryDirector::StartStoryFlow()
 	}
 	StoryStateTreeComponent->SetStateTree(RootStoryTree);
 	StoryStateTreeComponent->StartLogic();
-	return true;
+	const bool bRunning = StoryStateTreeComponent->IsRunning();
+	if (bRunning)
+	{
+		UE_LOG(LogStoryDirector, Display,
+			TEXT("StartStoryFlow Tree=%s Running=true CurrentDay=%d"),
+			*GetNameSafe(RootStoryTree),
+			GetCurrentStoryDay());
+	}
+	else
+	{
+		UE_LOG(LogStoryDirector, Error,
+			TEXT("StartStoryFlow Tree=%s Running=false CurrentDay=%d"),
+			*GetNameSafe(RootStoryTree),
+			GetCurrentStoryDay());
+	}
+	return bRunning;
 }
 
 void AStoryDirector::StopStoryFlow()
@@ -80,19 +111,68 @@ bool AStoryDirector::SubmitStorySignal(const FStorySignal& Signal)
 {
 	if (!Signal.Trigger.IsValid())
 	{
+		UE_LOG(LogStoryDirector, Warning,
+			TEXT("SubmitStorySignal rejected an invalid trigger from Source=%s."),
+			*Signal.SourceID.ToString());
 		return false;
 	}
 
+	++SubmittedSignalSerial;
+	SubmittedSignalHistory.Emplace(SubmittedSignalSerial, Signal);
+	if (SubmittedSignalHistory.Num() > 64)
+	{
+		SubmittedSignalHistory.RemoveAt(0, SubmittedSignalHistory.Num() - 64);
+	}
 	LastSubmittedSignal = Signal;
 	OnStorySignalSubmitted.Broadcast(Signal);
 
-	if (IsStoryFlowRunning())
+	if (ADispatchPlayerController* Controller = Cast<ADispatchPlayerController>(
+		UGameplayStatics::GetPlayerController(this, 0)))
+	{
+		if (Controller->GuideCommentSystemComponent)
+		{
+			Controller->GuideCommentSystemComponent->HandleStorySignal(Signal, this);
+		}
+	}
+
+	const bool bTreeRunning = IsStoryFlowRunning();
+	UE_LOG(LogStoryDirector, Display,
+		TEXT("SubmitStorySignal Trigger=%s Source=%s TreeRunning=%s CurrentDay=%d"),
+		*Signal.Trigger.ToString(),
+		*Signal.SourceID.ToString(),
+		bTreeRunning ? TEXT("true") : TEXT("false"),
+		GetCurrentStoryDay());
+
+	if (bTreeRunning)
 	{
 		StoryStateTreeComponent->SendStateTreeEvent(Signal.Trigger, FConstStructView::Make(Signal), Signal.SourceID);
 	}
 
 	TryStartMatchingSpecialEvent(Signal);
 	return true;
+}
+
+bool AStoryDirector::HasMatchingSignalSince(
+	const uint64 StartingSerial,
+	const FGameplayTag Trigger,
+	const FName SourceID,
+	const FName ContextName,
+	const bool bMatchContextValue,
+	const int32 ContextValue) const
+{
+	for (const TPair<uint64, FStorySignal>& Entry : SubmittedSignalHistory)
+	{
+		const FStorySignal& Signal = Entry.Value;
+		if (Entry.Key > StartingSerial
+			&& Signal.Trigger == Trigger
+			&& (SourceID.IsNone() || Signal.SourceID == SourceID)
+			&& (ContextName.IsNone() || Signal.ContextName == ContextName)
+			&& (!bMatchContextValue || Signal.ContextValue == ContextValue))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 bool AStoryDirector::StartStoryDay(const int32 Day)
@@ -136,6 +216,68 @@ int32 AStoryDirector::GetCurrentStoryDay() const
 	return 0;
 }
 
+void AStoryDirector::SetCurrentObjective(const FText& Objective)
+{
+	CurrentObjective = Objective;
+	if (ADispatchPlayerController* Controller = Cast<ADispatchPlayerController>(
+		UGameplayStatics::GetPlayerController(this, 0)))
+	{
+		if (UPlayerHUDWidget* HUD = Controller->GetPlayerHUDWidget())
+		{
+			HUD->SetCurrentObjective(CurrentObjective);
+		}
+	}
+}
+
+void AStoryDirector::ClearCurrentObjective()
+{
+	CurrentObjective = FText::GetEmpty();
+	if (ADispatchPlayerController* Controller = Cast<ADispatchPlayerController>(
+		UGameplayStatics::GetPlayerController(this, 0)))
+	{
+		if (UPlayerHUDWidget* HUD = Controller->GetPlayerHUDWidget())
+		{
+			HUD->ClearCurrentObjective();
+		}
+	}
+}
+
+void AStoryDirector::SetObjectiveMarkerTarget(const FName TargetID)
+{
+	CurrentObjectiveMarkerTarget = TargetID;
+}
+
+void AStoryDirector::ClearObjectiveMarkerTarget()
+{
+	CurrentObjectiveMarkerTarget = NAME_None;
+}
+
+void AStoryDirector::ShowDayCountdown()
+{
+	bDayCountdownVisible = true;
+	if (ADispatchPlayerController* Controller = Cast<ADispatchPlayerController>(
+		UGameplayStatics::GetPlayerController(this, 0)))
+	{
+		if (UPlayerHUDWidget* HUD = Controller->GetPlayerHUDWidget())
+		{
+			HUD->ShowDayCountdown();
+		}
+	}
+}
+
+void AStoryDirector::HideDayCountdown()
+{
+	bDayCountdownVisible = false;
+	if (ADispatchPlayerController* Controller = Cast<ADispatchPlayerController>(
+		UGameplayStatics::GetPlayerController(this, 0)))
+	{
+		if (UPlayerHUDWidget* HUD = Controller->GetPlayerHUDWidget())
+		{
+			HUD->HideDayCountdown();
+		}
+	}
+}
+
 UStoryWorldStateSubsystem* AStoryDirector::GetStoryWorldState() const
 {
 	if (const UGameInstance* GameInstance = GetGameInstance())
@@ -143,6 +285,91 @@ UStoryWorldStateSubsystem* AStoryDirector::GetStoryWorldState() const
 		return GameInstance->GetSubsystem<UStoryWorldStateSubsystem>();
 	}
 	return nullptr;
+}
+
+bool AStoryDirector::IsDebugStartEnabled() const
+{
+#if WITH_EDITORONLY_DATA
+	return bEnableDebugStart && IsValid(DebugPreset);
+#else
+	return false;
+#endif
+}
+
+bool AStoryDirector::ShouldSkipOpeningForDebug() const
+{
+#if WITH_EDITORONLY_DATA
+	return IsDebugStartEnabled() && DebugPreset->bSkipOpening;
+#else
+	return false;
+#endif
+}
+
+bool AStoryDirector::StartDebugFromPreset()
+{
+#if WITH_EDITOR
+	if (bDebugStartApplied)
+	{
+		return true;
+	}
+	if (!IsDebugStartEnabled())
+	{
+		UE_LOG(LogStoryDirector, Warning, TEXT("Debug story start requires Enable Debug Start and a Debug Preset."));
+		return false;
+	}
+
+	UStoryWorldStateSubsystem* WorldState = GetStoryWorldState();
+	ADayFlowManager* Flow = ResolveDayFlowManager();
+	if (!IsValid(WorldState) || !IsValid(Flow))
+	{
+		UE_LOG(LogStoryDirector, Warning, TEXT("Debug story start requires world state and one DayFlowManager."));
+		return false;
+	}
+	if (DebugPreset->bSkipOpening && Flow->Phase != EStoryDayPhase::NotStarted)
+	{
+		UE_LOG(LogStoryDirector, Warning, TEXT("Debug story start can only choose a day before DayFlow has started."));
+		return false;
+	}
+
+	WorldState->ResetState();
+	DebugPreset->ApplyWorldState(WorldState);
+
+	CompletedStoryEventIDs.Reset();
+	for (const FName EventID : DebugPreset->CompletedStoryEventIDs)
+	{
+		if (!EventID.IsNone())
+		{
+			CompletedStoryEventIDs.AddUnique(EventID);
+		}
+	}
+
+	if (DebugPreset->bSkipOpening)
+	{
+		const int32 StartDay = FMath::Clamp(DebugPreset->StartDay, 1, Flow->MaxDays);
+		if (!Flow->StartDayFlow(StartDay))
+		{
+			UE_LOG(LogStoryDirector, Warning,
+				TEXT("Debug story start could not load day %d. Check BP_DayFlowManager Day Definitions."),
+				StartDay);
+			return false;
+		}
+
+		for (const FName WorkID : DebugPreset->CompletedWorkIDs)
+		{
+			Flow->RegisterCompletedWork(WorkID);
+		}
+	}
+
+	bDebugStartApplied = true;
+	UE_LOG(LogStoryDirector, Log, TEXT("Applied story debug preset '%s' (Day %d, SkipOpening=%s)."),
+		*DebugPreset->GetName(),
+		DebugPreset->StartDay,
+		DebugPreset->bSkipOpening ? TEXT("true") : TEXT("false"));
+
+	return !bStartStoryFlowAutomatically || StartStoryFlow();
+#else
+	return false;
+#endif
 }
 
 void AStoryDirector::HandleDayStarted(const int32 Day)

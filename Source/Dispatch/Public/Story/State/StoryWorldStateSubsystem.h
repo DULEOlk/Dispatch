@@ -16,6 +16,7 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Story State")
 	FOnStoryWorldStateChanged OnStoryStateChanged;
 
+	UFUNCTION(BlueprintCallable, Category = "Story State") void ResetState();
 	UFUNCTION(BlueprintCallable, Category = "Story State") void AddTag(FGameplayTag Tag);
 	UFUNCTION(BlueprintCallable, Category = "Story State") void RemoveTag(FGameplayTag Tag);
 	UFUNCTION(BlueprintPure, Category = "Story State") bool HasTag(FGameplayTag Tag) const;

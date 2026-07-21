@@ -27,8 +27,30 @@ bool FStoryFlowStateTreeApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Set-value task is available"), FStoryStateTreeSetValueTask::StaticStruct());
 	TestNotNull(TEXT("Send-signal task is available"), FStoryStateTreeSendSignalTask::StaticStruct());
 	TestNotNull(TEXT("Start-day task is available"), FStoryStateTreeStartDayTask::StaticStruct());
+	TestNotNull(TEXT("Wait task is available"), FStoryStateTreeWaitTask::StaticStruct());
+	const FFloatProperty* WaitDurationProperty =
+		FindFProperty<FFloatProperty>(FStoryStateTreeWaitTaskInstanceData::StaticStruct(), TEXT("Duration"));
+	TestNotNull(TEXT("Wait task exposes a per-use duration"), WaitDurationProperty);
+	if (WaitDurationProperty)
+	{
+		TestEqual(TEXT("Wait task duration can start at zero"),
+			FCString::Atof(*WaitDurationProperty->GetMetaData(TEXT("ClampMin"))), 0.0f);
+	}
 	TestNotNull(TEXT("Play-sound task is available"), FStoryStateTreePlaySoundTask::StaticStruct());
 	TestNotNull(TEXT("Actor-visibility task is available"), FStoryStateTreeSetActorEnabledTask::StaticStruct());
+	TestNotNull(TEXT("Deliver-letter task is available"), FStoryStateTreeDeliverLetterTask::StaticStruct());
+	const FNameProperty* LetterIDProperty = FindFProperty<FNameProperty>(
+		FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("LetterID"));
+	TestNotNull(TEXT("Deliver-letter task exposes LetterID"), LetterIDProperty);
+
+	const FStoryStateTreeDayCondition DayNode;
+	const FStoryStateTreeTagCondition TagNode;
+	const FStoryStateTreeValueCondition ValueNode;
+	const FStoryStateTreeNamedResultCondition NamedResultNode;
+	TestNotNull(TEXT("Current-day condition exposes StateTree instance data"), DayNode.GetInstanceDataType());
+	TestNotNull(TEXT("World-tag condition exposes StateTree instance data"), TagNode.GetInstanceDataType());
+	TestNotNull(TEXT("World-value condition exposes StateTree instance data"), ValueNode.GetInstanceDataType());
+	TestNotNull(TEXT("Named-result condition exposes StateTree instance data"), NamedResultNode.GetInstanceDataType());
 
 	const FProperty* SoundTargetProperty = FStoryStateTreePlaySoundTaskInstanceData::StaticStruct()->FindPropertyByName(TEXT("TargetActor"));
 	TestNotNull(TEXT("Play-sound task exposes a target actor"), SoundTargetProperty);
@@ -38,10 +60,21 @@ bool FStoryFlowStateTreeApiTest::RunTest(const FString& Parameters)
 	}
 
 	FStoryStateTreeDayCondition DayCondition;
-	DayCondition.ExpectedDay = 3;
-	DayCondition.Comparison = EStoryNumberComparison::Equal;
-	TestTrue(TEXT("Day condition accepts the configured day"), DayCondition.Evaluate(3));
-	TestFalse(TEXT("Day condition rejects another day"), DayCondition.Evaluate(2));
+	FStoryStateTreeDayConditionInstanceData DayConditionData;
+	DayConditionData.ExpectedDay = 3;
+	DayConditionData.Comparison = EStoryNumberComparison::Equal;
+	TestTrue(TEXT("Day condition accepts the configured day"), DayCondition.Evaluate(3, DayConditionData));
+	TestFalse(TEXT("Day condition rejects another day"), DayCondition.Evaluate(2, DayConditionData));
+	DayConditionData.ExpectedDay = 0;
+	TestTrue(TEXT("Day zero can route the normal opening"), DayCondition.Evaluate(0, DayConditionData));
+	const FIntProperty* ExpectedDayProperty =
+		FindFProperty<FIntProperty>(FStoryStateTreeDayConditionInstanceData::StaticStruct(), TEXT("ExpectedDay"));
+	TestNotNull(TEXT("Current-day condition exposes ExpectedDay"), ExpectedDayProperty);
+	if (ExpectedDayProperty)
+	{
+		TestEqual(TEXT("Current-day condition allows zero for the opening route"),
+			FCString::Atoi(*ExpectedDayProperty->GetMetaData(TEXT("ClampMin"))), 0);
+	}
 
 	const UClass* OpeningClass = APrisonArrivalSequenceActor::StaticClass();
 	TestNotNull(TEXT("Opening reports a configurable completion signal"), OpeningClass->FindPropertyByName(TEXT("CompletionSignal")));

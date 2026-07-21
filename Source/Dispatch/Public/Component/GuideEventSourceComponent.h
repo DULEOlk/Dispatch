@@ -1,13 +1,13 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "GameplayTagContainer.h"
 #include "GuideEventSourceComponent.generated.h"
 
 class APlayerController;
 
+/** Small authoring component for item, NPC, and area story/narration triggers. */
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class DISPATCH_API UGuideEventSourceComponent : public UActorComponent
 {
@@ -17,7 +17,13 @@ public:
 	UGuideEventSourceComponent();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guide")
-	FName EventID;
+	FGameplayTag Trigger;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guide")
+	FName SourceID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guide|Legacy")
+	FName EventID = NAME_None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guide")
 	bool bTriggerOnlyOnce = true;
@@ -27,10 +33,4 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Guide")
 	void TriggerGuideEvent(APlayerController* PlayerController);
-
-protected:
-	virtual void BeginPlay() override;
-
-public:
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 };

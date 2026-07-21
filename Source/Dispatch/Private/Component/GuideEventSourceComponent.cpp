@@ -1,46 +1,46 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #include "Component/GuideEventSourceComponent.h"
 
-#include "Component/GuideCommentSystemComponent.h"
-#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Story/StoryDirector.h"
 
 UGuideEventSourceComponent::UGuideEventSourceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
-void UGuideEventSourceComponent::BeginPlay()
-{
-	Super::BeginPlay();
-}
-
-void UGuideEventSourceComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
-{
-	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-}
-
 void UGuideEventSourceComponent::TriggerGuideEvent(APlayerController* PlayerController)
 {
-	if (EventID.IsNone())
-	{
-		return;
-	}
-
+	(void)PlayerController;
 	if (bTriggerOnlyOnce && bHasTriggered)
 	{
 		return;
 	}
 
-	if (!PlayerController)
+	FGameplayTag EffectiveTrigger = Trigger;
+	FName EffectiveSourceID = SourceID;
+	if (!EffectiveTrigger.IsValid() && !EventID.IsNone())
+	{
+		EffectiveTrigger =
+			FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.Comment"), false);
+		if (EffectiveSourceID.IsNone())
+		{
+			EffectiveSourceID = EventID;
+		}
+	}
+	if (!EffectiveTrigger.IsValid() || EffectiveSourceID.IsNone())
 	{
 		return;
 	}
 
-	if (UGuideCommentSystemComponent* GuideCommentSystem = PlayerController->FindComponentByClass<UGuideCommentSystemComponent>())
+	AStoryDirector* Director = Cast<AStoryDirector>(
+		UGameplayStatics::GetActorOfClass(GetWorld(), AStoryDirector::StaticClass()));
+	if (!Director)
 	{
-		GuideCommentSystem->HandleGuideEvent(EventID);
+		return;
 	}
 
-	bHasTriggered = true;
+	FStorySignal Signal;
+	Signal.Trigger = EffectiveTrigger;
+	Signal.SourceID = EffectiveSourceID;
+	bHasTriggered = Director->SubmitStorySignal(Signal);
 }

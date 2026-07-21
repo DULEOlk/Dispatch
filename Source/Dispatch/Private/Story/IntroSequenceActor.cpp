@@ -7,6 +7,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Story/IntroSlideshowWidget.h"
+#include "Story/StoryDirector.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogIntroSequence, Log, All);
 
@@ -30,6 +31,14 @@ void AIntroSequenceActor::BeginPlay()
 	Super::BeginPlay();
 
 	SetActorTickEnabled(false);
+	if (const AStoryDirector* StoryDirector = Cast<AStoryDirector>(
+		UGameplayStatics::GetActorOfClass(this, AStoryDirector::StaticClass()));
+		IsValid(StoryDirector) && StoryDirector->ShouldSkipOpeningForDebug())
+	{
+		UE_LOG(LogIntroSequence, Log, TEXT("Intro auto-start skipped by the active story debug preset."));
+		return;
+	}
+
 	if (bAutoStart)
 	{
 		StartIntro();

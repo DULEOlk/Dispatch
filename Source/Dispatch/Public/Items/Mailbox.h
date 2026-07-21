@@ -4,16 +4,28 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Engine/DataTable.h"
 #include "Interface/InteractInterface.h"
 #include "Items/Item.h"
+#include "Story/State/StoryStateTypes.h"
 #include "Mailbox.generated.h"
 
 class APlayerCharacter;
 class UBoxComponent;
 class UNiagaraComponent;
 class UPrimitiveComponent;
+class UStoryNavigationTargetComponent;
 class UStaticMeshComponent;
 struct FHitResult;
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FMailboxLetterRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Letter")
+	FDispatchItemInfo ItemInfo;
+};
 
 UCLASS(Blueprintable)
 class DISPATCH_API AMailbox : public AActor, public IInteractInterface
@@ -32,11 +44,18 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mailbox|Letter")
 	UNiagaraComponent* LetterNiagara;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mailbox|Story")
+	TObjectPtr<UStoryNavigationTargetComponent> StoryNavigationTarget;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mailbox|Letter")
 	bool bHasLetter = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mailbox|Letter")
 	FDispatchItemInfo LetterItemInfo;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mailbox|Letter Data",
+		meta = (RequiredAssetDataTags = "RowStructure=/Script/Dispatch.MailboxLetterRow"))
+	TObjectPtr<UDataTable> LetterDataTable = nullptr;
 
 	virtual FText GetInteractText_Implementation() const override;
 
@@ -48,6 +67,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Mailbox|Letter")
 	void RefreshMailboxState();
+
+	UFUNCTION(BlueprintCallable, Category = "Mailbox|Letter")
+	bool DeliverLetterByID(FName LetterID);
+
+	/** Builds the generic signal used for every opened letter. */
+	static FStorySignal BuildLetterOpenedSignal(FName LetterID);
 
 protected:
 	virtual void BeginPlay() override;

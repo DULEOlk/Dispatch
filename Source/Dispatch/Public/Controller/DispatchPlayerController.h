@@ -7,7 +7,9 @@
 #include "DispatchPlayerController.generated.h"
 
 class AActor;
+class UGuideCommentSystemComponent;
 class UPlayerHUDWidget;
+class UStoryHUDMessageComponent;
 
 UCLASS()
 class DISPATCH_API ADispatchPlayerController : public APlayerController
@@ -15,6 +17,14 @@ class DISPATCH_API ADispatchPlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	ADispatchPlayerController();
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD Message")
+	TObjectPtr<UStoryHUDMessageComponent> StoryHUDMessageComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Guide Comment")
+	TObjectPtr<UGuideCommentSystemComponent> GuideCommentSystemComponent;
+
 	UFUNCTION(BlueprintCallable, Category = "Guide")
 	void NotifyGuideEventFromActor(AActor* SourceActor);
 

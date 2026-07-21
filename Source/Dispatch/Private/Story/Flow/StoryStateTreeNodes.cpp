@@ -1,17 +1,31 @@
 #include "Story/Flow/StoryStateTreeNodes.h"
 
+#include "Component/StoryHUDMessageComponent.h"
+#include "Controller/DispatchPlayerController.h"
+#include "DayNight/ADayNightManager.h"
 #include "GameFramework/Actor.h"
 #include "Kismet/GameplayStatics.h"
+#include "Items/Mailbox.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryDirector.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogStoryStateTreeNodes, Log, All);
 
 namespace
 {
 AStoryDirector* GetDirector(FStateTreeExecutionContext& Context)
 {
 	return Cast<AStoryDirector>(Context.GetOwner());
+}
+
+UStoryHUDMessageComponent* GetHUDMessageComponent(AStoryDirector* Director)
+{
+	ADispatchPlayerController* Controller = Director
+		? Cast<ADispatchPlayerController>(UGameplayStatics::GetPlayerController(Director, 0))
+		: nullptr;
+	return Controller ? Controller->StoryHUDMessageComponent.Get() : nullptr;
 }
 
 bool CompareNumber(const int32 Left, const int32 Right, const EStoryNumberComparison Comparison)
@@ -60,7 +74,67 @@ EStateTreeRunStatus FStoryStateTreeStartDayTask::EnterState(FStateTreeExecutionC
 {
 	AStoryDirector* Director = GetDirector(Context);
 	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
-	return Director && Director->StartStoryDay(Data.Day) ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+	const bool bStarted = Director && Director->StartStoryDay(Data.Day);
+	return bStarted ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FStoryStateTreeWaitTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	Data.ElapsedTime = 0.0f;
+	return Data.Duration <= 0.0f ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FStoryStateTreeWaitTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	Data.ElapsedTime += FMath::Max(0.0f, DeltaTime);
+	return Data.ElapsedTime >= Data.Duration
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FStoryStateTreeWaitForSignalTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director || !Data.Trigger.IsValid())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Data.StartingSignalSerial = Director->GetSubmittedSignalSerial();
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FStoryStateTreeWaitForSignalTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return Director->HasMatchingSignalSince(
+		Data.StartingSignalSerial, Data.Trigger, Data.SourceID, Data.ContextName,
+		Data.bMatchContextValue, Data.ContextValue)
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Running;
+}
+
+bool FStoryStateTreeWaitForSignalTask::Matches(
+	const FStorySignal& Signal,
+	const FInstanceDataType& Filter)
+{
+	return Signal.Trigger == Filter.Trigger
+		&& (Filter.SourceID.IsNone() || Signal.SourceID == Filter.SourceID)
+		&& (Filter.ContextName.IsNone() || Signal.ContextName == Filter.ContextName)
+		&& (!Filter.bMatchContextValue || Signal.ContextValue == Filter.ContextValue);
 }
 
 EStateTreeRunStatus FStoryStateTreeTryEndDayTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
@@ -75,11 +149,121 @@ EStateTreeRunStatus FStoryStateTreeCompleteDayTransitionTask::EnterState(FStateT
 	return Director && Director->CompleteStoryDayTransition() ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
 }
 
+EStateTreeRunStatus FStoryStateTreeSetObjectiveTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director || Data.Objective.IsEmpty())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Director->SetCurrentObjective(Data.Objective);
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeClearObjectiveTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	if (!Director)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Director->ClearCurrentObjective();
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeShowObjectiveMarkerTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director || Data.TargetID.IsNone())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Director->SetObjectiveMarkerTarget(Data.TargetID);
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeHideObjectiveMarkerTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	if (!Director)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Director->ClearObjectiveMarkerTarget();
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeShowDayCountdownTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	if (!Director)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Director->ShowDayCountdown();
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeHideDayCountdownTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	if (!Director)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Director->HideDayCountdown();
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeSetDayNightTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	ADayNightManager* Manager = Director
+		? Cast<ADayNightManager>(
+			UGameplayStatics::GetActorOfClass(Director, ADayNightManager::StaticClass()))
+		: nullptr;
+	if (!Manager)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Manager->SetDayNight(Data.bIsDay);
+	return EStateTreeRunStatus::Succeeded;
+}
+
 EStateTreeRunStatus FStoryStateTreePlaySoundTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	AStoryDirector* Director = GetDirector(Context);
 	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
-	if (!Director || !Data.Sound) return EStateTreeRunStatus::Failed;
+	if (!Director || !Data.Sound)
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning,
+			TEXT("PlaySound task failed: Director=%s Sound=%s"),
+			*GetNameSafe(Director),
+			*GetNameSafe(Data.Sound));
+		return EStateTreeRunStatus::Failed;
+	}
+
+	UE_LOG(LogStoryStateTreeNodes, Display,
+		TEXT("PlaySound task executing Sound=%s LocationMode=%d"),
+		*GetNameSafe(Data.Sound),
+		static_cast<int32>(Data.LocationMode));
 
 	switch (Data.LocationMode)
 	{
@@ -102,6 +286,78 @@ EStateTreeRunStatus FStoryStateTreePlaySoundTask::EnterState(FStateTreeExecution
 	return EStateTreeRunStatus::Succeeded;
 }
 
+EStateTreeRunStatus FStoryStateTreeShowTutorialTextTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	UStoryHUDMessageComponent* Component = GetHUDMessageComponent(Director);
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Component || Data.Text.IsEmpty())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	Data.RequestHandle = Component->ShowTutorialText(Data.Text, Data.DurationOverride);
+	if (Data.RequestHandle <= 0)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return Data.bWaitForCompletion ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeShowTutorialTextTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	UStoryHUDMessageComponent* Component = GetHUDMessageComponent(Director);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Component)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return Component->IsRequestPending(Data.RequestHandle)
+		? EStateTreeRunStatus::Running
+		: EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeShowEventBannerTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	UStoryHUDMessageComponent* Component = GetHUDMessageComponent(Director);
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Component || Data.Text.IsEmpty())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	Data.RequestHandle = Component->ShowStoryBanner(Data.Text, Data.Sound, Data.DurationOverride);
+	if (Data.RequestHandle <= 0)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return Data.bWaitForCompletion ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeShowEventBannerTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	UStoryHUDMessageComponent* Component = GetHUDMessageComponent(Director);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Component)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return Component->IsRequestPending(Data.RequestHandle)
+		? EStateTreeRunStatus::Running
+		: EStateTreeRunStatus::Succeeded;
+}
+
 EStateTreeRunStatus FStoryStateTreeSetActorEnabledTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
@@ -112,36 +368,90 @@ EStateTreeRunStatus FStoryStateTreeSetActorEnabledTask::EnterState(FStateTreeExe
 	return EStateTreeRunStatus::Succeeded;
 }
 
+EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	AMailbox* Mailbox = Director
+		? Cast<AMailbox>(UGameplayStatics::GetActorOfClass(Director, AMailbox::StaticClass()))
+		: nullptr;
+	if (!Mailbox || Data.LetterID.IsNone())
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning,
+			TEXT("DeliverLetter task failed: Mailbox=%s LetterID=%s"),
+			*GetNameSafe(Mailbox), *Data.LetterID.ToString());
+		return EStateTreeRunStatus::Failed;
+	}
+
+	Data.StartingSignalSerial = Director->GetSubmittedSignalSerial();
+	if (!Mailbox->DeliverLetterByID(Data.LetterID))
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	if (!Data.bWaitUntilOpened)
+	{
+		return EStateTreeRunStatus::Succeeded;
+	}
+	Director->SetObjectiveMarkerTarget(Data.TargetID);
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director) return EStateTreeRunStatus::Failed;
+	if (!Director->HasMatchingSignalSince(Data.StartingSignalSerial,
+		FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.MailOpened"), false),
+		TEXT("Mailbox"), Data.LetterID, false, 0))
+	{
+		return EStateTreeRunStatus::Running;
+	}
+	Director->ClearObjectiveMarkerTarget();
+	return EStateTreeRunStatus::Succeeded;
+}
+
 bool FStoryStateTreeDayCondition::TestCondition(FStateTreeExecutionContext& Context) const
 {
 	const AStoryDirector* Director = GetDirector(Context);
-	return Director && Evaluate(Director->GetCurrentStoryDay());
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	const int32 CurrentDay = Director ? Director->GetCurrentStoryDay() : INDEX_NONE;
+	return Director && Evaluate(CurrentDay, Data);
 }
 
-bool FStoryStateTreeDayCondition::Evaluate(const int32 CurrentDay) const
+bool FStoryStateTreeDayCondition::Evaluate(const int32 CurrentDay, const FInstanceDataType& Data) const
 {
-	return CompareNumber(CurrentDay, ExpectedDay, Comparison);
+	return CompareNumber(CurrentDay, Data.ExpectedDay, Data.Comparison);
 }
 
 bool FStoryStateTreeTagCondition::TestCondition(FStateTreeExecutionContext& Context) const
 {
 	const AStoryDirector* Director = GetDirector(Context);
 	const UStoryWorldStateSubsystem* State = Director ? Director->GetStoryWorldState() : nullptr;
-	const bool bHasTag = State && State->HasTag(Tag);
-	return bMustBePresent ? bHasTag : !bHasTag;
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	const bool bHasTag = State && State->HasTag(Data.Tag);
+	return Data.bMustBePresent ? bHasTag : !bHasTag;
 }
 
 bool FStoryStateTreeValueCondition::TestCondition(FStateTreeExecutionContext& Context) const
 {
 	const AStoryDirector* Director = GetDirector(Context);
 	const UStoryWorldStateSubsystem* State = Director ? Director->GetStoryWorldState() : nullptr;
-	return State && !Key.IsNone() && CompareNumber(State->GetValue(Key), ExpectedValue, Comparison);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	return State && !Data.Key.IsNone()
+		&& CompareNumber(State->GetValue(Data.Key), Data.ExpectedValue, Data.Comparison);
 }
 
 bool FStoryStateTreeNamedResultCondition::TestCondition(FStateTreeExecutionContext& Context) const
 {
 	const AStoryDirector* Director = GetDirector(Context);
 	const UStoryWorldStateSubsystem* State = Director ? Director->GetStoryWorldState() : nullptr;
-	const bool bMatches = State && !Key.IsNone() && State->GetNamedResult(Key) == ExpectedResult;
-	return bInvert ? !bMatches : bMatches;
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	const bool bMatches = State && !Data.Key.IsNone()
+		&& State->GetNamedResult(Data.Key) == Data.ExpectedResult;
+	return Data.bInvert ? !bMatches : bMatches;
 }

@@ -9,6 +9,7 @@ class ADayFlowManager;
 class AStoryEventBase;
 class UStateTree;
 class UStateTreeComponent;
+class UStoryDebugPreset;
 class UStoryEventRuleAsset;
 class UStoryWorldStateSubsystem;
 
@@ -48,8 +49,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Flow")
 	bool bStartStoryFlowAutomatically = true;
 
+#if WITH_EDITORONLY_DATA
+	/** Editor-only checkpoint start. Shipping builds always use the normal opening flow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Debug", meta = (DisplayName = "Enable Debug Start"))
+	bool bEnableDebugStart = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Debug",
+		meta = (EditCondition = "bEnableDebugStart", DisplayName = "Debug Preset"))
+	TObjectPtr<UStoryDebugPreset> DebugPreset = nullptr;
+#endif
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|Signals")
 	FStorySignal LastSubmittedSignal;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD")
+	FText CurrentObjective;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD")
+	FName CurrentObjectiveMarkerTarget = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD")
+	bool bDayCountdownVisible = false;
 
 	UPROPERTY(BlueprintAssignable, Category = "Story|Signals")
 	FOnStorySignalSubmitted OnStorySignalSubmitted;
@@ -77,6 +97,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Story|Signals")
 	bool SubmitStorySignal(const FStorySignal& Signal);
 
+	uint64 GetSubmittedSignalSerial() const { return SubmittedSignalSerial; }
+	bool HasMatchingSignalSince(uint64 StartingSerial, FGameplayTag Trigger, FName SourceID,
+		FName ContextName, bool bMatchContextValue, int32 ContextValue) const;
+
 	UFUNCTION(BlueprintCallable, Category = "Story|Day")
 	bool StartStoryDay(int32 Day);
 
@@ -89,8 +113,45 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Story|Day")
 	int32 GetCurrentStoryDay() const;
 
+	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
+	void SetCurrentObjective(const FText& Objective);
+
+	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
+	void ClearCurrentObjective();
+
+	UFUNCTION(BlueprintPure, Category = "Story|HUD")
+	FText GetCurrentObjective() const { return CurrentObjective; }
+
+	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
+	void SetObjectiveMarkerTarget(FName TargetID);
+
+	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
+	void ClearObjectiveMarkerTarget();
+
+	UFUNCTION(BlueprintPure, Category = "Story|HUD")
+	FName GetObjectiveMarkerTarget() const { return CurrentObjectiveMarkerTarget; }
+
+	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
+	void ShowDayCountdown();
+
+	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
+	void HideDayCountdown();
+
+	UFUNCTION(BlueprintPure, Category = "Story|HUD")
+	bool IsDayCountdownVisible() const { return bDayCountdownVisible; }
+
 	UFUNCTION(BlueprintPure, Category = "Story|State")
 	UStoryWorldStateSubsystem* GetStoryWorldState() const;
+
+	UFUNCTION(BlueprintPure, Category = "Story|Debug")
+	bool IsDebugStartEnabled() const;
+
+	UFUNCTION(BlueprintPure, Category = "Story|Debug")
+	bool ShouldSkipOpeningForDebug() const;
+
+	/** Applies the selected editor checkpoint and starts the configured day. */
+	UFUNCTION(BlueprintCallable, Category = "Story|Debug", meta = (DevelopmentOnly))
+	bool StartDebugFromPreset();
 
 	UFUNCTION(BlueprintCallable, Category = "Story|Special Events")
 	bool TryStartStoryEvent(FName EventID);
@@ -122,5 +183,8 @@ private:
 	bool TryStartMatchingSpecialEvent(const FStorySignal& Signal);
 	const FStoryEventDefinition* FindStoryEventDefinition(FName EventID) const;
 
+	uint64 SubmittedSignalSerial = 0;
+	TArray<TPair<uint64, FStorySignal>> SubmittedSignalHistory;
 	TMap<FName, TWeakObjectPtr<AStoryEventBase>> RunningStoryEvents;
+	bool bDebugStartApplied = false;
 };

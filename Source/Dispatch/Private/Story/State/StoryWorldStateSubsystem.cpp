@@ -1,5 +1,19 @@
 #include "Story/State/StoryWorldStateSubsystem.h"
 
+void UStoryWorldStateSubsystem::ResetState()
+{
+	if (Tags.IsEmpty() && Values.IsEmpty() && NamedResults.IsEmpty() && ConsumedIDs.IsEmpty())
+	{
+		return;
+	}
+
+	Tags.Reset();
+	Values.Reset();
+	NamedResults.Reset();
+	ConsumedIDs.Reset();
+	Changed();
+}
+
 void UStoryWorldStateSubsystem::AddTag(const FGameplayTag Tag) { if (Tag.IsValid() && !Tags.HasTagExact(Tag)) { Tags.AddTag(Tag); Changed(); } }
 void UStoryWorldStateSubsystem::RemoveTag(const FGameplayTag Tag) { if (Tag.IsValid() && Tags.HasTagExact(Tag)) { Tags.RemoveTag(Tag); Changed(); } }
 bool UStoryWorldStateSubsystem::HasTag(const FGameplayTag Tag) const { return Tag.IsValid() && Tags.HasTag(Tag); }

@@ -18,6 +18,7 @@
 #include "Story/Flow/StoryFlowBlueprintLibrary.h"
 #include "Story/PrisonArrival/BlinkTransitionWidget.h"
 #include "Story/PrisonArrival/PrisonArrivalSubtitleWidget.h"
+#include "Story/StoryDirector.h"
 #include "Widget/PlayerHUDWidget.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPrisonArrival, Log, All);
@@ -35,6 +36,14 @@ void APrisonArrivalSequenceActor::BeginPlay()
 	Super::BeginPlay();
 
 	SetActorTickEnabled(false);
+	if (const AStoryDirector* StoryDirector = Cast<AStoryDirector>(
+		UGameplayStatics::GetActorOfClass(this, AStoryDirector::StaticClass()));
+		IsValid(StoryDirector) && StoryDirector->ShouldSkipOpeningForDebug())
+	{
+		UE_LOG(LogPrisonArrival, Log, TEXT("Prison arrival skipped by the active story debug preset."));
+		return;
+	}
+
 	if (IsValid(IntroSequence))
 	{
 		IntroSequence->OnIntroFinished.AddUniqueDynamic(this, &APrisonArrivalSequenceActor::HandleIntroFinished);
