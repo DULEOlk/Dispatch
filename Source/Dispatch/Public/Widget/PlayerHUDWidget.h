@@ -43,7 +43,6 @@ public:
 		const FText& Text,
 		float TypeSpeed = 0.04f,
 		USoundBase* TypeSound = nullptr,
-		int32 SoundEveryChars = 2,
 		float TypeSoundVolume = 0.45f);
 
 	UFUNCTION(BlueprintCallable, Category = "HUD|Guide Comment")

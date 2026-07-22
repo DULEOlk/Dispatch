@@ -178,11 +178,19 @@ struct DISPATCH_API FStoryStateTreeSetObjectiveTask : public FStateTreeTaskCommo
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeClearObjectiveTaskInstanceData
+{
+	GENERATED_BODY()
+};
+
 USTRUCT(DisplayName = "Story: Clear Objective")
 struct DISPATCH_API FStoryStateTreeClearObjectiveTask : public FStateTreeTaskCommonBase
 {
 	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeClearObjectiveTaskInstanceData;
 	FStoryStateTreeClearObjectiveTask() { bShouldCallTick = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
@@ -203,11 +211,19 @@ struct DISPATCH_API FStoryStateTreeShowObjectiveMarkerTask : public FStateTreeTa
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeHideObjectiveMarkerTaskInstanceData
+{
+	GENERATED_BODY()
+};
+
 USTRUCT(DisplayName = "Story: Hide Objective Marker")
 struct DISPATCH_API FStoryStateTreeHideObjectiveMarkerTask : public FStateTreeTaskCommonBase
 {
 	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeHideObjectiveMarkerTaskInstanceData;
 	FStoryStateTreeHideObjectiveMarkerTask() { bShouldCallTick = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
@@ -351,12 +367,6 @@ struct DISPATCH_API FStoryStateTreeDeliverLetterTaskInstanceData
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
 	FName LetterID = NAME_None;
-
-	UPROPERTY(EditAnywhere, Category = "Parameter") bool bWaitUntilOpened = true;
-	UPROPERTY(EditAnywhere, Category = "Parameter", meta = (EditCondition = "bWaitUntilOpened"))
-	FName TargetID = TEXT("Location.Mailbox.Main");
-
-	uint64 StartingSignalSerial = 0;
 };
 
 USTRUCT(DisplayName = "Story: Deliver Letter")
@@ -364,10 +374,9 @@ struct DISPATCH_API FStoryStateTreeDeliverLetterTask : public FStateTreeTaskComm
 {
 	GENERATED_BODY()
 	using FInstanceDataType = FStoryStateTreeDeliverLetterTaskInstanceData;
-	FStoryStateTreeDeliverLetterTask() { bShouldCallTick = true; }
+	FStoryStateTreeDeliverLetterTask() { bShouldCallTick = false; }
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
-	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
 };
 
 USTRUCT()

@@ -33,6 +33,8 @@ bool FGuideCommentWidgetApiTest::RunTest(const FString& Parameters)
 	const UClass* WidgetClass = UGuideCommentWidget::StaticClass();
 	for (const FName PropertyName : {
 		TEXT("Text_Comment"),
+		TEXT("Text_Line01"), TEXT("Text_Line02"), TEXT("Text_Line03"),
+		TEXT("Text_Line04"), TEXT("Text_Line05"),
 		TEXT("Border_CommentBox")})
 	{
 		TestNotNull(*FString::Printf(TEXT("%s exists"), *PropertyName.ToString()),
@@ -57,7 +59,25 @@ bool FGuideCommentWidgetApiTest::RunTest(const FString& Parameters)
 	const UFunction* PresentFunction = WidgetClass->FindFunctionByName(TEXT("PresentComment"));
 	TestNotNull(TEXT("PresentComment exists"), PresentFunction);
 	TestNotNull(TEXT("PresentComment receives global type-sound volume"),
-		PresentFunction ? FindFProperty<FFloatProperty>(PresentFunction, TEXT("TypeSoundVolume")) : nullptr);
+		PresentFunction ? FindFProperty<FFloatProperty>(PresentFunction, TEXT("TypeSoundVolume")) : nullptr);	TestNull(TEXT("PresentComment has no per-character sound interval"),
+		PresentFunction ? FindFProperty<FIntProperty>(PresentFunction, TEXT("SoundEveryChars")) : nullptr);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FGuideCommentWidgetIrregularFlowTest,
+	"Dispatch.GuideComment.Widget.IrregularFlow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FGuideCommentWidgetIrregularFlowTest::RunTest(const FString& Parameters)
+{
+	const TArray<FString> Lines = UGuideCommentWidget::DistributeTextByCapacities(
+		TEXT("ABCDEFGHIJKLM"),
+		{ 3, 5, 4 });
+	TestEqual(TEXT("Uses all designer-defined lines"), Lines.Num(), 3);
+	TestEqual(TEXT("First line follows its width capacity"), Lines[0], FString(TEXT("ABC")));
+	TestEqual(TEXT("Second line continues the same logical comment"), Lines[1], FString(TEXT("DEFGH")));
+	TestEqual(TEXT("Final line marks clipped overflow"), Lines[2], FString(TEXT("IJK…")));
 	return true;
 }
 
@@ -78,7 +98,7 @@ bool FGuideCommentWidgetBehaviorTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	Widget->PresentComment(FText::FromString(TEXT("Old house")), 1.0f, nullptr, 2, 0.45f);
+	Widget->PresentComment(FText::FromString(TEXT("Old house")), 1.0f, nullptr, 0.45f);
 	TestEqual(TEXT("Comment begins empty"), Text->GetText().ToString(), FString());
 	TestTrue(TEXT("Typewriter is active"), Widget->IsTypewriterActive());
 	Widget->AdvanceTypewriter();

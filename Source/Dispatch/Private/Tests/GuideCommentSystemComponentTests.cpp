@@ -68,12 +68,13 @@ bool FGuideCommentSystemSchemaTest::RunTest(const FString& Parameters)
 
 	const UClass* ComponentClass = UGuideCommentSystemComponent::StaticClass();
 	for (const FName PresentationName : {
-		TEXT("DefaultTypeSpeed"), TEXT("DefaultTypeSound"),
-		TEXT("DefaultTypeSoundVolume"), TEXT("DefaultSoundEveryChars")})
+		TEXT("DefaultTypeSpeed"), TEXT("DefaultTypeSound"), TEXT("DefaultTypeSoundVolume")})
 	{
 		TestNotNull(*FString::Printf(TEXT("Global presentation %s exists"), *PresentationName.ToString()),
 			ComponentClass->FindPropertyByName(PresentationName));
 	}
+	TestNull(TEXT("Per-character sound interval is removed"),
+		ComponentClass->FindPropertyByName(TEXT("DefaultSoundEveryChars")));
 	for (const FName Name : {
 		TEXT("Initialize"),
 		TEXT("HandleStorySignal"),

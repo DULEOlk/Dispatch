@@ -60,6 +60,10 @@ bool FStoryHUDStatusStateTreeApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Show marker task exposes Target ID"),
 		FindFProperty<FNameProperty>(
 			FStoryStateTreeShowObjectiveMarkerTaskInstanceData::StaticStruct(), TEXT("TargetID")));
+	TestNotNull(TEXT("Clear objective provides instance data"),
+		FStoryStateTreeClearObjectiveTask().GetInstanceDataType());
+	TestNotNull(TEXT("Hide marker provides instance data"),
+		FStoryStateTreeHideObjectiveMarkerTask().GetInstanceDataType());
 	return true;
 }
 

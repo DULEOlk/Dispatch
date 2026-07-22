@@ -118,9 +118,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guide Comment|Presentation", meta = (ClampMin = "0.0"))
 	float DefaultTypeSoundVolume = 0.45f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guide Comment|Presentation", meta = (ClampMin = "1"))
-	int32 DefaultSoundEveryChars = 2;
-
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Guide Comment|Legacy")
 	FName CurrentGuideStage = TEXT("None");
 

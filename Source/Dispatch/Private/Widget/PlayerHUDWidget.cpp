@@ -225,7 +225,6 @@ bool UPlayerHUDWidget::PresentGuideComment(
 	const FText& Text,
 	const float TypeSpeed,
 	USoundBase* TypeSound,
-	const int32 SoundEveryChars,
 	const float TypeSoundVolume)
 {
 	if (!GuideCommentPresenter)
@@ -236,7 +235,6 @@ bool UPlayerHUDWidget::PresentGuideComment(
 		Text,
 		TypeSpeed,
 		TypeSound,
-		SoundEveryChars,
 		TypeSoundVolume);
 	return true;
 }

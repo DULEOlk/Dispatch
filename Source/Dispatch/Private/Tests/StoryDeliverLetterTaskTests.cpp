@@ -6,19 +6,19 @@
 #include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FStoryDeliverLetterBlockingApiTest,
-	"Dispatch.Story.DeliverLetter.BlockingApi",
+	FStoryDeliverLetterResponsibilityTest,
+	"Dispatch.Story.DeliverLetter.Responsibility",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FStoryDeliverLetterBlockingApiTest::RunTest(const FString& Parameters)
+bool FStoryDeliverLetterResponsibilityTest::RunTest(const FString& Parameters)
 {
-	TestNotNull(TEXT("Deliver letter exposes wait-until-opened option"),
+	TestNull(TEXT("Deliver letter does not own wait-until-opened state"),
 		FindFProperty<FBoolProperty>(
 			FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("bWaitUntilOpened")));
-	TestNotNull(TEXT("Deliver letter exposes fixed target ID"),
+	TestNull(TEXT("Deliver letter does not own a compass target"),
 		FindFProperty<FNameProperty>(
 			FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("TargetID")));
-	TestTrue(TEXT("Deliver letter can tick while waiting for gameplay"),
+	TestFalse(TEXT("Deliver letter completes immediately without ticking"),
 		FStoryStateTreeDeliverLetterTask().bShouldCallTick);
 	return true;
 }

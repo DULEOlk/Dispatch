@@ -373,7 +373,7 @@ EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::EnterState(
 	const FStateTreeTransitionResult& Transition) const
 {
 	AStoryDirector* Director = GetDirector(Context);
-	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
 	AMailbox* Mailbox = Director
 		? Cast<AMailbox>(UGameplayStatics::GetActorOfClass(Director, AMailbox::StaticClass()))
 		: nullptr;
@@ -385,34 +385,9 @@ EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::EnterState(
 		return EStateTreeRunStatus::Failed;
 	}
 
-	Data.StartingSignalSerial = Director->GetSubmittedSignalSerial();
-	if (!Mailbox->DeliverLetterByID(Data.LetterID))
-	{
-		return EStateTreeRunStatus::Failed;
-	}
-	if (!Data.bWaitUntilOpened)
-	{
-		return EStateTreeRunStatus::Succeeded;
-	}
-	Director->SetObjectiveMarkerTarget(Data.TargetID);
-	return EStateTreeRunStatus::Running;
-}
-
-EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::Tick(
-	FStateTreeExecutionContext& Context,
-	const float DeltaTime) const
-{
-	AStoryDirector* Director = GetDirector(Context);
-	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
-	if (!Director) return EStateTreeRunStatus::Failed;
-	if (!Director->HasMatchingSignalSince(Data.StartingSignalSerial,
-		FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.MailOpened"), false),
-		TEXT("Mailbox"), Data.LetterID, false, 0))
-	{
-		return EStateTreeRunStatus::Running;
-	}
-	Director->ClearObjectiveMarkerTarget();
-	return EStateTreeRunStatus::Succeeded;
+	return Mailbox->DeliverLetterByID(Data.LetterID)
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Failed;
 }
 
 bool FStoryStateTreeDayCondition::TestCondition(FStateTreeExecutionContext& Context) const

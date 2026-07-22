@@ -243,7 +243,6 @@ void UGuideCommentSystemComponent::Present(
 			Row.CommentText,
 			DefaultTypeSpeed,
 			DefaultTypeSound.Get(),
-			DefaultSoundEveryChars,
 			DefaultTypeSoundVolume);
 	}
 	OnGuideCommentShown.Broadcast(Row.CommentText, Row.Playback.Duration);
