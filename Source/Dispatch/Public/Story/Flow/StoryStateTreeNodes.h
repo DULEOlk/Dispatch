@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "StateTreeConditionBase.h"
 #include "StateTreeTaskBase.h"
+#include "Items/NoticeBoard.h"
 #include "Story/State/StoryStateTypes.h"
 #include "StoryStateTreeNodes.generated.h"
 
@@ -375,6 +376,33 @@ struct DISPATCH_API FStoryStateTreeDeliverLetterTask : public FStateTreeTaskComm
 	GENERATED_BODY()
 	using FInstanceDataType = FStoryStateTreeDeliverLetterTaskInstanceData;
 	FStoryStateTreeDeliverLetterTask() { bShouldCallTick = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeSetNoticeQuestTaskInstanceData
+{
+	GENERATED_BODY()
+
+	FStoryStateTreeSetNoticeQuestTaskInstanceData()
+	{
+		Quest.State = EQuestState::Available;
+	}
+
+	UPROPERTY(EditAnywhere, Category = "Parameter", meta = (ClampMin = "0", ClampMax = "2"))
+	int32 SlotIndex = 0;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FNoticeQuest Quest;
+};
+
+USTRUCT(DisplayName = "Story: Set Notice Quest")
+struct DISPATCH_API FStoryStateTreeSetNoticeQuestTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeSetNoticeQuestTaskInstanceData;
+	FStoryStateTreeSetNoticeQuestTask() { bShouldCallTick = false; }
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };

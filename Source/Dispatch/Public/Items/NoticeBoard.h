@@ -37,6 +37,9 @@ struct FNoticeQuest
 	FText Description;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FText QuestMeta;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	EQuestState State = EQuestState::Locked;
 };
 UCLASS()
@@ -65,6 +68,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quest")
 	bool AcceptFirstAvailableQuest();
 
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	bool SetQuestSlotData(int32 SlotIndex, const FNoticeQuest& Quest);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Quest", meta = (DisplayName = "On Quest Slot Updated"))
+	void OnQuestSlotUpdated(int32 SlotIndex, const FNoticeQuest& Quest);
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -90,6 +99,8 @@ protected:
 	void OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
 	bool IsInteractorInRange(const APlayerCharacter* PlayerCharacter) const;
+
+	static constexpr int32 MaxQuestSlots = 3;
 
 public:
 	virtual FText GetInteractText_Implementation() const override;

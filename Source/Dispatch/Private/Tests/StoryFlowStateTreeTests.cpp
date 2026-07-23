@@ -42,6 +42,11 @@ bool FStoryFlowStateTreeApiTest::RunTest(const FString& Parameters)
 	const FNameProperty* LetterIDProperty = FindFProperty<FNameProperty>(
 		FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("LetterID"));
 	TestNotNull(TEXT("Deliver-letter task exposes LetterID"), LetterIDProperty);
+	TestNotNull(TEXT("Set-notice-quest task is available"), FStoryStateTreeSetNoticeQuestTask::StaticStruct());
+	TestNotNull(TEXT("Set-notice-quest task exposes slot index"),
+		FindFProperty<FIntProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("SlotIndex")));
+	TestNotNull(TEXT("Set-notice-quest task exposes quest data"),
+		FindFProperty<FStructProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("Quest")));
 
 	const FStoryStateTreeDayCondition DayNode;
 	const FStoryStateTreeTagCondition TagNode;

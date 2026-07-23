@@ -104,6 +104,24 @@ bool ANoticeBoard::AcceptFirstAvailableQuest()
 	return false;
 }
 
+bool ANoticeBoard::SetQuestSlotData(const int32 SlotIndex, const FNoticeQuest& Quest)
+{
+	if (SlotIndex < 0 || SlotIndex >= MaxQuestSlots || Quest.QuestID.IsNone())
+	{
+		return false;
+	}
+
+	if (QuestList.Num() < MaxQuestSlots)
+	{
+		QuestList.SetNum(MaxQuestSlots);
+	}
+
+	QuestList[SlotIndex] = Quest;
+	RefreshNoticeState();
+	OnQuestSlotUpdated(SlotIndex, QuestList[SlotIndex]);
+	return true;
+}
+
 FText ANoticeBoard::GetInteractText_Implementation() const
 {
 	return InteractText;

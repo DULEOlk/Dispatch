@@ -34,6 +34,43 @@ bool FNoticeBoardDefaultsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoticeBoardQuestSlotTest, "Dispatch.Items.NoticeBoard.QuestSlot", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNoticeBoardQuestSlotTest::RunTest(const FString& Parameters)
+{
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TestNotNull(TEXT("Test world exists"), TestWorld);
+	if (!TestWorld)
+	{
+		return false;
+	}
+
+	ANoticeBoard* Board = TestWorld->SpawnActor<ANoticeBoard>();
+	TestNotNull(TEXT("Notice board spawned"), Board);
+	if (!Board)
+	{
+		return false;
+	}
+
+	FNoticeQuest Quest;
+	Quest.QuestID = TEXT("MerchantMissing");
+	Quest.Title = FText::FromString(TEXT("Find the missing merchant"));
+	Quest.Description = FText::FromString(TEXT("The merchant did not return."));
+	Quest.QuestMeta = FText::FromString(TEXT("Innkeeper / North Forest / 20 coins"));
+	Quest.State = EQuestState::Available;
+
+	TestFalse(TEXT("Negative slot is rejected"), Board->SetQuestSlotData(-1, Quest));
+	TestFalse(TEXT("Fourth slot is rejected"), Board->SetQuestSlotData(3, Quest));
+	TestTrue(TEXT("Third fixed slot accepts quest data"), Board->SetQuestSlotData(2, Quest));
+	TestEqual(TEXT("Board exposes three fixed slots"), Board->QuestList.Num(), 3);
+	TestEqual(TEXT("Slot stores quest ID"), Board->QuestList[2].QuestID, Quest.QuestID);
+	TestEqual(TEXT("Slot stores quest meta"), Board->QuestList[2].QuestMeta.ToString(), Quest.QuestMeta.ToString());
+	TestTrue(TEXT("Available slot refreshes board availability"), Board->HasAvailableQuest());
+
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerCharacterInspectModeApiTest, "Dispatch.Player.InspectMode.Api", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FPlayerCharacterInspectModeApiTest::RunTest(const FString& Parameters)

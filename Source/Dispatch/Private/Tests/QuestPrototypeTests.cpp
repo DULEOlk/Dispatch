@@ -1,30 +1,39 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Quest/LetterDefinition.h"
 #include "Quest/QuestSubsystem.h"
 
 namespace QuestPrototypeTests
 {
+FQuestWritingOption MakeOption(const TCHAR* OptionID, const TCHAR* Text)
+{
+	FQuestWritingOption Option;
+	Option.OptionID = OptionID;
+	Option.Text = FText::FromString(Text);
+	return Option;
+}
+
 FQuestDefinition MakeQuest()
 {
 	FQuestDefinition Quest;
 	Quest.QuestID = TEXT("Quest_Day01_Prototype");
-	Quest.QuestTitle = FText::FromString(TEXT("旧驿道上的马"));
+	Quest.QuestTitle = FText::FromString(TEXT("Old Road Horse"));
 
 	FQuestWritingSection Scene;
 	Scene.SectionID = TEXT("Scene");
-	Scene.Heading = FText::FromString(TEXT("现场"));
+	Scene.Heading = FText::FromString(TEXT("Scene"));
 	Scene.Options = {
-		FText::FromString(TEXT("王室马匹被遗弃在旧驿道。")),
-		FText::FromString(TEXT("马匹没有明显伤势。"))
+		MakeOption(TEXT("SceneAbandoned"), TEXT("The horse was abandoned on the old road.")),
+		MakeOption(TEXT("SceneUnhurt"), TEXT("The horse had no visible injuries."))
 	};
 
 	FQuestWritingSection Finding;
 	Finding.SectionID = TEXT("Finding");
-	Finding.Heading = FText::FromString(TEXT("发现"));
+	Finding.Heading = FText::FromString(TEXT("Finding"));
 	Finding.Options = {
-		FText::FromString(TEXT("没有发现信使尸体。")),
-		FText::FromString(TEXT("昨夜仍有信使留下签名。"))
+		MakeOption(TEXT("FindingNoBody"), TEXT("No courier was found.")),
+		MakeOption(TEXT("FindingSignature"), TEXT("A signature was left behind."))
 	};
 
 	Quest.WritingSections = {Scene, Finding};
@@ -71,6 +80,69 @@ bool FQuestPrototypeValidationTest::RunTest(const FString& Parameters)
 
 	TestFalse(TEXT("Quest without an ID is rejected"), System->PublishQuest(InvalidQuest));
 	TestFalse(TEXT("Nothing can be accepted after rejected publication"), System->AcceptActiveQuest());
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FQuestPrototypeClueWritingTest,
+	"Dispatch.Quest.Prototype.ClueWriting",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FQuestPrototypeClueWritingTest::RunTest(const FString& Parameters)
+{
+	UQuestSubsystem* System = NewObject<UQuestSubsystem>();
+	FQuestDefinition Quest = QuestPrototypeTests::MakeQuest();
+	Quest.ResultLetterID = TEXT("Letter_Day01_Report");
+	Quest.WritingSections[0].Options[1].RequiredClueIDs = {TEXT("Clue.HorseUnhurt")};
+
+	TestTrue(TEXT("Quest publishes"), System->PublishQuest(Quest));
+	TestTrue(TEXT("Quest accepts"), System->AcceptActiveQuest());
+	TestEqual(TEXT("Locked option is hidden"), System->GetAvailableWritingOptions(TEXT("Scene")).Num(), 1);
+	TestFalse(TEXT("Locked option cannot be selected"), System->SelectWritingOption(TEXT("Scene"), 1));
+	TestFalse(TEXT("Empty clue cannot be collected"), System->CollectClue(NAME_None));
+	TestTrue(TEXT("Clue can be collected"), System->CollectClue(TEXT("Clue.HorseUnhurt")));
+	TestTrue(TEXT("Collected clue is retained"), System->HasClue(TEXT("Clue.HorseUnhurt")));
+	TestEqual(TEXT("Collected clue unlocks option"), System->GetAvailableWritingOptions(TEXT("Scene")).Num(), 2);
+	TestTrue(TEXT("Unlocked option can be selected"), System->SelectWritingOption(TEXT("Scene"), 1));
+	TestTrue(TEXT("Second section can be selected"), System->SelectWritingOption(TEXT("Finding"), 0));
+	TestTrue(TEXT("Complete report seals"), System->SealActiveReport());
+
+	FWrittenLetter WrittenLetter;
+	TestTrue(TEXT("Sealed report builds a written letter"), System->BuildWrittenLetter(WrittenLetter));
+	TestEqual(TEXT("Written letter keeps configured ID"), WrittenLetter.LetterID, FName(TEXT("Letter_Day01_Report")));
+	TestEqual(TEXT("Written letter keeps source quest ID"), WrittenLetter.SourceQuestID, Quest.QuestID);
+	TestTrue(TEXT("Written body contains selected scene text"), WrittenLetter.Body.ToString().Contains(TEXT("no visible injuries")));
+	TestTrue(TEXT("Written letter records used clue"), WrittenLetter.UsedClueIDs.Contains(TEXT("Clue.HorseUnhurt")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FQuestPrototypeLetterDefinitionTest,
+	"Dispatch.Quest.Prototype.LetterDefinition",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FQuestPrototypeLetterDefinitionTest::RunTest(const FString& Parameters)
+{
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>();
+	Letter->LetterID = TEXT("Letter_Day01_Source");
+
+	FLetterContentSegment NormalSegment;
+	NormalSegment.Text = FText::FromString(TEXT("The innkeeper said "));
+
+	FLetterContentSegment ClueSegment;
+	ClueSegment.Text = FText::FromString(TEXT("the merchant never returned"));
+	ClueSegment.bIsClue = true;
+	ClueSegment.ClueID = TEXT("Clue.MerchantMissing");
+	ClueSegment.WritingText = FText::FromString(TEXT("The merchant failed to return."));
+	ClueSegment.WritingSectionID = TEXT("Event");
+	Letter->ContentSegments = {NormalSegment, ClueSegment};
+
+	FLetterContentSegment FoundSegment;
+	TestTrue(TEXT("Configured clue can be found"), Letter->FindClueSegment(TEXT("Clue.MerchantMissing"), FoundSegment));
+	TestEqual(TEXT("Found clue exposes writing text"), FoundSegment.WritingText.ToString(), FString(TEXT("The merchant failed to return.")));
+	TestFalse(TEXT("Normal text is not returned as a clue"), Letter->FindClueSegment(NAME_None, FoundSegment));
 
 	return true;
 }

@@ -3,6 +3,84 @@
 #include "CoreMinimal.h"
 #include "QuestTypes.generated.h"
 
+UENUM(BlueprintType)
+enum class EQuestRuntimeState : uint8
+{
+	None,
+	Available,
+	Accepted,
+	Sealed
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FQuestWritingOption
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	FName OptionID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing", meta = (MultiLine = "true"))
+	FText Text;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	TArray<FName> RequiredClueIDs;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FQuestWritingSection
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	FName SectionID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	FText Heading;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	TArray<FQuestWritingOption> Options;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FQuestDefinition
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FName QuestID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FText QuestTitle;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	FName ResultLetterID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Writing")
+	TArray<FQuestWritingSection> WritingSections;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FWrittenLetter
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter")
+	FName LetterID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter")
+	FName SourceQuestID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter")
+	FText Title;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter", meta = (MultiLine = "true"))
+	FText Body;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter")
+	TArray<FName> UsedClueIDs;
+};
+
 USTRUCT(BlueprintType)
 struct DISPATCH_API FQuestInfo
 {

@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Items/Mailbox.h"
+#include "Items/NoticeBoard.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
@@ -386,6 +387,27 @@ EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::EnterState(
 	}
 
 	return Mailbox->DeliverLetterByID(Data.LetterID)
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FStoryStateTreeSetNoticeQuestTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	ANoticeBoard* NoticeBoard = Director
+		? Cast<ANoticeBoard>(UGameplayStatics::GetActorOfClass(Director, ANoticeBoard::StaticClass()))
+		: nullptr;
+
+	if (!NoticeBoard)
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("SetNoticeQuest task failed: no NoticeBoard found."));
+		return EStateTreeRunStatus::Failed;
+	}
+
+	return NoticeBoard->SetQuestSlotData(Data.SlotIndex, Data.Quest)
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
 }
