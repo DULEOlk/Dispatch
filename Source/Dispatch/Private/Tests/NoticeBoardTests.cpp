@@ -53,6 +53,19 @@ bool FNoticeBoardQuestSlotTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	AActor* Slot0 = TestWorld->SpawnActor<AActor>();
+	AActor* Slot1 = TestWorld->SpawnActor<AActor>();
+	AActor* Slot2 = TestWorld->SpawnActor<AActor>();
+	TestNotNull(TEXT("First notice slot spawned"), Slot0);
+	TestNotNull(TEXT("Second notice slot spawned"), Slot1);
+	TestNotNull(TEXT("Third notice slot spawned"), Slot2);
+	if (!Slot0 || !Slot1 || !Slot2)
+	{
+		return false;
+	}
+
+	Board->QuestNoticeActors = { Slot0, Slot1, Slot2 };
+
 	FNoticeQuest Quest;
 	Quest.QuestID = TEXT("MerchantMissing");
 	Quest.Title = FText::FromString(TEXT("Find the missing merchant"));
@@ -67,6 +80,12 @@ bool FNoticeBoardQuestSlotTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Slot stores quest ID"), Board->QuestList[2].QuestID, Quest.QuestID);
 	TestEqual(TEXT("Slot stores quest meta"), Board->QuestList[2].QuestMeta.ToString(), Quest.QuestMeta.ToString());
 	TestTrue(TEXT("Available slot refreshes board availability"), Board->HasAvailableQuest());
+	TestTrue(TEXT("First empty notice actor remains hidden"), Slot0->IsHidden());
+	TestTrue(TEXT("Second empty notice actor remains hidden"), Slot1->IsHidden());
+	TestFalse(TEXT("Populated notice actor is visible"), Slot2->IsHidden());
+	TestFalse(TEXT("First empty notice actor has collision disabled"), Slot0->GetActorEnableCollision());
+	TestFalse(TEXT("Second empty notice actor has collision disabled"), Slot1->GetActorEnableCollision());
+	TestTrue(TEXT("Populated notice actor has collision enabled"), Slot2->GetActorEnableCollision());
 
 	return true;
 }

@@ -42,6 +42,25 @@ void ANoticeBoard::BeginPlay()
 	Super::BeginPlay();
 
 	RefreshNoticeState();
+	RefreshQuestNoticeActors();
+}
+
+void ANoticeBoard::RefreshQuestNoticeActors()
+{
+	for (int32 SlotIndex = 0; SlotIndex < QuestNoticeActors.Num(); ++SlotIndex)
+	{
+		AActor* NoticeActor = QuestNoticeActors[SlotIndex];
+		if (!IsValid(NoticeActor))
+		{
+			continue;
+		}
+
+		const bool bShouldShow = QuestList.IsValidIndex(SlotIndex)
+			&& !QuestList[SlotIndex].QuestID.IsNone()
+			&& QuestList[SlotIndex].State == EQuestState::Available;
+		NoticeActor->SetActorHiddenInGame(!bShouldShow);
+		NoticeActor->SetActorEnableCollision(bShouldShow);
+	}
 }
 
 bool ANoticeBoard::HasAvailableQuest() const
@@ -82,6 +101,7 @@ bool ANoticeBoard::AcceptQuest(FName QuestID)
 		{
 			Quest.State = EQuestState::Accepted;
 			RefreshNoticeState();
+			RefreshQuestNoticeActors();
 			return true;
 		}
 	}
@@ -97,6 +117,7 @@ bool ANoticeBoard::AcceptFirstAvailableQuest()
 		{
 			Quest.State = EQuestState::Accepted;
 			RefreshNoticeState();
+			RefreshQuestNoticeActors();
 			return true;
 		}
 	}
@@ -118,6 +139,7 @@ bool ANoticeBoard::SetQuestSlotData(const int32 SlotIndex, const FNoticeQuest& Q
 
 	QuestList[SlotIndex] = Quest;
 	RefreshNoticeState();
+	RefreshQuestNoticeActors();
 	OnQuestSlotUpdated(SlotIndex, QuestList[SlotIndex]);
 	return true;
 }

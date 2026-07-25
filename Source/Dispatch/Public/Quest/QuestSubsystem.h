@@ -1,12 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "UObject/Object.h"
 #include "Quest/QuestTypes.h"
+#include "Subsystems/GameInstanceSubsystem.h"
 #include "QuestSubsystem.generated.h"
 
+class UClueSubsystem;
+
 UCLASS(BlueprintType)
-class DISPATCH_API UQuestSubsystem : public UObject
+class DISPATCH_API UQuestSubsystem : public UGameInstanceSubsystem
 {
 	GENERATED_BODY()
 
@@ -44,10 +46,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quest|Writing")
 	bool BuildWrittenLetter(FWrittenLetter& OutWrittenLetter) const;
 
+#if WITH_DEV_AUTOMATION_TESTS
+	void SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem);
+#endif
+
 private:
 	const FQuestWritingSection* FindWritingSection(FName SectionID) const;
 	bool IsOptionUnlocked(const FQuestWritingOption& Option) const;
 	bool IsQuestDefinitionValid(const FQuestDefinition& Quest) const;
+	UClueSubsystem* ResolveClueSubsystem() const;
 
 	UPROPERTY(Transient)
 	FQuestDefinition ActiveQuest;
@@ -59,5 +66,6 @@ private:
 	TMap<FName, int32> SelectedWritingOptions;
 
 	UPROPERTY(Transient)
-	TSet<FName> CollectedClueIDs;
+	TObjectPtr<UClueSubsystem> ClueSubsystemForTesting;
 };
+

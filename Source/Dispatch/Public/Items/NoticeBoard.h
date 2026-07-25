@@ -53,6 +53,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	TArray<FNoticeQuest> QuestList;
 
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Quest")
+	TArray<TObjectPtr<AActor>> QuestNoticeActors;
+
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	void RefreshQuestNoticeActors();
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Quest")
 	UNiagaraComponent* NoticeNiagara;
 

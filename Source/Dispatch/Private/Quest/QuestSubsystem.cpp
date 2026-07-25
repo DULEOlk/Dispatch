@@ -1,5 +1,8 @@
 #include "Quest/QuestSubsystem.h"
 
+#include "Engine/GameInstance.h"
+#include "Quest/ClueSubsystem.h"
+
 bool UQuestSubsystem::PublishQuest(const FQuestDefinition& Quest)
 {
 	if (!IsQuestDefinitionValid(Quest))
@@ -48,18 +51,14 @@ bool UQuestSubsystem::SelectWritingOption(const FName SectionID, const int32 Opt
 
 bool UQuestSubsystem::CollectClue(const FName ClueID)
 {
-	if (ClueID.IsNone())
-	{
-		return false;
-	}
-
-	CollectedClueIDs.Add(ClueID);
-	return true;
+	UClueSubsystem* ClueSubsystem = ResolveClueSubsystem();
+	return ClueSubsystem && ClueSubsystem->CollectClue(ClueID);
 }
 
 bool UQuestSubsystem::HasClue(const FName ClueID) const
 {
-	return !ClueID.IsNone() && CollectedClueIDs.Contains(ClueID);
+	const UClueSubsystem* ClueSubsystem = ResolveClueSubsystem();
+	return ClueSubsystem && ClueSubsystem->HasClue(ClueID);
 }
 
 TArray<FQuestWritingOption> UQuestSubsystem::GetAvailableWritingOptions(const FName SectionID) const
@@ -156,7 +155,7 @@ bool UQuestSubsystem::IsOptionUnlocked(const FQuestWritingOption& Option) const
 {
 	for (const FName RequiredClueID : Option.RequiredClueIDs)
 	{
-		if (!CollectedClueIDs.Contains(RequiredClueID))
+		if (!HasClue(RequiredClueID))
 		{
 			return false;
 		}
@@ -196,3 +195,22 @@ bool UQuestSubsystem::IsQuestDefinitionValid(const FQuestDefinition& Quest) cons
 
 	return true;
 }
+
+UClueSubsystem* UQuestSubsystem::ResolveClueSubsystem() const
+{
+	if (ClueSubsystemForTesting)
+	{
+		return ClueSubsystemForTesting;
+	}
+
+	UGameInstance* GameInstance = GetGameInstance();
+	return GameInstance ? GameInstance->GetSubsystem<UClueSubsystem>() : nullptr;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+void UQuestSubsystem::SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem)
+{
+	ClueSubsystemForTesting = InClueSubsystem;
+}
+#endif
+

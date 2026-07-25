@@ -1,8 +1,13 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Engine/DataTable.h"
+#include "Engine/GameInstance.h"
 #include "Misc/AutomationTest.h"
+#include "Quest/ClueSubsystem.h"
 #include "Quest/LetterDefinition.h"
+#include "Quest/ReadableContentTypes.h"
 #include "Quest/QuestSubsystem.h"
+#include "Subsystems/GameInstanceSubsystem.h"
 
 namespace QuestPrototypeTests
 {
@@ -39,6 +44,32 @@ FQuestDefinition MakeQuest()
 	Quest.WritingSections = {Scene, Finding};
 	return Quest;
 }
+UClueSubsystem* MakeClueSubsystem(UGameInstance* GameInstance, const FName ClueID)
+{
+	UDataTable* Table = NewObject<UDataTable>();
+	Table->RowStruct = FClueDefinitionRow::StaticStruct();
+	FClueDefinitionRow Definition;
+	Definition.Title = FText::FromString(TEXT("Horse was unhurt"));
+	Definition.CategoryID = TEXT("Scene");
+	Table->AddRow(ClueID, Definition);
+
+	UClueSubsystem* ClueSubsystem = NewObject<UClueSubsystem>(GameInstance);
+	ClueSubsystem->SetClueTableForTesting(Table);
+	return ClueSubsystem;
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FQuestPrototypeRuntimeOwnershipTest,
+	"Dispatch.Quest.Prototype.RuntimeOwnership",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FQuestPrototypeRuntimeOwnershipTest::RunTest(const FString& Parameters)
+{
+	TestTrue(
+		TEXT("Quest subsystem has a game-instance runtime owner"),
+		UQuestSubsystem::StaticClass()->IsChildOf(UGameInstanceSubsystem::StaticClass()));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -48,7 +79,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FQuestPrototypeLifecycleTest::RunTest(const FString& Parameters)
 {
-	UQuestSubsystem* System = NewObject<UQuestSubsystem>();
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UQuestSubsystem* System = NewObject<UQuestSubsystem>(GameInstance);
 	const FQuestDefinition Quest = QuestPrototypeTests::MakeQuest();
 
 	TestTrue(TEXT("Valid quest publishes"), System->PublishQuest(Quest));
@@ -74,7 +106,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FQuestPrototypeValidationTest::RunTest(const FString& Parameters)
 {
-	UQuestSubsystem* System = NewObject<UQuestSubsystem>();
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UQuestSubsystem* System = NewObject<UQuestSubsystem>(GameInstance);
 	FQuestDefinition InvalidQuest = QuestPrototypeTests::MakeQuest();
 	InvalidQuest.QuestID = NAME_None;
 
@@ -91,7 +124,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FQuestPrototypeClueWritingTest::RunTest(const FString& Parameters)
 {
-	UQuestSubsystem* System = NewObject<UQuestSubsystem>();
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UQuestSubsystem* System = NewObject<UQuestSubsystem>(GameInstance);
+	System->SetClueSubsystemForTesting(QuestPrototypeTests::MakeClueSubsystem(GameInstance, TEXT("Clue.HorseUnhurt")));
 	FQuestDefinition Quest = QuestPrototypeTests::MakeQuest();
 	Quest.ResultLetterID = TEXT("Letter_Day01_Report");
 	Quest.WritingSections[0].Options[1].RequiredClueIDs = {TEXT("Clue.HorseUnhurt")};
