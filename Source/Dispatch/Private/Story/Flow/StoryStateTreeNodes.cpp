@@ -407,7 +407,7 @@ EStateTreeRunStatus FStoryStateTreeSetNoticeQuestTask::EnterState(
 		return EStateTreeRunStatus::Failed;
 	}
 
-	return NoticeBoard->SetQuestSlotData(Data.SlotIndex, Data.Quest)
+	return NoticeBoard->SetQuestSlotByID(Data.SlotIndex, Data.QuestID, Data.State)
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
 }

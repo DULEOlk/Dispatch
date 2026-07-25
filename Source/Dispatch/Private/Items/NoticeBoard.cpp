@@ -5,6 +5,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "NiagaraComponent.h"
+#include "Quest/QuestContentSubsystem.h"
 
 ANoticeBoard::ANoticeBoard()
 {
@@ -142,6 +143,38 @@ bool ANoticeBoard::SetQuestSlotData(const int32 SlotIndex, const FNoticeQuest& Q
 	RefreshQuestNoticeActors();
 	OnQuestSlotUpdated(SlotIndex, QuestList[SlotIndex]);
 	return true;
+}
+
+bool ANoticeBoard::SetQuestSlotByID(const int32 SlotIndex, const FName QuestID, const EQuestState State)
+{
+	if (SlotIndex < 0 || SlotIndex >= MaxQuestSlots || QuestID.IsNone())
+	{
+		return false;
+	}
+
+	const UGameInstance* GameInstance = GetGameInstance();
+	UQuestContentSubsystem* ContentSubsystem = GameInstance ? GameInstance->GetSubsystem<UQuestContentSubsystem>() : nullptr;
+	if (!ContentSubsystem)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SetQuestSlotByID: QuestContentSubsystem not available."));
+		return false;
+	}
+
+	FResolvedQuestContent Content;
+	if (!ContentSubsystem->ResolveQuestContent(QuestID, Content))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SetQuestSlotByID: failed to resolve QuestID %s."), *QuestID.ToString());
+		return false;
+	}
+
+	FNoticeQuest Quest;
+	Quest.QuestID = QuestID;
+	Quest.Title = Content.Title;
+	Quest.Description = Content.Description;
+	Quest.QuestMeta = Content.QuestMeta;
+	Quest.State = State;
+
+	return SetQuestSlotData(SlotIndex, Quest);
 }
 
 FText ANoticeBoard::GetInteractText_Implementation() const

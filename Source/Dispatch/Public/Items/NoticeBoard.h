@@ -77,6 +77,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quest")
 	bool SetQuestSlotData(int32 SlotIndex, const FNoticeQuest& Quest);
 
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	bool SetQuestSlotByID(int32 SlotIndex, FName QuestID, EQuestState State);
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "Quest", meta = (DisplayName = "On Quest Slot Updated"))
 	void OnQuestSlotUpdated(int32 SlotIndex, const FNoticeQuest& Quest);
 

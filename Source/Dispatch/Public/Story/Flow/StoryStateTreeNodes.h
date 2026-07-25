@@ -385,16 +385,14 @@ struct DISPATCH_API FStoryStateTreeSetNoticeQuestTaskInstanceData
 {
 	GENERATED_BODY()
 
-	FStoryStateTreeSetNoticeQuestTaskInstanceData()
-	{
-		Quest.State = EQuestState::Available;
-	}
-
 	UPROPERTY(EditAnywhere, Category = "Parameter", meta = (ClampMin = "0", ClampMax = "2"))
 	int32 SlotIndex = 0;
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
-	FNoticeQuest Quest;
+	FName QuestID = NAME_None;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	EQuestState State = EQuestState::Available;
 };
 
 USTRUCT(DisplayName = "Story: Set Notice Quest")

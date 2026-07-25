@@ -52,6 +52,8 @@ public:
 	FHyperlinkStyle BuildUndiscoveredClueStyle() const;
 	FTextBlockStyle BuildCollectedClueStyle() const;
 
+	FTextBlockStyle GetSafeDefaultTextStyle() const;
+
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem);
 #endif

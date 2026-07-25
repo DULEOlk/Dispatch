@@ -139,6 +139,11 @@ private:
 			InRange)
 	{
 	}
+
+	void HandleNavigate()
+	{
+		OnNavigate();
+	}
 };
 
 class FClueTextDecorator final : public ITextDecorator, public TSharedFromThis<FClueTextDecorator>
@@ -181,7 +186,7 @@ public:
 		if (!Owner.IsValid() || !bHasID || !Owner->HasClueDefinition(ClueID))
 		{
 			const FTextBlockStyle TextStyle = Owner.IsValid()
-				? Owner->GetCurrentDefaultTextStyle()
+				? Owner->GetSafeDefaultTextStyle()
 				: FTextBlockStyle();
 			return FSlateTextRun::Create(RunInfo, InOutModelText, TextStyle, ModelRange);
 		}
@@ -266,8 +271,9 @@ FHyperlinkStyle UClueRichTextBlock::BuildUndiscoveredClueStyle() const
 		.SetPressed(FSlateNoResource())
 		.SetDisabled(FSlateNoResource());
 
+	const FTextBlockStyle TextStyle = DefaultTextStyle;
 	FHyperlinkStyle HyperlinkStyle;
-	HyperlinkStyle.SetTextStyle(GetCurrentDefaultTextStyle());
+	HyperlinkStyle.SetTextStyle(TextStyle);
 	HyperlinkStyle.SetUnderlineStyle(InvisibleUnderline);
 	HyperlinkStyle.SetPadding(FMargin(0.0f));
 	return HyperlinkStyle;
@@ -275,9 +281,14 @@ FHyperlinkStyle UClueRichTextBlock::BuildUndiscoveredClueStyle() const
 
 FTextBlockStyle UClueRichTextBlock::BuildCollectedClueStyle() const
 {
-	FTextBlockStyle TextStyle = GetCurrentDefaultTextStyle();
+	FTextBlockStyle TextStyle = DefaultTextStyle;
 	TextStyle.SetColorAndOpacity(CollectedClueColor);
 	return TextStyle;
+}
+
+FTextBlockStyle UClueRichTextBlock::GetSafeDefaultTextStyle() const
+{
+	return DefaultTextStyle;
 }
 
 void UClueRichTextBlock::CreateDecorators(TArray<TSharedRef<ITextDecorator>>& OutDecorators)

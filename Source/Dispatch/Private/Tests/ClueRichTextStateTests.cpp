@@ -31,7 +31,7 @@ bool FClueRichTextStateStyleTest::RunTest(const FString& Parameters)
 	TestEqual(
 		TEXT("Undiscovered clue uses the current body text color"),
 		UndiscoveredStyle.TextStyle.ColorAndOpacity.GetSpecifiedColor(),
-		Widget->GetCurrentDefaultTextStyle().ColorAndOpacity.GetSpecifiedColor());
+		Widget->GetSafeDefaultTextStyle().ColorAndOpacity.GetSpecifiedColor());
 	TestTrue(TEXT("Known uncollected clue is collectible"), Widget->CanCollectClue(TEXT("Clue.Day01.MerchantMissing")));
 	TestTrue(TEXT("Known clue collects through clue subsystem"), Widget->CollectClue(TEXT("Clue.Day01.MerchantMissing")));
 	TestTrue(TEXT("Widget sees collected state"), Widget->IsClueCollected(TEXT("Clue.Day01.MerchantMissing")));

@@ -45,7 +45,11 @@ bool FStoryFlowStateTreeApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Set-notice-quest task is available"), FStoryStateTreeSetNoticeQuestTask::StaticStruct());
 	TestNotNull(TEXT("Set-notice-quest task exposes slot index"),
 		FindFProperty<FIntProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("SlotIndex")));
-	TestNotNull(TEXT("Set-notice-quest task exposes quest data"),
+	TestNotNull(TEXT("Set-notice-quest task exposes QuestID"),
+		FindFProperty<FNameProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("QuestID")));
+	TestNotNull(TEXT("Set-notice-quest task exposes State"),
+		FindFProperty<FEnumProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("State")));
+	TestNull(TEXT("Set-notice-quest task no longer exposes a raw FNoticeQuest"),
 		FindFProperty<FStructProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("Quest")));
 
 	const FStoryStateTreeDayCondition DayNode;
