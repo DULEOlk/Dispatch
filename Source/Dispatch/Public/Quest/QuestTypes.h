@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "QuestTypes.generated.h"
 
+class UTexture2D;
+
 UENUM(BlueprintType)
 enum class EQuestRuntimeState : uint8
 {
@@ -97,4 +99,20 @@ struct DISPATCH_API FQuestInfo
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest", meta = (MultiLine = "true"))
 	FText QuestMeta;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	FText QuestLocation;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	EQuestRuntimeState QuestState = EQuestRuntimeState::None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestListIcon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestDetailImage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestMapImage;
+
 };

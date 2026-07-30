@@ -230,16 +230,18 @@ UClueRichTextBlock::UClueRichTextBlock(const FObjectInitializer& ObjectInitializ
 	ClueUnderlineStyle = FCoreStyle::Get().GetWidgetStyle<FHyperlinkStyle>(TEXT("Hyperlink")).UnderlineStyle;
 }
 
+void UClueRichTextBlock::ReleaseSlateResources(const bool bReleaseChildren)
+{
+	UnbindFromClueSubsystem();
+	Super::ReleaseSlateResources(bReleaseChildren);
+}
+
 bool UClueRichTextBlock::CollectClue(const FName ClueID)
 {
 	UClueSubsystem* ClueSubsystem = ResolveClueSubsystem();
 	const bool bCollected = CanCollectClue(ClueID)
 		&& ClueSubsystem
 		&& ClueSubsystem->CollectClue(ClueID);
-	if (bCollected)
-	{
-		RefreshTextLayout();
-	}
 
 	OnClueClicked.Broadcast(ClueID, bCollected);
 	return bCollected;
@@ -291,6 +293,12 @@ FTextBlockStyle UClueRichTextBlock::GetSafeDefaultTextStyle() const
 	return DefaultTextStyle;
 }
 
+TSharedRef<SWidget> UClueRichTextBlock::RebuildWidget()
+{
+	BindToClueSubsystem();
+	return Super::RebuildWidget();
+}
+
 void UClueRichTextBlock::CreateDecorators(TArray<TSharedRef<ITextDecorator>>& OutDecorators)
 {
 	Super::CreateDecorators(OutDecorators);
@@ -309,10 +317,48 @@ UClueSubsystem* UClueRichTextBlock::ResolveClueSubsystem() const
 	return GameInstance ? GameInstance->GetSubsystem<UClueSubsystem>() : nullptr;
 }
 
+void UClueRichTextBlock::BindToClueSubsystem()
+{
+	UClueSubsystem* ClueSubsystem = ResolveClueSubsystem();
+	if (BoundClueSubsystem.Get() == ClueSubsystem && ClueCollectedHandle.IsValid())
+	{
+		return;
+	}
+
+	UnbindFromClueSubsystem();
+	if (!ClueSubsystem)
+	{
+		return;
+	}
+
+	BoundClueSubsystem = ClueSubsystem;
+	ClueCollectedHandle = ClueSubsystem->OnClueCollectedNative.AddUObject(
+		this,
+		&UClueRichTextBlock::HandleClueCollected);
+}
+
+void UClueRichTextBlock::UnbindFromClueSubsystem()
+{
+	if (UClueSubsystem* ClueSubsystem = BoundClueSubsystem.Get(); ClueSubsystem && ClueCollectedHandle.IsValid())
+	{
+		ClueSubsystem->OnClueCollectedNative.Remove(ClueCollectedHandle);
+	}
+
+	BoundClueSubsystem.Reset();
+	ClueCollectedHandle.Reset();
+}
+
+void UClueRichTextBlock::HandleClueCollected(const FName ClueID)
+{
+	RefreshTextLayout();
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 void UClueRichTextBlock::SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem)
 {
+	UnbindFromClueSubsystem();
 	ClueSubsystemForTesting = InClueSubsystem;
+	BindToClueSubsystem();
 }
 #endif
 
@@ -322,4 +368,3 @@ const FText UClueRichTextBlock::GetPaletteCategory()
 	return FText::FromString(TEXT("Dispatch"));
 }
 #endif
-

@@ -7,6 +7,7 @@
 #include "PlayerCharacter.generated.h"
 
 class ANoticeBoard;
+class AWritingDesk;
 class UCameraComponent;
 class USceneComponent;
 class UUserWidget;
@@ -98,14 +99,23 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
 	float InteractionTraceDistance = 300.0f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interaction")
+	float InteractionTraceRadius = 8.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inspection", meta = (ClampMin = "0.0"))
 	float InspectViewBlendDuration = 0.25f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inspection")
 	TSubclassOf<UUserWidget> BoardInspectWidgetClass;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Writing")
+	TSubclassOf<UUserWidget> WritingWidgetClass;
+
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inspection")
 	bool bIsInspecting = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Writing")
+	bool bIsWriting = false;
 
 	UPROPERTY(Transient, BlueprintReadWrite, Category = "Input")
 	bool bBlockPlayerInput = false;
@@ -115,6 +125,9 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ANoticeBoard> CurrentInspectBoard;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AWritingDesk> CurrentWritingDesk;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UUserWidget> BoardInspectWidget;
@@ -180,6 +193,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Inspection")
 	void ExitInspectMode();
 
+	UFUNCTION(BlueprintCallable, Category = "Writing")
+	void EnterWritingMode(AWritingDesk* Desk);
+
+	UFUNCTION(BlueprintCallable, Category = "Writing")
+	void ExitWritingMode();
+
 	UFUNCTION(BlueprintCallable, Category = "Inspection")
 	void SetCurrentQuestDetailUI(UUserWidget* InWidget);
 
@@ -188,6 +207,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Inspection")
 	bool IsInspecting() const { return bIsInspecting; }
+
+	UFUNCTION(BlueprintPure, Category = "Writing")
+	bool IsWriting() const { return bIsWriting; }
 
 	UFUNCTION(BlueprintCallable, Category = "Input")
 	void SetBlockPlayerInput(bool bBlock);

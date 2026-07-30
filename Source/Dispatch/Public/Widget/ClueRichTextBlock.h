@@ -24,6 +24,7 @@ class DISPATCH_API UClueRichTextBlock : public URichTextBlock
 
 public:
 	UClueRichTextBlock(const FObjectInitializer& ObjectInitializer);
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 
 	UPROPERTY(BlueprintAssignable, Category = "Clue")
 	FClueTextClickedSignature OnClueClicked;
@@ -59,6 +60,7 @@ public:
 #endif
 
 protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void CreateDecorators(TArray<TSharedRef<ITextDecorator>>& OutDecorators) override;
 
 #if WITH_EDITOR
@@ -67,6 +69,12 @@ protected:
 
 private:
 	UClueSubsystem* ResolveClueSubsystem() const;
+	void BindToClueSubsystem();
+	void UnbindFromClueSubsystem();
+	void HandleClueCollected(FName ClueID);
+
+	TWeakObjectPtr<UClueSubsystem> BoundClueSubsystem;
+	FDelegateHandle ClueCollectedHandle;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UClueSubsystem> ClueSubsystemForTesting;

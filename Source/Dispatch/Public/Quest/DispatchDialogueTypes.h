@@ -1,0 +1,96 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Component/NPCCommissionComponent.h"
+#include "Component/NPCInfoComponent.h"
+#include "GameplayTagContainer.h"
+#include "DispatchDialogueTypes.generated.h"
+
+UENUM(BlueprintType)
+enum class EDialogueNodeType : uint8
+{
+	LineNode	UMETA(DisplayName = "Line (auto-advance)"),
+	ClueNode	UMETA(DisplayName = "Clue (pause on clue)"),
+	ChoiceNode	UMETA(DisplayName = "Choice (player picks)"),
+	ExitNode	UMETA(DisplayName = "Exit (end dialogue)")
+};
+
+UENUM(BlueprintType)
+enum class EConditionType : uint8
+{
+	HasClue,
+	HasWorldTag,
+	CommissionState,
+	TrustLevel,
+	HasItem,
+	NamedResult
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FDialogueCondition
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
+	EConditionType Type = EConditionType::HasClue;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
+	FName TargetID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
+	int32 Threshold = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
+	bool bInvert = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition", meta = (EditCondition = "Type == EConditionType::TrustLevel"))
+	ENPCTrustLevel RequiredTrust = ENPCTrustLevel::Stranger;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition", meta = (EditCondition = "Type == EConditionType::CommissionState"))
+	ENPCCommissionState RequiredCommissionState = ENPCCommissionState::Available;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition", meta = (EditCondition = "Type == EConditionType::NamedResult"))
+	FName ExpectedResult = NAME_None;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FDialogueChoiceOption
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice", meta = (MultiLine = "true"))
+	FText ChoiceText;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice")
+	FName NextNodeID = NAME_None;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FDialogueNodeRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue")
+	EDialogueNodeType NodeType = EDialogueNodeType::LineNode;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue")
+	FText SpeakerName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue", meta = (MultiLine = "true"))
+	FText LineText;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue")
+	FName NextNodeID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Clue")
+	TArray<FName> ClueIDs;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Choice")
+	TArray<FDialogueChoiceOption> Choices;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Exit")
+	FGameplayTag ExitSignalTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Conditions")
+	TArray<FDialogueCondition> EntryConditions;
+};

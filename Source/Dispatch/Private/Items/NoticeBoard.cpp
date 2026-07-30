@@ -152,8 +152,15 @@ bool ANoticeBoard::SetQuestSlotByID(const int32 SlotIndex, const FName QuestID, 
 		return false;
 	}
 
-	const UGameInstance* GameInstance = GetGameInstance();
-	UQuestContentSubsystem* ContentSubsystem = GameInstance ? GameInstance->GetSubsystem<UQuestContentSubsystem>() : nullptr;
+	UQuestContentSubsystem* ContentSubsystem = nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+	ContentSubsystem = QuestContentSubsystemForTesting;
+#endif
+	if (!ContentSubsystem)
+	{
+		UGameInstance* GameInstance = GetGameInstance();
+		ContentSubsystem = GameInstance ? GameInstance->GetSubsystem<UQuestContentSubsystem>() : nullptr;
+	}
 	if (!ContentSubsystem)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("SetQuestSlotByID: QuestContentSubsystem not available."));
@@ -172,10 +179,54 @@ bool ANoticeBoard::SetQuestSlotByID(const int32 SlotIndex, const FName QuestID, 
 	Quest.Title = Content.Title;
 	Quest.Description = Content.Description;
 	Quest.QuestMeta = Content.QuestMeta;
+	Quest.QuestLocation = Content.QuestLocation;
+	Quest.QuestListIcon = Content.QuestListIcon;
+	Quest.QuestDetailImage = Content.QuestDetailImage;
+	Quest.QuestMapImage = Content.QuestMapImage;
 	Quest.State = State;
 
 	return SetQuestSlotData(SlotIndex, Quest);
 }
+
+FQuestInfo ANoticeBoard::MakeQuestInfoFromNoticeQuest(const FNoticeQuest& Quest)
+{
+	FQuestInfo QuestInfo;
+	QuestInfo.QuestID = Quest.QuestID;
+	QuestInfo.QuestTitle = Quest.Title;
+	QuestInfo.QuestDescription = Quest.Description;
+	QuestInfo.QuestMeta = Quest.QuestMeta;
+	QuestInfo.QuestLocation = Quest.QuestLocation;
+	QuestInfo.QuestListIcon = Quest.QuestListIcon;
+	QuestInfo.QuestDetailImage = Quest.QuestDetailImage;
+	QuestInfo.QuestMapImage = Quest.QuestMapImage;
+
+	switch (Quest.State)
+	{
+	case EQuestState::Available:
+		QuestInfo.QuestState = EQuestRuntimeState::Available;
+		break;
+	case EQuestState::Accepted:
+		QuestInfo.QuestState = EQuestRuntimeState::Accepted;
+		break;
+	case EQuestState::Completed:
+	case EQuestState::TurnedIn:
+		QuestInfo.QuestState = EQuestRuntimeState::Sealed;
+		break;
+	case EQuestState::Locked:
+	default:
+		QuestInfo.QuestState = EQuestRuntimeState::None;
+		break;
+	}
+
+	return QuestInfo;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+void ANoticeBoard::SetQuestContentSubsystemForTesting(UQuestContentSubsystem* InContentSubsystem)
+{
+	QuestContentSubsystemForTesting = InContentSubsystem;
+}
+#endif
 
 FText ANoticeBoard::GetInteractText_Implementation() const
 {

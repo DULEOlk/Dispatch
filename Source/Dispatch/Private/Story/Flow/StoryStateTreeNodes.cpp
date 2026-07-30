@@ -3,10 +3,16 @@
 #include "Component/StoryHUDMessageComponent.h"
 #include "Controller/DispatchPlayerController.h"
 #include "DayNight/ADayNightManager.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Items/Mailbox.h"
 #include "Items/NoticeBoard.h"
+#include "Characters/NPCCharacter.h"
+#include "Component/NPCRoutineComponent.h"
+#include "Quest/DialogueSubsystem.h"
+#include "Quest/QuestSubsystem.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
@@ -410,6 +416,119 @@ EStateTreeRunStatus FStoryStateTreeSetNoticeQuestTask::EnterState(
 	return NoticeBoard->SetQuestSlotByID(Data.SlotIndex, Data.QuestID, Data.State)
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FStoryStateTreePublishWritingTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (Data.QuestID.IsNone())
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("PublishWriting task failed: QuestID is None."));
+		return EStateTreeRunStatus::Failed;
+	}
+
+	UWorld* World = Director ? Director->GetWorld() : nullptr;
+	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	UQuestSubsystem* QuestSubsystem = GameInstance ? GameInstance->GetSubsystem<UQuestSubsystem>() : nullptr;
+	if (!QuestSubsystem)
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("PublishWriting task failed: UQuestSubsystem not available."));
+		return EStateTreeRunStatus::Failed;
+	}
+
+	return QuestSubsystem->PublishQuestByID(Data.QuestID)
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FStoryStateTreeStartDialogueTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director || Data.DialogueTreeID.IsNone())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	UWorld* World = Director->GetWorld();
+	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	UDialogueSubsystem* DialogueSubsystem = GameInstance ? GameInstance->GetSubsystem<UDialogueSubsystem>() : nullptr;
+	if (!DialogueSubsystem)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	if (ANPCCharacter* NPC = Cast<ANPCCharacter>(Data.TargetNPC))
+	{
+		NPC->SetBehaviorMode(ENPCBehaviorMode::InConversation);
+		if (NPC->NPCRoutineComponent)
+		{
+			NPC->NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Talking);
+		}
+	}
+
+	return DialogueSubsystem->StartDialogue(Data.DialogueTreeID)
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FStoryStateTreeSetNPCBehaviorTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	ANPCCharacter* NPC = Cast<ANPCCharacter>(Data.TargetNPC);
+	if (!NPC)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	NPC->SetBehaviorMode(Data.BehaviorMode);
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreeWaitForDialogueEndTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	UWorld* World = Director ? Director->GetWorld() : nullptr;
+	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	UDialogueSubsystem* DialogueSubsystem = GameInstance ? GameInstance->GetSubsystem<UDialogueSubsystem>() : nullptr;
+	if (!DialogueSubsystem)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	if (!DialogueSubsystem->IsDialogueActive())
+	{
+		return EStateTreeRunStatus::Succeeded;
+	}
+
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FStoryStateTreeWaitForDialogueEndTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	UWorld* World = Director ? Director->GetWorld() : nullptr;
+	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	UDialogueSubsystem* DialogueSubsystem = GameInstance ? GameInstance->GetSubsystem<UDialogueSubsystem>() : nullptr;
+	if (!DialogueSubsystem)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	return DialogueSubsystem->IsDialogueActive()
+		? EStateTreeRunStatus::Running
+		: EStateTreeRunStatus::Succeeded;
 }
 
 bool FStoryStateTreeDayCondition::TestCondition(FStateTreeExecutionContext& Context) const

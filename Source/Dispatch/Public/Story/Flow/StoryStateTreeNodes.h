@@ -4,6 +4,7 @@
 #include "StateTreeConditionBase.h"
 #include "StateTreeTaskBase.h"
 #include "Items/NoticeBoard.h"
+#include "Characters/NPCCharacter.h"
 #include "Story/State/StoryStateTypes.h"
 #include "StoryStateTreeNodes.generated.h"
 
@@ -403,6 +404,86 @@ struct DISPATCH_API FStoryStateTreeSetNoticeQuestTask : public FStateTreeTaskCom
 	FStoryStateTreeSetNoticeQuestTask() { bShouldCallTick = false; }
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreePublishWritingTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FName QuestID = NAME_None;
+};
+
+USTRUCT(DisplayName = "Story: Publish Writing Quest")
+struct DISPATCH_API FStoryStateTreePublishWritingTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreePublishWritingTaskInstanceData;
+	FStoryStateTreePublishWritingTask() { bShouldCallTick = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeStartDialogueTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Input")
+	TObjectPtr<AActor> TargetNPC = nullptr;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FName DialogueTreeID = NAME_None;
+};
+
+USTRUCT(DisplayName = "Story: Start Dialogue")
+struct DISPATCH_API FStoryStateTreeStartDialogueTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeStartDialogueTaskInstanceData;
+	FStoryStateTreeStartDialogueTask() { bShouldCallTick = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeSetNPCBehaviorTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Input")
+	TObjectPtr<AActor> TargetNPC = nullptr;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	ENPCBehaviorMode BehaviorMode = ENPCBehaviorMode::FreeRoam;
+};
+
+USTRUCT(DisplayName = "Story: Set NPC Behavior")
+struct DISPATCH_API FStoryStateTreeSetNPCBehaviorTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeSetNPCBehaviorTaskInstanceData;
+	FStoryStateTreeSetNPCBehaviorTask() { bShouldCallTick = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeWaitForDialogueEndTaskInstanceData
+{
+	GENERATED_BODY()
+};
+
+USTRUCT(DisplayName = "Story: Wait For Dialogue End")
+struct DISPATCH_API FStoryStateTreeWaitForDialogueEndTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeWaitForDialogueEndTaskInstanceData;
+	FStoryStateTreeWaitForDialogueEndTask() { bShouldCallTick = true; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
 };
 
 USTRUCT()

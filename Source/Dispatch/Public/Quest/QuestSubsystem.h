@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "Quest/QuestTypes.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "QuestSubsystem.generated.h"
@@ -15,6 +16,9 @@ class DISPATCH_API UQuestSubsystem : public UGameInstanceSubsystem
 public:
 	UFUNCTION(BlueprintCallable, Category = "Quest")
 	bool PublishQuest(const FQuestDefinition& Quest);
+
+	UFUNCTION(BlueprintCallable, Category = "Quest")
+	bool PublishQuestByID(FName QuestID);
 
 	UFUNCTION(BlueprintCallable, Category = "Quest")
 	bool AcceptActiveQuest();
@@ -48,6 +52,7 @@ public:
 
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem);
+	void SetWritingDefinitionTableForTesting(UDataTable* InTable);
 #endif
 
 private:
@@ -67,5 +72,8 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UClueSubsystem> ClueSubsystemForTesting;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDataTable> WritingDefinitionTableForTesting;
 };
 

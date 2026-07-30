@@ -16,6 +16,7 @@
 #include "InputMappingContext.h"
 #include "Interface/InteractInterface.h"
 #include "Items/NoticeBoard.h"
+#include "Items/WritingDesk.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Widget/PlayerHUDWidget.h"
@@ -166,7 +167,7 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 
 void APlayerCharacter::Move(const FInputActionValue& Value)
 {
-	if (bIsInNPCDialogue || bBlockPlayerInput || bIsInspecting)
+	if (bIsInNPCDialogue || bBlockPlayerInput || bIsInspecting || bIsWriting)
 	{
 		return;
 	}
@@ -192,7 +193,7 @@ void APlayerCharacter::StopMove(const FInputActionValue& Value)
 
 void APlayerCharacter::Look(const FInputActionValue& Value)
 {
-	if (bIsInNPCDialogue || bBlockPlayerInput || bIsInspecting)
+	if (bIsInNPCDialogue || bBlockPlayerInput || bIsInspecting || bIsWriting)
 	{
 		return;
 	}
@@ -217,7 +218,7 @@ void APlayerCharacter::CacheWalkSpeed()
 
 void APlayerCharacter::StartRun()
 {
-	if (bIsInNPCDialogue || bBlockPlayerInput)
+	if (bIsInNPCDialogue || bBlockPlayerInput || bIsWriting)
 	{
 		return;
 	}
@@ -255,7 +256,7 @@ void APlayerCharacter::StopRun()
 
 void APlayerCharacter::StartJump()
 {
-	if (bIsInNPCDialogue || bBlockPlayerInput)
+	if (bIsInNPCDialogue || bBlockPlayerInput || bIsWriting)
 	{
 		return;
 	}
@@ -497,6 +498,73 @@ void APlayerCharacter::ExitInspectMode()
 	UpdateInteractPrompt();
 }
 
+void APlayerCharacter::EnterWritingMode(AWritingDesk* Desk)
+{
+	if (!Desk || bIsWriting || bIsInspecting)
+	{
+		return;
+	}
+
+	bIsWriting = true;
+	bHasMoveInput = false;
+	bTeleportViewBlendActive = false;
+	CurrentWritingDesk = Desk;
+	StopRun();
+	UpdateInteractPrompt();
+
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (!PlayerController)
+	{
+		return;
+	}
+
+	PlayerController->SetIgnoreMoveInput(true);
+	PlayerController->SetIgnoreLookInput(true);
+	PlayerController->SetViewTargetWithBlend(Desk, InspectViewBlendDuration);
+	PlayerController->bShowMouseCursor = true;
+	bClickEventsEnabledBeforeInspect = PlayerController->bEnableClickEvents;
+	PlayerController->bEnableClickEvents = true;
+
+	FInputModeGameAndUI InputMode;
+	InputMode.SetHideCursorDuringCapture(false);
+	PlayerController->SetInputMode(InputMode);
+
+	UClass* WidgetClass = WritingWidgetClass.Get();
+	if (WidgetClass)
+	{
+		UUserWidget* Widget = CreateWidget<UUserWidget>(PlayerController, WidgetClass);
+		if (Widget)
+		{
+			Widget->AddToViewport();
+		}
+	}
+}
+
+void APlayerCharacter::ExitWritingMode()
+{
+	if (!bIsWriting)
+	{
+		return;
+	}
+
+	bIsWriting = false;
+	bHasMoveInput = false;
+	CurrentWritingDesk = nullptr;
+
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (PlayerController)
+	{
+		PlayerController->SetViewTargetWithBlend(this, InspectViewBlendDuration);
+		PlayerController->SetIgnoreMoveInput(false);
+		PlayerController->SetIgnoreLookInput(false);
+		PlayerController->bShowMouseCursor = false;
+		PlayerController->bEnableClickEvents = bClickEventsEnabledBeforeInspect;
+		PlayerController->SetInputMode(FInputModeGameOnly());
+	}
+
+	UpdateInteractPrompt();
+}
+
 void APlayerCharacter::SetBlockPlayerInput(bool bBlock)
 {
 	bBlockPlayerInput = bBlock;
@@ -637,7 +705,8 @@ void APlayerCharacter::TraceForInteractable()
 
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PlayerInteractionTrace), false, this);
 	FHitResult HitResult;
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, TraceStart, TraceEnd, ECC_Visibility, QueryParams);
+	const bool bHit = GetWorld()->SweepSingleByChannel(HitResult, TraceStart, TraceEnd, FQuat::Identity, ECC_Visibility,
+		FCollisionShape::MakeSphere(InteractionTraceRadius), QueryParams);
 
 	AActor* HitActor = bHit ? HitResult.GetActor() : nullptr;
 	if (HitActor && HitActor->GetClass()->ImplementsInterface(UInteractInterface::StaticClass()))
@@ -649,10 +718,7 @@ void APlayerCharacter::TraceForInteractable()
 		return;
 	}
 
-	if (!bCurrentInteractableFromOverlap)
-	{
-		SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface>());
-	}
+	SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface>());
 }
 
 void APlayerCharacter::SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable)
@@ -664,7 +730,7 @@ void APlayerCharacter::SetCurrentInteractableFromTrace(TScriptInterface<IInterac
 		return;
 	}
 
-	SetCurrentInteractActor(ChooseOverlapInteractCandidate(), true);
+	SetCurrentInteractActor(nullptr, false);
 }
 
 void APlayerCharacter::SetCurrentInteractable(TScriptInterface<IInteractInterface> NewInteractable)
@@ -676,10 +742,6 @@ void APlayerCharacter::SetCurrentInteractable(TScriptInterface<IInteractInterfac
 	}
 
 	OverlapInteractCandidates.AddUnique(OverlapActor);
-	if (!CurrentInteractActor || bCurrentInteractableFromOverlap)
-	{
-		SetCurrentInteractActor(OverlapActor, true);
-	}
 }
 
 void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
@@ -694,7 +756,7 @@ void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
 	OverlapInteractCandidates.Remove(Cast<AActor>(InteractableObject));
 	if (CurrentInteractActor == InteractableObject)
 	{
-		SetCurrentInteractActor(ChooseOverlapInteractCandidate(), true);
+		SetCurrentInteractActor(nullptr, false);
 	}
 }
 
@@ -780,7 +842,7 @@ void APlayerCharacter::UpdateInteractPrompt() const
 		return;
 	}
 
-	if (bIsInspecting || bIsInNPCDialogue || !CurrentInteractActor)
+	if (bIsInspecting || bIsWriting || bIsInNPCDialogue || !CurrentInteractActor)
 	{
 		PlayerHUD->HideInteractPrompt();
 		return;
@@ -797,15 +859,11 @@ void APlayerCharacter::UpdateInteractPrompt() const
 }
 void APlayerCharacter::TryInteract()
 {
-	if (bIsInNPCDialogue || bBlockPlayerInput)
+	if (bIsInspecting || bIsWriting || bIsInNPCDialogue || bBlockPlayerInput)
 	{
 		return;
 	}
 
-	if (bIsInspecting)
-	{
-		return;
-	}
 	AActor* CurrentInteractableObject = CurrentInteractActor;
 	if (!CurrentInteractableObject)
 	{
@@ -817,6 +875,12 @@ void APlayerCharacter::TryInteract()
 
 void APlayerCharacter::HandleEscape()
 {
+	if (bIsWriting)
+	{
+		ExitWritingMode();
+		return;
+	}
+
 	if (bIsInspecting)
 	{
 		ExitInspectMode();

@@ -2,6 +2,7 @@
 
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "Misc/AutomationTest.h"
 #include "Quest/QuestContentSubsystem.h"
 #include "Quest/ReadableContentTypes.h"
@@ -55,6 +56,10 @@ UDataTable* MakeQuestTable()
 	FQuestContentRow Quest;
 	Quest.Title = FText::FromString(TEXT("Find the missing merchant"));
 	Quest.QuestMeta = FText::FromString(TEXT("Innkeeper / North Forest / 20 coins"));
+	Quest.QuestLocation = FText::FromString(TEXT("North Forest"));
+	Quest.QuestListIcon = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_MerchantList.T_MerchantList")));
+	Quest.QuestDetailImage = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_MerchantDetail.T_MerchantDetail")));
+	Quest.QuestMapImage = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_MerchantMap.T_MerchantMap")));
 	Quest.DocumentID = TEXT("Document.Day01.MerchantNotice");
 	Table->AddRow(TEXT("Quest.Day01.MerchantMissing"), Quest);
 	return Table;
@@ -109,6 +114,10 @@ bool FQuestContentResolutionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Resolved content retains quest ID"), Resolved.QuestID, FName(TEXT("Quest.Day01.MerchantMissing")));
 	TestEqual(TEXT("Resolved content retains title"), Resolved.Title.ToString(), FString(TEXT("Find the missing merchant")));
 	TestEqual(TEXT("Resolved content retains meta"), Resolved.QuestMeta.ToString(), FString(TEXT("Innkeeper / North Forest / 20 coins")));
+	TestEqual(TEXT("Resolved content retains location"), Resolved.QuestLocation.ToString(), FString(TEXT("North Forest")));
+	TestEqual(TEXT("Resolved content retains list icon"), Resolved.QuestListIcon.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_MerchantList.T_MerchantList")));
+	TestEqual(TEXT("Resolved content retains detail image"), Resolved.QuestDetailImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_MerchantDetail.T_MerchantDetail")));
+	TestEqual(TEXT("Resolved content retains map image"), Resolved.QuestMapImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_MerchantMap.T_MerchantMap")));
 	TestTrue(TEXT("Resolved description contains generated clue run"), Resolved.Description.ToString().Contains(TEXT("<clue id=\"Clue.Day01.MerchantMissing\">")));
 
 	AddExpectedError(TEXT("Unknown quest ID"), EAutomationExpectedErrorFlags::Contains, 1);

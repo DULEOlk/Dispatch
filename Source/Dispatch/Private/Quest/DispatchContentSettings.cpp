@@ -17,3 +17,28 @@ const UDataTable* UDispatchContentSettings::LoadClueTable() const
 	return ClueTable.LoadSynchronous();
 }
 
+const UDataTable* UDispatchContentSettings::LoadReportTemplateTable() const
+{
+	return ReportTemplateTable.LoadSynchronous();
+}
+
+const UDataTable* UDispatchContentSettings::LoadReportSectionTable() const
+{
+	return ReportSectionTable.LoadSynchronous();
+}
+
+const UDataTable* UDispatchContentSettings::LoadReportOptionTable() const
+{
+	return ReportOptionTable.LoadSynchronous();
+}
+
+const UDataTable* UDispatchContentSettings::LoadWritingDefinitionTable() const
+{
+	return WritingDefinitionTable.LoadSynchronous();
+}
+
+const UDataTable* UDispatchContentSettings::LoadDialogueTable() const
+{
+	return DialogueTable.LoadSynchronous();
+}
+

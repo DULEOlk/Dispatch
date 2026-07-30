@@ -9,7 +9,12 @@
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Editor.h"
+#include "Engine/DataTable.h"
+#include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
+#include "Quest/QuestContentSubsystem.h"
+#include "Quest/ReadableContentTypes.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Tests/DispatchTestUserWidget.h"
 #include "Interactable/DoorTeleportActor.h"
@@ -17,6 +22,46 @@
 #include "Items/Item.h"
 #include "Items/NoticeBoard.h"
 #include "Items/Pickup/PickupItems.h"
+
+namespace NoticeBoardTests
+{
+UDataTable* MakeClueTable()
+{
+	UDataTable* Table = NewObject<UDataTable>();
+	Table->RowStruct = FClueDefinitionRow::StaticStruct();
+	return Table;
+}
+
+UDataTable* MakeDocumentTable()
+{
+	UDataTable* Table = NewObject<UDataTable>();
+	Table->RowStruct = FReadableDocumentRow::StaticStruct();
+
+	FReadableDocumentRow Document;
+	FReadableTextSegment Segment;
+	Segment.Text = FText::FromString(TEXT("The merchant did not return."));
+	Document.Segments = {Segment};
+	Table->AddRow(TEXT("Document.Notebook"), Document);
+	return Table;
+}
+
+UDataTable* MakeQuestTable()
+{
+	UDataTable* Table = NewObject<UDataTable>();
+	Table->RowStruct = FQuestContentRow::StaticStruct();
+
+	FQuestContentRow Quest;
+	Quest.Title = FText::FromString(TEXT("Find the missing merchant"));
+	Quest.QuestMeta = FText::FromString(TEXT("Innkeeper / 20 coins"));
+	Quest.QuestLocation = FText::FromString(TEXT("North Forest"));
+	Quest.QuestListIcon = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_List.T_List")));
+	Quest.QuestDetailImage = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_Detail.T_Detail")));
+	Quest.QuestMapImage = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_Map.T_Map")));
+	Quest.DocumentID = TEXT("Document.Notebook");
+	Table->AddRow(TEXT("Quest.Notebook"), Quest);
+	return Table;
+}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNoticeBoardDefaultsTest, "Dispatch.Items.NoticeBoard.Defaults", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -86,6 +131,75 @@ bool FNoticeBoardQuestSlotTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("First empty notice actor has collision disabled"), Slot0->GetActorEnableCollision());
 	TestFalse(TEXT("Second empty notice actor has collision disabled"), Slot1->GetActorEnableCollision());
 	TestTrue(TEXT("Populated notice actor has collision enabled"), Slot2->GetActorEnableCollision());
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FNoticeBoardQuestIDPresentationDataTest,
+	"Dispatch.Items.NoticeBoard.QuestIDPresentationData",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNoticeBoardQuestIDPresentationDataTest::RunTest(const FString& Parameters)
+{
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TestNotNull(TEXT("Test world exists"), TestWorld);
+	if (!TestWorld)
+	{
+		return false;
+	}
+
+	ANoticeBoard* Board = TestWorld->SpawnActor<ANoticeBoard>();
+	TestNotNull(TEXT("Notice board spawned"), Board);
+	if (!Board)
+	{
+		return false;
+	}
+
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UQuestContentSubsystem* ContentSubsystem = NewObject<UQuestContentSubsystem>(GameInstance);
+	ContentSubsystem->SetTablesForTesting(
+		NoticeBoardTests::MakeQuestTable(),
+		NoticeBoardTests::MakeDocumentTable(),
+		NoticeBoardTests::MakeClueTable());
+	Board->SetQuestContentSubsystemForTesting(ContentSubsystem);
+
+	TestTrue(
+		TEXT("Quest ID resolves presentation data into the notice slot"),
+		Board->SetQuestSlotByID(0, TEXT("Quest.Notebook"), EQuestState::Accepted));
+	TestTrue(TEXT("Resolved notice slot exists"), Board->QuestList.IsValidIndex(0));
+	if (!Board->QuestList.IsValidIndex(0))
+	{
+		return false;
+	}
+
+	const FNoticeQuest& NoticeQuest = Board->QuestList[0];
+	TestEqual(TEXT("Notice keeps location"), NoticeQuest.QuestLocation.ToString(), FString(TEXT("North Forest")));
+	TestEqual(TEXT("Notice keeps list icon"), NoticeQuest.QuestListIcon.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_List.T_List")));
+	TestEqual(TEXT("Notice keeps detail image"), NoticeQuest.QuestDetailImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_Detail.T_Detail")));
+	TestEqual(TEXT("Notice keeps map image"), NoticeQuest.QuestMapImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_Map.T_Map")));
+
+	const FQuestInfo QuestInfo = ANoticeBoard::MakeQuestInfoFromNoticeQuest(NoticeQuest);
+	TestEqual(TEXT("Quest info keeps quest ID"), QuestInfo.QuestID, FName(TEXT("Quest.Notebook")));
+	TestEqual(TEXT("Quest info keeps title"), QuestInfo.QuestTitle.ToString(), FString(TEXT("Find the missing merchant")));
+	TestEqual(TEXT("Quest info keeps description"), QuestInfo.QuestDescription.ToString(), FString(TEXT("The merchant did not return.")));
+	TestEqual(TEXT("Quest info keeps meta"), QuestInfo.QuestMeta.ToString(), FString(TEXT("Innkeeper / 20 coins")));
+	TestEqual(TEXT("Quest info keeps location"), QuestInfo.QuestLocation.ToString(), FString(TEXT("North Forest")));
+	TestEqual(TEXT("Accepted notice maps to accepted notebook state"), QuestInfo.QuestState, EQuestRuntimeState::Accepted);
+	TestEqual(TEXT("Quest info keeps list icon"), QuestInfo.QuestListIcon.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_List.T_List")));
+	TestEqual(TEXT("Quest info keeps detail image"), QuestInfo.QuestDetailImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_Detail.T_Detail")));
+	TestEqual(TEXT("Quest info keeps map image"), QuestInfo.QuestMapImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_Map.T_Map")));
+
+	FNoticeQuest StateProbe = NoticeQuest;
+	StateProbe.State = EQuestState::Locked;
+	TestEqual(TEXT("Locked notice maps to no notebook state"), ANoticeBoard::MakeQuestInfoFromNoticeQuest(StateProbe).QuestState, EQuestRuntimeState::None);
+	StateProbe.State = EQuestState::Available;
+	TestEqual(TEXT("Available notice maps to available notebook state"), ANoticeBoard::MakeQuestInfoFromNoticeQuest(StateProbe).QuestState, EQuestRuntimeState::Available);
+	StateProbe.State = EQuestState::Completed;
+	TestEqual(TEXT("Completed notice maps to sealed notebook state"), ANoticeBoard::MakeQuestInfoFromNoticeQuest(StateProbe).QuestState, EQuestRuntimeState::Sealed);
+	StateProbe.State = EQuestState::TurnedIn;
+	TestEqual(TEXT("Turned-in notice maps to sealed notebook state"), ANoticeBoard::MakeQuestInfoFromNoticeQuest(StateProbe).QuestState, EQuestRuntimeState::Sealed);
 
 	return true;
 }

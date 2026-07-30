@@ -4,6 +4,8 @@
 #include "Engine/DataTable.h"
 #include "ReadableContentTypes.generated.h"
 
+class UTexture2D;
+
 USTRUCT(BlueprintType)
 struct DISPATCH_API FClueDefinitionRow : public FTableRowBase
 {
@@ -60,6 +62,19 @@ struct DISPATCH_API FQuestContentRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FName DocumentID;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Notebook")
+	FText QuestLocation;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestListIcon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestDetailImage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestMapImage;
+
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Future")
 	FName WritingRuleID;
 
@@ -83,5 +98,59 @@ struct DISPATCH_API FResolvedQuestContent
 
 	UPROPERTY(BlueprintReadOnly, Category = "Quest")
 	FText QuestMeta;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Quest|Notebook")
+	FText QuestLocation;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestListIcon;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestDetailImage;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestMapImage;
+
+};
+
+// ---- Report Writing DataTable Row Types ----
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FReportOptionRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report", meta = (MultiLine = "true"))
+	FText Text;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report")
+	TArray<FName> RequiredClueIDs;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FReportSectionRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report")
+	FText Heading;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report")
+	TArray<FName> OptionIDs;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FReportTemplateRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report")
+	FName QuestID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report")
+	FName ResultLetterID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Report")
+	TArray<FName> SectionOrder;
 };
 

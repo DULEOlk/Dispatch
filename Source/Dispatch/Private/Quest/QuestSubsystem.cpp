@@ -1,7 +1,10 @@
 #include "Quest/QuestSubsystem.h"
 
+#include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "Quest/ClueSubsystem.h"
+#include "Quest/DispatchContentSettings.h"
+#include "Quest/QuestTypes.h"
 
 bool UQuestSubsystem::PublishQuest(const FQuestDefinition& Quest)
 {
@@ -14,6 +17,41 @@ bool UQuestSubsystem::PublishQuest(const FQuestDefinition& Quest)
 	ActiveQuestState = EQuestRuntimeState::Available;
 	SelectedWritingOptions.Reset();
 	return true;
+}
+
+bool UQuestSubsystem::PublishQuestByID(const FName QuestID)
+{
+	if (QuestID.IsNone())
+	{
+		return false;
+	}
+
+	const UDataTable* Table = nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+	if (WritingDefinitionTableForTesting)
+	{
+		Table = WritingDefinitionTableForTesting;
+	}
+#endif
+	if (!Table)
+	{
+		Table = GetDefault<UDispatchContentSettings>()->LoadWritingDefinitionTable();
+	}
+	if (!Table)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("PublishQuestByID: Writing definition table not configured."));
+		return false;
+	}
+
+	static const FString Context(TEXT("PublishQuestByID"));
+	const FQuestDefinition* Definition = Table->FindRow<FQuestDefinition>(QuestID, Context, false);
+	if (!Definition)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("PublishQuestByID: No writing definition for QuestID '%s'."), *QuestID.ToString());
+		return false;
+	}
+
+	return PublishQuest(*Definition);
 }
 
 bool UQuestSubsystem::AcceptActiveQuest()
@@ -211,6 +249,11 @@ UClueSubsystem* UQuestSubsystem::ResolveClueSubsystem() const
 void UQuestSubsystem::SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem)
 {
 	ClueSubsystemForTesting = InClueSubsystem;
+}
+
+void UQuestSubsystem::SetWritingDefinitionTableForTesting(UDataTable* InTable)
+{
+	WritingDefinitionTableForTesting = InTable;
 }
 #endif
 

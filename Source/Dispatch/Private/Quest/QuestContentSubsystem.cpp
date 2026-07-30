@@ -38,6 +38,10 @@ bool UQuestContentSubsystem::ResolveQuestContent(const FName QuestID, FResolvedQ
 	OutContent.Title = Quest->Title;
 	OutContent.Description = MoveTemp(Description);
 	OutContent.QuestMeta = Quest->QuestMeta;
+	OutContent.QuestLocation = Quest->QuestLocation;
+	OutContent.QuestListIcon = Quest->QuestListIcon;
+	OutContent.QuestDetailImage = Quest->QuestDetailImage;
+	OutContent.QuestMapImage = Quest->QuestMapImage;
 	return true;
 }
 
@@ -141,6 +145,120 @@ FString UQuestContentSubsystem::EscapeRichText(const FString& Text)
 	return Escaped;
 }
 
+bool UQuestContentSubsystem::BuildQuestDefinition(const FName QuestID, FQuestDefinition& OutDefinition) const
+{
+	OutDefinition = FQuestDefinition();
+	if (QuestID.IsNone())
+	{
+		return false;
+	}
+
+	const UDataTable* TemplateTable = ResolveReportTemplateTable();
+	if (!TemplateTable)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Report template table is not configured."));
+		return false;
+	}
+
+	const FReportTemplateRow* Template = TemplateTable->FindRow<FReportTemplateRow>(QuestID, TEXT("Build quest definition"), false);
+	if (!Template)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Unknown report template ID: %s"), *QuestID.ToString());
+		return false;
+	}
+
+	const UDataTable* SectionTable = ResolveReportSectionTable();
+	const UDataTable* OptionTable = ResolveReportOptionTable();
+	if (!SectionTable || !OptionTable)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Report section or option table is not configured."));
+		return false;
+	}
+
+	TArray<FQuestWritingSection> WritingSections;
+	for (const FName SectionID : Template->SectionOrder)
+	{
+		const FReportSectionRow* Section = SectionTable->FindRow<FReportSectionRow>(SectionID, TEXT("Build quest definition"), false);
+		if (!Section)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Unknown report section ID: %s"), *SectionID.ToString());
+			continue;
+		}
+
+		FQuestWritingSection WritingSection;
+		WritingSection.SectionID = SectionID;
+		WritingSection.Heading = Section->Heading;
+
+		for (const FName OptionID : Section->OptionIDs)
+		{
+			const FReportOptionRow* Option = OptionTable->FindRow<FReportOptionRow>(OptionID, TEXT("Build quest definition"), false);
+			if (!Option)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Unknown report option ID: %s"), *OptionID.ToString());
+				continue;
+			}
+
+			FQuestWritingOption WritingOption;
+			WritingOption.OptionID = OptionID;
+			WritingOption.Text = Option->Text;
+			WritingOption.RequiredClueIDs = Option->RequiredClueIDs;
+			WritingSection.Options.Add(MoveTemp(WritingOption));
+		}
+
+		if (WritingSection.Options.Num() > 0)
+		{
+			WritingSections.Add(MoveTemp(WritingSection));
+		}
+	}
+
+	if (WritingSections.Num() == 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("No valid writing sections found for template: %s"), *QuestID.ToString());
+		return false;
+	}
+
+	OutDefinition.QuestID = QuestID;
+	OutDefinition.QuestTitle = Template->QuestID.IsNone()
+		? FText::FromString(QuestID.ToString())
+		: FText::FromName(Template->QuestID);
+	OutDefinition.ResultLetterID = Template->ResultLetterID;
+	OutDefinition.WritingSections = MoveTemp(WritingSections);
+	return true;
+}
+
+const UDataTable* UQuestContentSubsystem::ResolveReportTemplateTable() const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (bUseReportTablesForTesting)
+	{
+		return ReportTemplateTableForTesting;
+	}
+#endif
+	return GetDefault<UDispatchContentSettings>()->LoadReportTemplateTable();
+}
+
+const UDataTable* UQuestContentSubsystem::ResolveReportSectionTable() const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (bUseReportTablesForTesting)
+	{
+		return ReportSectionTableForTesting;
+	}
+#endif
+	return GetDefault<UDispatchContentSettings>()->LoadReportSectionTable();
+}
+
+const UDataTable* UQuestContentSubsystem::ResolveReportOptionTable() const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (bUseReportTablesForTesting)
+	{
+		return ReportOptionTableForTesting;
+	}
+#endif
+	return GetDefault<UDispatchContentSettings>()->LoadReportOptionTable();
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 void UQuestContentSubsystem::SetTablesForTesting(
 	UDataTable* InQuestTable,
@@ -151,6 +269,17 @@ void UQuestContentSubsystem::SetTablesForTesting(
 	QuestTableForTesting = InQuestTable;
 	DocumentTableForTesting = InDocumentTable;
 	ClueTableForTesting = InClueTable;
+}
+
+void UQuestContentSubsystem::SetReportTablesForTesting(
+	UDataTable* InTemplateTable,
+	UDataTable* InSectionTable,
+	UDataTable* InOptionTable)
+{
+	bUseReportTablesForTesting = true;
+	ReportTemplateTableForTesting = InTemplateTable;
+	ReportSectionTableForTesting = InSectionTable;
+	ReportOptionTableForTesting = InOptionTable;
 }
 #endif
 

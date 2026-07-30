@@ -5,6 +5,7 @@
 #include "Misc/AutomationTest.h"
 #include "Quest/ClueSubsystem.h"
 #include "Quest/LetterDefinition.h"
+#include "Quest/QuestContentSubsystem.h"
 #include "Quest/ReadableContentTypes.h"
 #include "Quest/QuestSubsystem.h"
 #include "Subsystems/GameInstanceSubsystem.h"
@@ -179,6 +180,105 @@ bool FQuestPrototypeLetterDefinitionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Found clue exposes writing text"), FoundSegment.WritingText.ToString(), FString(TEXT("The merchant failed to return.")));
 	TestFalse(TEXT("Normal text is not returned as a clue"), Letter->FindClueSegment(NAME_None, FoundSegment));
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FQuestPrototypeDataTablePublishTest,
+	"Dispatch.Quest.Prototype.DataTablePublish",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FQuestPrototypeDataTablePublishTest::RunTest(const FString& Parameters)
+{
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UQuestSubsystem* System = NewObject<UQuestSubsystem>(GameInstance);
+	UClueSubsystem* ClueSubsystem = NewObject<UClueSubsystem>(GameInstance);
+
+	UDataTable* ClueTable = NewObject<UDataTable>();
+	ClueTable->RowStruct = FClueDefinitionRow::StaticStruct();
+	FClueDefinitionRow ClueDef;
+	ClueDef.Title = FText::FromString(TEXT("Test Clue"));
+	ClueTable->AddRow(TEXT("Clue.Test"), ClueDef);
+	ClueSubsystem->SetClueTableForTesting(ClueTable);
+	System->SetClueSubsystemForTesting(ClueSubsystem);
+
+	UDataTable* DefinitionTable = NewObject<UDataTable>();
+	DefinitionTable->RowStruct = FQuestDefinition::StaticStruct();
+	FQuestDefinition QuestDef = QuestPrototypeTests::MakeQuest();
+	QuestDef.QuestID = TEXT("Quest_TestDT");
+	DefinitionTable->AddRow(FName(TEXT("Quest_TestDT")), (const FTableRowBase&)QuestDef);
+	System->SetWritingDefinitionTableForTesting(DefinitionTable);
+
+	TestTrue(TEXT("Publish by ID succeeds"), System->PublishQuestByID(TEXT("Quest_TestDT")));
+	TestEqual(TEXT("State is Available after publish by ID"), System->GetActiveQuestState(), EQuestRuntimeState::Available);
+	TestTrue(TEXT("Quest can be accepted after publish by ID"), System->AcceptActiveQuest());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FQuestPrototypeBuildQuestDefinitionTest,
+	"Dispatch.Quest.Prototype.BuildQuestDefinition",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FQuestPrototypeBuildQuestDefinitionTest::RunTest(const FString& Parameters)
+{
+	UDataTable* TemplateTable = NewObject<UDataTable>();
+	TemplateTable->RowStruct = FReportTemplateRow::StaticStruct();
+	FReportTemplateRow Template;
+	Template.QuestID = TEXT("Quest.Test");
+	Template.ResultLetterID = TEXT("Letter.Test");
+	Template.SectionOrder = {TEXT("Section.Scene"), TEXT("Section.Finding")};
+	TemplateTable->AddRow(TEXT("Quest.Test"), Template);
+
+	UDataTable* SectionTable = NewObject<UDataTable>();
+	SectionTable->RowStruct = FReportSectionRow::StaticStruct();
+	{
+		FReportSectionRow Section;
+		Section.Heading = FText::FromString(TEXT("Scene"));
+		Section.OptionIDs = {TEXT("Option.SceneA"), TEXT("Option.SceneB")};
+		SectionTable->AddRow(TEXT("Section.Scene"), Section);
+	}
+	{
+		FReportSectionRow Section;
+		Section.Heading = FText::FromString(TEXT("Finding"));
+		Section.OptionIDs = {TEXT("Option.FindA")};
+		SectionTable->AddRow(TEXT("Section.Finding"), Section);
+	}
+
+	UDataTable* OptionTable = NewObject<UDataTable>();
+	OptionTable->RowStruct = FReportOptionRow::StaticStruct();
+	{
+		FReportOptionRow Option;
+		Option.Text = FText::FromString(TEXT("Scene A text"));
+		Option.RequiredClueIDs = {};
+		OptionTable->AddRow(TEXT("Option.SceneA"), Option);
+	}
+	{
+		FReportOptionRow Option;
+		Option.Text = FText::FromString(TEXT("Scene B text"));
+		Option.RequiredClueIDs = {TEXT("Clue.Test")};
+		OptionTable->AddRow(TEXT("Option.SceneB"), Option);
+	}
+	{
+		FReportOptionRow Option;
+		Option.Text = FText::FromString(TEXT("Finding A text"));
+		Option.RequiredClueIDs = {};
+		OptionTable->AddRow(TEXT("Option.FindA"), Option);
+	}
+
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UQuestContentSubsystem* ContentSubsystem = NewObject<UQuestContentSubsystem>(GameInstance);
+	ContentSubsystem->SetReportTablesForTesting(TemplateTable, SectionTable, OptionTable);
+
+	FQuestDefinition BuiltDefinition;
+	TestTrue(TEXT("BuildQuestDefinition succeeds"), ContentSubsystem->BuildQuestDefinition(TEXT("Quest.Test"), BuiltDefinition));
+	TestEqual(TEXT("Built definition has correct QuestID"), BuiltDefinition.QuestID, FName(TEXT("Quest.Test")));
+	TestEqual(TEXT("Built definition has correct ResultLetterID"), BuiltDefinition.ResultLetterID, FName(TEXT("Letter.Test")));
+	TestEqual(TEXT("Built definition has 2 sections"), BuiltDefinition.WritingSections.Num(), 2);
+	TestEqual(TEXT("Section 0 has 2 options"), BuiltDefinition.WritingSections[0].Options.Num(), 2);
+	TestEqual(TEXT("Section 1 has 1 option"), BuiltDefinition.WritingSections[1].Options.Num(), 1);
+	TestEqual(TEXT("Section 0 Option 0 has no clue requirement"), BuiltDefinition.WritingSections[0].Options[0].RequiredClueIDs.Num(), 0);
+	TestEqual(TEXT("Section 0 Option 1 requires Clue.Test"), BuiltDefinition.WritingSections[0].Options[1].RequiredClueIDs[0], FName(TEXT("Clue.Test")));
 	return true;
 }
 

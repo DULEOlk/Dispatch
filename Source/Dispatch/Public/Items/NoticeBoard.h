@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Interface/InteractInterface.h"
+#include "Quest/QuestTypes.h"
 #include "NoticeBoard.generated.h"
 
 class APlayerCharacter;
@@ -10,7 +11,9 @@ class UBoxComponent;
 class UCameraComponent;
 class UNiagaraComponent;
 class UPrimitiveComponent;
+class UQuestContentSubsystem;
 class UStaticMeshComponent;
+class UTexture2D;
 
 UENUM(BlueprintType)
 enum class EQuestState : uint8
@@ -38,6 +41,19 @@ struct FNoticeQuest
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	FText QuestMeta;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	FText QuestLocation;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestListIcon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestDetailImage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	TSoftObjectPtr<UTexture2D> QuestMapImage;
+
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	EQuestState State = EQuestState::Locked;
@@ -80,6 +96,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quest")
 	bool SetQuestSlotByID(int32 SlotIndex, FName QuestID, EQuestState State);
 
+	UFUNCTION(BlueprintPure, Category = "Quest")
+	static FQuestInfo MakeQuestInfoFromNoticeQuest(const FNoticeQuest& Quest);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	void SetQuestContentSubsystemForTesting(UQuestContentSubsystem* InContentSubsystem);
+#endif
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "Quest", meta = (DisplayName = "On Quest Slot Updated"))
 	void OnQuestSlotUpdated(int32 SlotIndex, const FNoticeQuest& Quest);
 
@@ -110,6 +133,9 @@ protected:
 	bool IsInteractorInRange(const APlayerCharacter* PlayerCharacter) const;
 
 	static constexpr int32 MaxQuestSlots = 3;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UQuestContentSubsystem> QuestContentSubsystemForTesting;
 
 public:
 	virtual FText GetInteractText_Implementation() const override;

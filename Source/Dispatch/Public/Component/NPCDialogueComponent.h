@@ -50,6 +50,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
 	TArray<FNPCDialogueLine> DialogueLines;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
+	FName StoryDialogueTreeID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
+	FName DailyDialogueTreeID = NAME_None;
+
 	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
 	FText GetDialogueLine(ENPCDialogueContext Context) const;
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetStoryDialogueTreeID() const { return StoryDialogueTreeID; }
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetDailyDialogueTreeID() const { return DailyDialogueTreeID; }
 };
