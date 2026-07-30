@@ -5,6 +5,8 @@
 #include "Quest/QuestTypes.h"
 #include "PlayerNotebookWidget.generated.h"
 
+class ADispatchPlayerController;
+class UBackgroundBlur;
 class UImage;
 class UPanelWidget;
 class UQuestListItemWidget;
@@ -37,11 +39,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quest|Notebook")
 	bool HasQuestSelection() const { return SelectedQuestItem != nullptr; }
 
+	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
+	void ActivateModalPresentation(ADispatchPlayerController* InPlayerController);
+
+	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
+	void DeactivateModalPresentation();
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Quest|Notebook")
 	TSubclassOf<UQuestListItemWidget> QuestListItemClass;
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Quest|Notebook")
 	TObjectPtr<UScrollBox> ScrollBox_QuestList;
@@ -69,6 +79,7 @@ private:
 	UFUNCTION()
 	void HandleQuestItemClicked(UQuestListItemWidget* QuestItem);
 
+	void EnsureModalBackground();
 	void PopulateQuestDetails(const FQuestInfo& QuestData);
 	void ApplyQuestTexture(
 		UImage* TargetImage,
@@ -81,4 +92,14 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UQuestListItemWidget> SelectedQuestItem;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ADispatchPlayerController> ModalPlayerController;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBackgroundBlur> ModalBackgroundBlur;
+
+	bool bModalPresentationActive = false;
+	bool bRestorePlayerHUDOnDeactivate = false;
+	bool bPlayerHUDWasVisibleBeforeNotebook = true;
 };

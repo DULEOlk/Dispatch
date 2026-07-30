@@ -1,10 +1,16 @@
 #include "Widget/PlayerNotebookWidget.h"
 
+#include "Blueprint/WidgetTree.h"
+#include "Components/BackgroundBlur.h"
+#include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
+#include "Controller/DispatchPlayerController.h"
 #include "Engine/Texture2D.h"
 #include "Widget/QuestListItemWidget.h"
 
@@ -12,6 +18,126 @@ void UPlayerNotebookWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	ClearQuestSelection();
+}
+
+void UPlayerNotebookWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	ActivateModalPresentation(Cast<ADispatchPlayerController>(GetOwningPlayer()));
+}
+
+void UPlayerNotebookWidget::NativeDestruct()
+{
+	DeactivateModalPresentation();
+	Super::NativeDestruct();
+}
+
+void UPlayerNotebookWidget::ActivateModalPresentation(ADispatchPlayerController* InPlayerController)
+{
+	EnsureModalBackground();
+
+	if (bModalPresentationActive)
+	{
+		return;
+	}
+
+	bModalPresentationActive = true;
+	ModalPlayerController = InPlayerController;
+	bRestorePlayerHUDOnDeactivate = IsValid(InPlayerController);
+	if (bRestorePlayerHUDOnDeactivate)
+	{
+		bPlayerHUDWasVisibleBeforeNotebook = InPlayerController->IsPlayerHUDRequestedVisible();
+		InPlayerController->SetPlayerHUDVisible(false);
+	}
+}
+
+void UPlayerNotebookWidget::DeactivateModalPresentation()
+{
+	if (!bModalPresentationActive)
+	{
+		return;
+	}
+
+	ADispatchPlayerController* PlayerController = ModalPlayerController;
+	const bool bShouldRestorePlayerHUD = bRestorePlayerHUDOnDeactivate;
+	const bool bRestorePlayerHUDVisible = bPlayerHUDWasVisibleBeforeNotebook;
+
+	bModalPresentationActive = false;
+	bRestorePlayerHUDOnDeactivate = false;
+	bPlayerHUDWasVisibleBeforeNotebook = true;
+	ModalPlayerController = nullptr;
+
+	if (bShouldRestorePlayerHUD && IsValid(PlayerController))
+	{
+		PlayerController->SetPlayerHUDVisible(bRestorePlayerHUDVisible);
+	}
+}
+
+void UPlayerNotebookWidget::EnsureModalBackground()
+{
+	if (!WidgetTree)
+	{
+		return;
+	}
+
+	if (IsValid(ModalBackgroundBlur))
+	{
+		return;
+	}
+
+	if (UBackgroundBlur* ExistingBlur = Cast<UBackgroundBlur>(
+		WidgetTree->FindWidget(TEXT("NotebookModalBackgroundBlur"))))
+	{
+		ModalBackgroundBlur = ExistingBlur;
+		return;
+	}
+
+	UCanvasPanel* RootCanvas = Cast<UCanvasPanel>(WidgetTree->RootWidget);
+	if (!RootCanvas)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("%s cannot add its modal background because the root widget is not a CanvasPanel."),
+			*GetName());
+		return;
+	}
+
+	UBackgroundBlur* BackgroundBlur = WidgetTree->ConstructWidget<UBackgroundBlur>(
+		UBackgroundBlur::StaticClass(),
+		TEXT("NotebookModalBackgroundBlur"));
+	UBorder* BackgroundTint = WidgetTree->ConstructWidget<UBorder>(
+		UBorder::StaticClass(),
+		TEXT("NotebookModalBackgroundTint"));
+	if (!BackgroundBlur || !BackgroundTint)
+	{
+		return;
+	}
+
+	BackgroundBlur->SetApplyAlphaToBlur(false);
+	BackgroundBlur->SetOverrideAutoRadiusCalculation(true);
+	BackgroundBlur->SetBlurRadius(8);
+	BackgroundBlur->SetBlurStrength(12.0f);
+	BackgroundBlur->SetHorizontalAlignment(HAlign_Fill);
+	BackgroundBlur->SetVerticalAlignment(VAlign_Fill);
+	BackgroundBlur->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+	BackgroundTint->SetBrushColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.20f));
+	BackgroundTint->SetVisibility(ESlateVisibility::HitTestInvisible);
+	BackgroundBlur->SetContent(BackgroundTint);
+
+	UCanvasPanelSlot* BackgroundSlot = RootCanvas->AddChildToCanvas(BackgroundBlur);
+	if (!BackgroundSlot)
+	{
+		return;
+	}
+
+	BackgroundSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+	BackgroundSlot->SetOffsets(FMargin(0.0f));
+	BackgroundSlot->SetAlignment(FVector2D::ZeroVector);
+	BackgroundSlot->SetAutoSize(false);
+	BackgroundSlot->SetZOrder(-100);
+	ModalBackgroundBlur = BackgroundBlur;
 }
 
 void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)

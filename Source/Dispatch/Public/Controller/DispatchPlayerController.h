@@ -37,6 +37,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "HUD")
 	void SetPlayerHUDVisible(bool bVisible);
 
+	UFUNCTION(BlueprintPure, Category = "HUD")
+	bool IsPlayerHUDRequestedVisible() const { return bPlayerHUDRequestedVisible; }
+
 protected:
 	virtual void BeginPlay() override;
 
