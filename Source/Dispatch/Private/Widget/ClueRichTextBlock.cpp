@@ -273,7 +273,7 @@ FHyperlinkStyle UClueRichTextBlock::BuildUndiscoveredClueStyle() const
 		.SetPressed(FSlateNoResource())
 		.SetDisabled(FSlateNoResource());
 
-	const FTextBlockStyle TextStyle = DefaultTextStyle;
+	const FTextBlockStyle TextStyle = GetSafeDefaultTextStyle();
 	FHyperlinkStyle HyperlinkStyle;
 	HyperlinkStyle.SetTextStyle(TextStyle);
 	HyperlinkStyle.SetUnderlineStyle(InvisibleUnderline);
@@ -283,14 +283,14 @@ FHyperlinkStyle UClueRichTextBlock::BuildUndiscoveredClueStyle() const
 
 FTextBlockStyle UClueRichTextBlock::BuildCollectedClueStyle() const
 {
-	FTextBlockStyle TextStyle = DefaultTextStyle;
+	FTextBlockStyle TextStyle = GetSafeDefaultTextStyle();
 	TextStyle.SetColorAndOpacity(CollectedClueColor);
 	return TextStyle;
 }
 
 FTextBlockStyle UClueRichTextBlock::GetSafeDefaultTextStyle() const
 {
-	return DefaultTextStyle;
+	return bOverrideDefaultStyle ? GetDefaultTextStyleOverride() : DefaultTextStyle;
 }
 
 TSharedRef<SWidget> UClueRichTextBlock::RebuildWidget()

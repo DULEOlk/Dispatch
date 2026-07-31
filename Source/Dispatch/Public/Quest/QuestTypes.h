@@ -94,6 +94,9 @@ struct DISPATCH_API FQuestInfo
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	FText QuestTitle;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook", meta = (MultiLine = "true"))
+	FText QuestSummary;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest", meta = (MultiLine = "true"))
 	FText QuestDescription;
 

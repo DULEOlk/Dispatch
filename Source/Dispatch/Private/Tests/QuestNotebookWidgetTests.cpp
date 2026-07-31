@@ -23,6 +23,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FQuestNotebookDataContractTest::RunTest(const FString& Parameters)
 {
 	const UScriptStruct* QuestInfo = FQuestInfo::StaticStruct();
+	TestNotNull(TEXT("QuestSummary exists"), FindFProperty<FTextProperty>(QuestInfo, TEXT("QuestSummary")));
 	TestNotNull(TEXT("QuestLocation exists"), FindFProperty<FTextProperty>(QuestInfo, TEXT("QuestLocation")));
 	TestNotNull(TEXT("QuestState exists"), FindFProperty<FEnumProperty>(QuestInfo, TEXT("QuestState")));
 	TestNotNull(TEXT("QuestListIcon exists"), FindFProperty<FSoftObjectProperty>(QuestInfo, TEXT("QuestListIcon")));
@@ -48,9 +49,17 @@ bool FQuestListItemWidgetBehaviorTest::RunTest(const FString& Parameters)
 	FQuestInfo Quest;
 	Quest.QuestID = TEXT("Quest.Deer");
 	Quest.QuestTitle = FText::FromString(TEXT("Heartless Deer"));
-	Quest.QuestDescription = FText::FromString(TEXT("Find the deer."));
+	Quest.QuestSummary = FText::FromString(TEXT("Trace the missing deer."));
+	Quest.QuestDescription = FText::FromString(TEXT("Read <clue id=\"Clue.Deer\">the clue</>."));
 	Quest.QuestLocation = FText::FromString(TEXT("East Forest"));
 	Quest.QuestState = EQuestRuntimeState::Accepted;
+	UTextBlock* SummaryText = NewObject<UTextBlock>(Row);
+	FObjectPropertyBase* SummaryProperty =
+		FindFProperty<FObjectPropertyBase>(Row->GetClass(), TEXT("Text_Summary"));
+	if (SummaryProperty)
+	{
+		SummaryProperty->SetObjectPropertyValue_InContainer(Row, SummaryText);
+	}
 	UImage* SelectedImage = NewObject<UImage>(Row);
 	FObjectPropertyBase* SelectedImageProperty =
 		FindFProperty<FObjectPropertyBase>(Row->GetClass(), TEXT("Image_Selected"));
@@ -61,6 +70,8 @@ bool FQuestListItemWidgetBehaviorTest::RunTest(const FString& Parameters)
 	Row->ConfigureQuestItem(Quest);
 
 	TestEqual(TEXT("Row stores quest ID"), Row->GetQuestData().QuestID, FName(TEXT("Quest.Deer")));
+	TestEqual(TEXT("Compact row uses plain quest summary"), SummaryText->GetText().ToString(), FString(TEXT("Trace the missing deer.")));
+	TestFalse(TEXT("Compact row does not expose clue markup"), SummaryText->GetText().ToString().Contains(TEXT("<clue")));
 	TestFalse(TEXT("Row begins unselected"), Row->IsQuestSelected());
 	TestEqual(TEXT("Unselected indicator preserves row layout"), SelectedImage->GetVisibility(), ESlateVisibility::Hidden);
 

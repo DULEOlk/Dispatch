@@ -177,6 +177,7 @@ bool ANoticeBoard::SetQuestSlotByID(const int32 SlotIndex, const FName QuestID, 
 	FNoticeQuest Quest;
 	Quest.QuestID = QuestID;
 	Quest.Title = Content.Title;
+	Quest.QuestSummary = Content.QuestSummary;
 	Quest.Description = Content.Description;
 	Quest.QuestMeta = Content.QuestMeta;
 	Quest.QuestLocation = Content.QuestLocation;
@@ -193,6 +194,7 @@ FQuestInfo ANoticeBoard::MakeQuestInfoFromNoticeQuest(const FNoticeQuest& Quest)
 	FQuestInfo QuestInfo;
 	QuestInfo.QuestID = Quest.QuestID;
 	QuestInfo.QuestTitle = Quest.Title;
+	QuestInfo.QuestSummary = Quest.QuestSummary;
 	QuestInfo.QuestDescription = Quest.Description;
 	QuestInfo.QuestMeta = Quest.QuestMeta;
 	QuestInfo.QuestLocation = Quest.QuestLocation;

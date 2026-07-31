@@ -56,6 +56,9 @@ struct DISPATCH_API FQuestContentRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FText Title;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Notebook", meta = (MultiLine = "true"))
+	FText QuestSummary;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FText QuestMeta;
 
@@ -92,6 +95,9 @@ struct DISPATCH_API FResolvedQuestContent
 
 	UPROPERTY(BlueprintReadOnly, Category = "Quest")
 	FText Title;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Quest|Notebook", meta = (MultiLine = "true"))
+	FText QuestSummary;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Quest", meta = (MultiLine = "true"))
 	FText Description;

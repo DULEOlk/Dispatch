@@ -67,5 +67,48 @@ bool FClueRichTextApiTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FClueRichTextBlueprintStyleTest,
+	"Dispatch.Widget.ClueRichTextBlock.BlueprintStyle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FClueRichTextBlueprintStyleTest::RunTest(const FString& Parameters)
+{
+	UClueRichTextBlock* Widget = NewObject<UClueRichTextBlock>();
+	TestNotNull(TEXT("Clue rich text block can be created"), Widget);
+	if (!Widget)
+	{
+		return false;
+	}
+
+	FTextBlockStyle BlueprintStyle;
+	BlueprintStyle.SetFont(FSlateFontInfo(nullptr, 37, TEXT("Chinese")));
+	BlueprintStyle.SetColorAndOpacity(FLinearColor(0.9f, 0.8f, 0.7f, 1.0f));
+	Widget->SetDefaultTextStyle(BlueprintStyle);
+
+	const FTextBlockStyle UndiscoveredStyle = Widget->BuildUndiscoveredClueStyle().TextStyle;
+	TestEqual(
+		TEXT("Undiscovered clue inherits the Blueprint font size"),
+		UndiscoveredStyle.Font.Size,
+		37.0f);
+	TestEqual(
+		TEXT("Undiscovered clue inherits the Blueprint typeface"),
+		UndiscoveredStyle.Font.TypefaceFontName,
+		FName(TEXT("Chinese")));
+
+	const FTextBlockStyle CollectedStyle = Widget->BuildCollectedClueStyle();
+	TestEqual(
+		TEXT("Collected clue inherits the Blueprint font size"),
+		CollectedStyle.Font.Size,
+		37.0f);
+
+	const FTextBlockStyle SafeStyle = Widget->GetSafeDefaultTextStyle();
+	TestEqual(
+		TEXT("Fallback clue inherits the Blueprint font size"),
+		SafeStyle.Font.Size,
+		37.0f);
+	return true;
+}
+
 #endif
 

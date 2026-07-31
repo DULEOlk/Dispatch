@@ -52,6 +52,7 @@ UDataTable* MakeQuestTable()
 
 	FQuestContentRow Quest;
 	Quest.Title = FText::FromString(TEXT("Find the missing merchant"));
+	Quest.QuestSummary = FText::FromString(TEXT("Trace the missing merchant."));
 	Quest.QuestMeta = FText::FromString(TEXT("Innkeeper / 20 coins"));
 	Quest.QuestLocation = FText::FromString(TEXT("North Forest"));
 	Quest.QuestListIcon = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_List.T_List")));
@@ -175,6 +176,7 @@ bool FNoticeBoardQuestIDPresentationDataTest::RunTest(const FString& Parameters)
 	}
 
 	const FNoticeQuest& NoticeQuest = Board->QuestList[0];
+	TestEqual(TEXT("Notice keeps summary"), NoticeQuest.QuestSummary.ToString(), FString(TEXT("Trace the missing merchant.")));
 	TestEqual(TEXT("Notice keeps location"), NoticeQuest.QuestLocation.ToString(), FString(TEXT("North Forest")));
 	TestEqual(TEXT("Notice keeps list icon"), NoticeQuest.QuestListIcon.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_List.T_List")));
 	TestEqual(TEXT("Notice keeps detail image"), NoticeQuest.QuestDetailImage.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_Detail.T_Detail")));
@@ -183,6 +185,7 @@ bool FNoticeBoardQuestIDPresentationDataTest::RunTest(const FString& Parameters)
 	const FQuestInfo QuestInfo = ANoticeBoard::MakeQuestInfoFromNoticeQuest(NoticeQuest);
 	TestEqual(TEXT("Quest info keeps quest ID"), QuestInfo.QuestID, FName(TEXT("Quest.Notebook")));
 	TestEqual(TEXT("Quest info keeps title"), QuestInfo.QuestTitle.ToString(), FString(TEXT("Find the missing merchant")));
+	TestEqual(TEXT("Quest info keeps summary"), QuestInfo.QuestSummary.ToString(), FString(TEXT("Trace the missing merchant.")));
 	TestEqual(TEXT("Quest info keeps description"), QuestInfo.QuestDescription.ToString(), FString(TEXT("The merchant did not return.")));
 	TestEqual(TEXT("Quest info keeps meta"), QuestInfo.QuestMeta.ToString(), FString(TEXT("Innkeeper / 20 coins")));
 	TestEqual(TEXT("Quest info keeps location"), QuestInfo.QuestLocation.ToString(), FString(TEXT("North Forest")));

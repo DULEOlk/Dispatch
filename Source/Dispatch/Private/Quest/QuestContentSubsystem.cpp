@@ -36,6 +36,7 @@ bool UQuestContentSubsystem::ResolveQuestContent(const FName QuestID, FResolvedQ
 
 	OutContent.QuestID = QuestID;
 	OutContent.Title = Quest->Title;
+	OutContent.QuestSummary = Quest->QuestSummary;
 	OutContent.Description = MoveTemp(Description);
 	OutContent.QuestMeta = Quest->QuestMeta;
 	OutContent.QuestLocation = Quest->QuestLocation;

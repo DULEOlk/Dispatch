@@ -36,6 +36,9 @@ struct FNoticeQuest
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	FText Title;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook", meta = (MultiLine = "true"))
+	FText QuestSummary;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	FText Description;
 

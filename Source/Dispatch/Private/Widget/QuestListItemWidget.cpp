@@ -34,7 +34,7 @@ void UQuestListItemWidget::ConfigureQuestItem(const FQuestInfo& InQuestData)
 	}
 	if (Text_Summary)
 	{
-		Text_Summary->SetText(QuestData.QuestDescription);
+		Text_Summary->SetText(QuestData.QuestSummary);
 	}
 	if (Text_Location)
 	{

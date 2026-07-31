@@ -55,6 +55,7 @@ UDataTable* MakeQuestTable()
 
 	FQuestContentRow Quest;
 	Quest.Title = FText::FromString(TEXT("Find the missing merchant"));
+	Quest.QuestSummary = FText::FromString(TEXT("Trace the missing merchant."));
 	Quest.QuestMeta = FText::FromString(TEXT("Innkeeper / North Forest / 20 coins"));
 	Quest.QuestLocation = FText::FromString(TEXT("North Forest"));
 	Quest.QuestListIcon = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Game/Test/T_MerchantList.T_MerchantList")));
@@ -113,6 +114,7 @@ bool FQuestContentResolutionTest::RunTest(const FString& Parameters)
 		System->ResolveQuestContent(TEXT("Quest.Day01.MerchantMissing"), Resolved));
 	TestEqual(TEXT("Resolved content retains quest ID"), Resolved.QuestID, FName(TEXT("Quest.Day01.MerchantMissing")));
 	TestEqual(TEXT("Resolved content retains title"), Resolved.Title.ToString(), FString(TEXT("Find the missing merchant")));
+	TestEqual(TEXT("Resolved content retains summary"), Resolved.QuestSummary.ToString(), FString(TEXT("Trace the missing merchant.")));
 	TestEqual(TEXT("Resolved content retains meta"), Resolved.QuestMeta.ToString(), FString(TEXT("Innkeeper / North Forest / 20 coins")));
 	TestEqual(TEXT("Resolved content retains location"), Resolved.QuestLocation.ToString(), FString(TEXT("North Forest")));
 	TestEqual(TEXT("Resolved content retains list icon"), Resolved.QuestListIcon.ToSoftObjectPath().ToString(), FString(TEXT("/Game/Test/T_MerchantList.T_MerchantList")));
