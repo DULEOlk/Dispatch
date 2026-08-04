@@ -9,12 +9,37 @@ class UDataTable;
 class UClueSubsystem;
 class UStoryWorldStateSubsystem;
 class ANPCCharacter;
+enum class ENPCBehaviorMode : uint8;
+enum class ENPCRoutineState : uint8;
+enum class ENPCInteractionActionType : uint8;
+struct FNPCInteractionOption;
+
+UENUM(BlueprintType)
+enum class EDialogueSessionMode : uint8
+{
+	Story,
+	PlayerInteraction
+};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	FOnDialogueNodeStarted, FName, NodeID, const FDialogueNodeRow&, Node);
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	FOnDialogueEnded, FName, DialogueTreeID);
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FOnDialogueForNPCNative, FName, ANPCCharacter*);
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FOnDialogueNodeStartedNative, FName, const FDialogueNodeRow&);
+
+DECLARE_MULTICAST_DELEGATE_OneParam(
+	FOnDialogueEndedWithIDNative, FName);
+
+DECLARE_MULTICAST_DELEGATE(FOnInteractionMenuChangedNative);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnDialogueModeChangedNative, EDialogueSessionMode);
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FOnSpecialInteractionRequestedNative, ENPCInteractionActionType, ANPCCharacter*);
 
 UCLASS(BlueprintType)
 class DISPATCH_API UDialogueSubsystem : public UGameInstanceSubsystem
@@ -29,12 +54,47 @@ public:
 	FOnDialogueEnded OnDialogueEnded;
 
 	FSimpleMulticastDelegate OnDialogueEndedNative;
+	FSimpleMulticastDelegate OnDialogueSessionClosedNative;
+	FOnDialogueForNPCNative OnDialogueStartedForNPCNative;
+	FOnDialogueForNPCNative OnDialogueEndedForNPCNative;
+	FOnDialogueNodeStartedNative OnDialogueNodeStartedNative;
+	FOnDialogueEndedWithIDNative OnDialogueEndedWithIDNative;
+	FOnInteractionMenuChangedNative OnInteractionMenuChanged;
+	FOnDialogueModeChangedNative OnDialogueModeChanged;
+	FOnSpecialInteractionRequestedNative OnSpecialInteractionRequested;
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue")
 	bool StartDialogue(FName DialogueTreeID);
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool StartDialogueForNPC(ANPCCharacter* TargetNPC, FName DialogueTreeID);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool StartStoryDialogueForNPC(ANPCCharacter* TargetNPC, FName DialogueTreeID);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool StartNPCInteraction(ANPCCharacter* TargetNPC);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool ContinueDialogue();
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool SelectDialogueChoice(FName ChoiceID);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool SelectInteractionOption(FName OptionID);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
 	bool AdvanceDialogue(int32 ChoiceIndex = 0);
+
+	UFUNCTION(BlueprintPure, Category = "Dialogue")
+	bool CanPlayerCloseCurrentSession() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool RequestCloseDialogueSession();
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	void CloseDialogueSession();
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue")
 	void EndDialogue();
@@ -51,28 +111,65 @@ public:
 	bool IsDialogueActive() const { return !ActiveDialogueID.IsNone(); }
 
 	UFUNCTION(BlueprintPure, Category = "Dialogue")
+	bool IsDialogueSessionActive() const { return bSessionActive; }
+
+	UFUNCTION(BlueprintPure, Category = "Dialogue")
+	EDialogueSessionMode GetSessionMode() const { return SessionMode; }
+
+	UFUNCTION(BlueprintPure, Category = "Dialogue")
+	ANPCCharacter* GetCurrentDialogueNPC() const { return CurrentDialogueNPC.Get(); }
+
+	UFUNCTION(BlueprintPure, Category = "Dialogue")
 	TArray<FDialogueChoiceOption> GetAvailableChoices() const;
+
+	UFUNCTION(BlueprintPure, Category = "Dialogue")
+	TArray<FNPCInteractionOption> GetAvailableInteractionOptions() const;
 
 	UFUNCTION(BlueprintPure, Category = "Dialogue")
 	bool EvaluateConditions(const TArray<FDialogueCondition>& Conditions) const;
 
+	bool EvaluateConditionsForNPC(const TArray<FDialogueCondition>& Conditions, ANPCCharacter* NPC) const;
+
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetDialogueTableForTesting(UDataTable* InTable);
+	void SetInteractionTableForTesting(UDataTable* InTable);
 	void SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem);
 	void SetWorldStateForTesting(UStoryWorldStateSubsystem* InState);
 #endif
 
 private:
+	bool StartDialogueInternal(
+		FName DialogueTreeID,
+		ANPCCharacter* TargetNPC,
+		EDialogueSessionMode NewMode,
+		bool bReuseExistingSession);
 	const UDataTable* ResolveDialogueTable() const;
+	const UDataTable* ResolveInteractionTable() const;
 	UClueSubsystem* ResolveClueSubsystem() const;
 	UStoryWorldStateSubsystem* ResolveWorldState() const;
 	const FDialogueNodeRow* FindNodeRow(FName NodeID) const;
+	TArray<FNPCInteractionOption> EvaluateInteractionOptions(ANPCCharacter* NPC, FName InteractionSetID) const;
 
 	FName ActiveDialogueID;
 	FName CurrentNodeID;
+	FName CurrentInteractionSetID;
+	EDialogueSessionMode SessionMode = EDialogueSessionMode::Story;
+	bool bReturnToMenu = true;
+	bool bSessionActive = false;
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<ANPCCharacter> CurrentDialogueNPC;
+
+	ENPCBehaviorMode PreviousNPCBehaviorMode;
+	ENPCRoutineState PreviousNPCRoutineState;
+	bool bHasNPCStateSnapshot = false;
+	uint64 DialogueGeneration = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDataTable> DialogueTableForTesting;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDataTable> InteractionTableForTesting;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UClueSubsystem> ClueSubsystemForTesting;
@@ -81,4 +178,5 @@ private:
 	TObjectPtr<UStoryWorldStateSubsystem> WorldStateForTesting;
 
 	bool bUseDialogueTableForTesting = false;
+	bool bUseInteractionTableForTesting = false;
 };

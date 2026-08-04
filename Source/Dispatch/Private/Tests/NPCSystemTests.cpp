@@ -265,6 +265,10 @@ bool FNPCProximityConversationTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	const FVector InteractionExtent = NPC->InteractionBox->GetUnscaledBoxExtent();
+	TestEqual(TEXT("NPC interaction range uses a 250 cm X extent"), InteractionExtent.X, 250.0);
+	TestEqual(TEXT("NPC interaction range uses a 250 cm Y extent"), InteractionExtent.Y, 250.0);
+
 	PlayerController->Possess(Player);
 	NPC->NPCInfoComponent->NPCInfo.DisplayName = FText::FromString(TEXT("Mara"));
 	NPC->NPCStoryMemoryComponent->KnownStories.Add({TEXT("Proximity01"), FText::FromString(TEXT("Wait, I need to tell you something.")), FText::FromString(TEXT("The bridge patrol is missing.")), 0, {TEXT("Road")}});
@@ -333,6 +337,8 @@ bool FNPCDialogueInteractPromptTest::RunTest(const FString& Parameters)
 	NPCInteractable.SetInterface(Cast<IInteractInterface>(NPC));
 	Player->SetCurrentInteractable(NPCInteractable);
 	TestEqual(TEXT("NPC in range shows interaction prompt"), PromptTextBlock->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	Player->Tick(0.0f);
+	TestEqual(TEXT("NPC in range remains interactable when the visibility trace misses"), PromptTextBlock->GetVisibility(), ESlateVisibility::HitTestInvisible);
 
 	NPC->InteractWithPlayer(Player);
 	TestEqual(TEXT("Manual conversation hides interaction prompt"), PromptTextBlock->GetVisibility(), ESlateVisibility::Collapsed);

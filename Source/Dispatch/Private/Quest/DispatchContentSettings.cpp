@@ -42,3 +42,12 @@ const UDataTable* UDispatchContentSettings::LoadDialogueTable() const
 	return DialogueTable.LoadSynchronous();
 }
 
+const UDataTable* UDispatchContentSettings::LoadNPCSceneTable() const
+{
+	return NPCSceneTable.LoadSynchronous();
+}
+
+const UDataTable* UDispatchContentSettings::LoadNPCInteractionTable() const
+{
+	return NPCInteractionTable.LoadSynchronous();
+}

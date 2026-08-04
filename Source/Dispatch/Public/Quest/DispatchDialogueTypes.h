@@ -58,11 +58,17 @@ struct DISPATCH_API FDialogueChoiceOption
 {
 	GENERATED_BODY()
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice")
+	FName ChoiceID = NAME_None;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice", meta = (MultiLine = "true"))
 	FText ChoiceText;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice")
 	FName NextNodeID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice|Conditions")
+	TArray<FDialogueCondition> Conditions;
 };
 
 USTRUCT(BlueprintType)

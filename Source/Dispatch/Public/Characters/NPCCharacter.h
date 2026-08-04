@@ -96,6 +96,7 @@ public:
 	void InteractWithPlayer(AActor* Interactor);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
+	// DEPRECATED: Use UDialogueSubsystem::StartNPCInteraction() instead.
 	void OpenDialogue(AActor* Interactor);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
@@ -108,15 +109,19 @@ public:
 	void SetBehaviorMode(ENPCBehaviorMode NewMode);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Proximity")
+	// DEPRECATED: Proximity talk is now driven by StateTree / NPC Scene.
 	bool TryNoticePlayer(APlayerCharacter* PlayerCharacter);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Proximity")
+	// DEPRECATED: Proximity talk is now driven by StateTree / NPC Scene.
 	void AbortProximityTalk();
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Conversation")
+	// DEPRECATED: Use UDialogueSubsystem::StartNPCInteraction() for E-key interaction.
 	void EnterConversation(AActor* Interactor);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Conversation")
+	// DEPRECATED: Proximity story offers are now driven by StateTree / NPC Scene.
 	void StartProactiveStoryOffer(AActor* Interactor);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Conversation")

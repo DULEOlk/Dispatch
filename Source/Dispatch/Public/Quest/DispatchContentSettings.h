@@ -5,6 +5,7 @@
 #include "DispatchContentSettings.generated.h"
 
 class UDataTable;
+class UDialogueScreenWidget;
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Dispatch Content"))
 class DISPATCH_API UDispatchContentSettings : public UDeveloperSettings
@@ -36,6 +37,15 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Dialogue")
 	TSoftObjectPtr<UDataTable> DialogueTable;
 
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|NPC Scene")
+	TSoftObjectPtr<UDataTable> NPCSceneTable;
+
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|NPC Interaction")
+	TSoftObjectPtr<UDataTable> NPCInteractionTable;
+
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|NPC Interaction")
+	TSoftClassPtr<UDialogueScreenWidget> DialogueWidgetClass;
+
 	const UDataTable* LoadQuestTable() const;
 	const UDataTable* LoadDocumentTable() const;
 	const UDataTable* LoadClueTable() const;
@@ -44,5 +54,7 @@ public:
 	const UDataTable* LoadReportOptionTable() const;
 	const UDataTable* LoadWritingDefinitionTable() const;
 	const UDataTable* LoadDialogueTable() const;
+	const UDataTable* LoadNPCSceneTable() const;
+	const UDataTable* LoadNPCInteractionTable() const;
 };
 

@@ -56,6 +56,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
 	FName DailyDialogueTreeID = NAME_None;
 
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "NPC|Dialogue")
+	FName SceneInteractionDialogueTreeID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
+	FName DefaultInteractionSetID = NAME_None;
+
 	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
 	FText GetDialogueLine(ENPCDialogueContext Context) const;
 
@@ -64,4 +70,32 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
 	FName GetDailyDialogueTreeID() const { return DailyDialogueTreeID; }
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
+	void SetSceneInteractionDialogueTreeID(FName DialogueTreeID);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
+	void ClearSceneInteractionDialogueTreeID();
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetSceneInteractionDialogueTreeID() const { return SceneInteractionDialogueTreeID; }
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetInteractionDialogueTreeID() const;
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
+	void SetSceneInteractionSetID(FName InInteractionSetID);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Dialogue")
+	void ClearSceneInteractionSetID();
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetSceneInteractionSetID() const { return SceneInteractionSetID; }
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetInteractionSetID() const;
+
+private:
+	UPROPERTY(Transient)
+	FName SceneInteractionSetID = NAME_None;
 };

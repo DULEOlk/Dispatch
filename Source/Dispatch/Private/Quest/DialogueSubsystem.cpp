@@ -2,59 +2,215 @@
 
 #include "Characters/NPCCharacter.h"
 #include "Component/NPCCommissionComponent.h"
+#include "Component/NPCDialogueComponent.h"
 #include "Component/NPCInfoComponent.h"
+#include "Component/NPCRoutineComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "GameplayTagContainer.h"
+#include "NPC/NPCInteractionTypes.h"
 #include "Quest/ClueSubsystem.h"
 #include "Quest/DispatchContentSettings.h"
 #include "Quest/DispatchDialogueTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogDialogueSubsystem, Log, All);
+
 bool UDialogueSubsystem::StartDialogue(const FName DialogueTreeID)
+{
+	return StartDialogueInternal(DialogueTreeID, nullptr, EDialogueSessionMode::Story, false);
+}
+
+bool UDialogueSubsystem::StartDialogueForNPC(ANPCCharacter* TargetNPC, const FName DialogueTreeID)
+{
+	if (!IsValid(TargetNPC))
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartDialogueForNPC: Target NPC is invalid for dialogue '%s'."), *DialogueTreeID.ToString());
+		return false;
+	}
+
+	return StartDialogueInternal(DialogueTreeID, TargetNPC, EDialogueSessionMode::Story, false);
+}
+
+bool UDialogueSubsystem::StartStoryDialogueForNPC(ANPCCharacter* TargetNPC, const FName DialogueTreeID)
+{
+	if (!IsValid(TargetNPC))
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartStoryDialogueForNPC: Target NPC is invalid for dialogue '%s'."), *DialogueTreeID.ToString());
+		return false;
+	}
+
+	if (DialogueTreeID.IsNone())
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartStoryDialogueForNPC: DialogueTreeID is empty."));
+		return false;
+	}
+
+	return StartDialogueInternal(DialogueTreeID, TargetNPC, EDialogueSessionMode::Story, false);
+}
+
+bool UDialogueSubsystem::StartNPCInteraction(ANPCCharacter* TargetNPC)
+{
+	if (!IsValid(TargetNPC))
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartNPCInteraction: Target NPC is invalid."));
+		return false;
+	}
+
+	UNPCDialogueComponent* DialogueComp = TargetNPC->NPCDialogueComponent;
+	if (!DialogueComp)
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartNPCInteraction: NPC has no NPCDialogueComponent."));
+		return false;
+	}
+
+	const FName InteractionSetID = DialogueComp->GetInteractionSetID();
+
+	// Compatibility fallback: generate a menu from the old InteractionDialogueTreeID
+	if (InteractionSetID.IsNone())
+	{
+		const FName OldTreeID = DialogueComp->GetInteractionDialogueTreeID();
+		if (!OldTreeID.IsNone())
+		{
+			UE_LOG(LogDialogueSubsystem, Display,
+				TEXT("StartNPCInteraction: InteractionSetID is empty for NPC '%s', falling back to legacy InteractionDialogueTreeID '%s'."),
+				*GetNameSafe(TargetNPC), *OldTreeID.ToString());
+		}
+		else
+		{
+			UE_LOG(LogDialogueSubsystem, Warning,
+				TEXT("StartNPCInteraction: No InteractionSetID and no fallback dialogue tree for NPC '%s'. Cannot open interaction menu."),
+				*GetNameSafe(TargetNPC));
+			return false;
+		}
+	}
+
+	if (bSessionActive)
+	{
+		EndDialogue();
+		if (bSessionActive)
+		{
+			UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartNPCInteraction: An end listener started another session."));
+			return false;
+		}
+	}
+
+	// Verify the interaction options
+	TArray<FNPCInteractionOption> Options = EvaluateInteractionOptions(TargetNPC, InteractionSetID);
+	if (Options.Num() == 0)
+	{
+		UE_LOG(LogDialogueSubsystem, Warning,
+			TEXT("StartNPCInteraction: No available interaction options for NPC '%s' with InteractionSetID '%s'."),
+			*GetNameSafe(TargetNPC), *InteractionSetID.ToString());
+		return false;
+	}
+
+	// Snapshot NPC state
+	++DialogueGeneration;
+	CurrentDialogueNPC = TargetNPC;
+	bHasNPCStateSnapshot = true;
+	PreviousNPCBehaviorMode = TargetNPC->BehaviorMode;
+	PreviousNPCRoutineState = TargetNPC->NPCRoutineComponent
+		? TargetNPC->NPCRoutineComponent->GetRoutineState()
+		: ENPCRoutineState::Idle;
+	TargetNPC->SetBehaviorMode(ENPCBehaviorMode::InConversation);
+	if (TargetNPC->NPCRoutineComponent)
+	{
+		TargetNPC->NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Talking);
+	}
+
+	SessionMode = EDialogueSessionMode::PlayerInteraction;
+	bSessionActive = true;
+	CurrentInteractionSetID = InteractionSetID;
+	ActiveDialogueID = NAME_None;
+	CurrentNodeID = NAME_None;
+	bReturnToMenu = true;
+
+	OnDialogueStartedForNPCNative.Broadcast(NAME_None, TargetNPC);
+	OnDialogueModeChanged.Broadcast(SessionMode);
+	OnInteractionMenuChanged.Broadcast();
+	return true;
+}
+
+bool UDialogueSubsystem::StartDialogueInternal(
+	const FName DialogueTreeID,
+	ANPCCharacter* TargetNPC,
+	const EDialogueSessionMode NewMode,
+	const bool bReuseExistingSession)
 {
 	if (DialogueTreeID.IsNone())
 	{
 		return false;
 	}
 
-	if (IsDialogueActive())
-	{
-		EndDialogue();
-	}
-
 	const UDataTable* Table = ResolveDialogueTable();
 	if (!Table)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("StartDialogue: Dialogue table not configured."));
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartDialogue: Dialogue table not configured."));
 		return false;
 	}
 
 	const FDialogueNodeRow* RootNode = Table->FindRow<FDialogueNodeRow>(DialogueTreeID, TEXT("StartDialogue"), false);
 	if (!RootNode)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("StartDialogue: Dialogue tree '%s' not found."), *DialogueTreeID.ToString());
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartDialogue: Dialogue tree '%s' not found."), *DialogueTreeID.ToString());
 		return false;
+	}
+
+	if (bReuseExistingSession)
+	{
+		if (!bSessionActive || SessionMode != EDialogueSessionMode::PlayerInteraction
+			|| CurrentDialogueNPC.Get() != TargetNPC || IsDialogueActive())
+		{
+			UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartDialogue: Cannot reuse the current interaction session."));
+			return false;
+		}
+	}
+	else
+	{
+		if (bSessionActive)
+		{
+			EndDialogue();
+			if (bSessionActive)
+			{
+				UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartDialogue: An end listener started another session."));
+				return false;
+			}
+		}
+
+		++DialogueGeneration;
+		CurrentDialogueNPC = TargetNPC;
+		bHasNPCStateSnapshot = IsValid(TargetNPC);
+		if (bHasNPCStateSnapshot)
+		{
+			PreviousNPCBehaviorMode = TargetNPC->BehaviorMode;
+			PreviousNPCRoutineState = TargetNPC->NPCRoutineComponent
+				? TargetNPC->NPCRoutineComponent->GetRoutineState()
+				: ENPCRoutineState::Idle;
+			TargetNPC->SetBehaviorMode(ENPCBehaviorMode::InConversation);
+			if (TargetNPC->NPCRoutineComponent)
+			{
+				TargetNPC->NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Talking);
+			}
+		}
+		SessionMode = NewMode;
+		bSessionActive = true;
+		OnDialogueModeChanged.Broadcast(SessionMode);
 	}
 
 	ActiveDialogueID = DialogueTreeID;
 	CurrentNodeID = DialogueTreeID;
-	OnDialogueNodeStarted.Broadcast(CurrentNodeID, *RootNode);
 
-	if (RootNode->NodeType == EDialogueNodeType::LineNode && !RootNode->NextNodeID.IsNone())
-	{
-		const FDialogueNodeRow* NextNode = FindNodeRow(RootNode->NextNodeID);
-		if (NextNode)
-		{
-			CurrentNodeID = RootNode->NextNodeID;
-			OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
-		}
-	}
+	// FIXED: Do NOT auto-advance past the root LineNode.
+	// The UI must wait for ContinueDialogue() before moving to the next node.
+	OnDialogueStartedForNPCNative.Broadcast(DialogueTreeID, TargetNPC);
+	OnDialogueNodeStarted.Broadcast(CurrentNodeID, *RootNode);
+	OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *RootNode);
 
 	return true;
 }
 
-bool UDialogueSubsystem::AdvanceDialogue(const int32 ChoiceIndex)
+bool UDialogueSubsystem::ContinueDialogue()
 {
 	if (!IsDialogueActive())
 	{
@@ -64,46 +220,37 @@ bool UDialogueSubsystem::AdvanceDialogue(const int32 ChoiceIndex)
 	const FDialogueNodeRow* CurrentNode = GetCurrentNode();
 	if (!CurrentNode)
 	{
-		EndDialogue();
+		CloseDialogueSession();
 		return false;
 	}
 
-	FName NextNodeID;
-	switch (CurrentNode->NodeType)
+	if (CurrentNode->NodeType != EDialogueNodeType::LineNode &&
+		CurrentNode->NodeType != EDialogueNodeType::ClueNode)
 	{
-	case EDialogueNodeType::LineNode:
-	case EDialogueNodeType::ClueNode:
-		NextNodeID = CurrentNode->NextNodeID;
-		break;
-	case EDialogueNodeType::ChoiceNode:
-		if (CurrentNode->Choices.IsValidIndex(ChoiceIndex))
-		{
-			NextNodeID = CurrentNode->Choices[ChoiceIndex].NextNodeID;
-		}
-		break;
-	case EDialogueNodeType::ExitNode:
-		EndDialogue();
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("ContinueDialogue: Current node '%s' is type %d, not LineNode/ClueNode."),
+			*CurrentNodeID.ToString(), static_cast<int32>(CurrentNode->NodeType));
 		return false;
 	}
 
+	FName NextNodeID = CurrentNode->NextNodeID;
 	if (NextNodeID.IsNone())
 	{
-		EndDialogue();
+		CloseDialogueSession();
 		return false;
 	}
 
 	const FDialogueNodeRow* NextNode = FindNodeRow(NextNodeID);
 	if (!NextNode)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("AdvanceDialogue: Next node '%s' not found."), *NextNodeID.ToString());
-		EndDialogue();
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("ContinueDialogue: Next node '%s' not found."), *NextNodeID.ToString());
+		CloseDialogueSession();
 		return false;
 	}
 
 	if (!EvaluateConditions(NextNode->EntryConditions))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("AdvanceDialogue: Node '%s' conditions not met, skipping."), *NextNodeID.ToString());
-		EndDialogue();
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("ContinueDialogue: Node '%s' conditions not met, ending dialogue."), *NextNodeID.ToString());
+		CloseDialogueSession();
 		return false;
 	}
 
@@ -112,27 +259,331 @@ bool UDialogueSubsystem::AdvanceDialogue(const int32 ChoiceIndex)
 	if (NextNode->NodeType == EDialogueNodeType::ExitNode)
 	{
 		OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
-		EndDialogue();
+		OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *NextNode);
+		CloseDialogueSession();
 		return true;
 	}
 
 	OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
+	OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *NextNode);
 	return true;
 }
 
-void UDialogueSubsystem::EndDialogue()
+bool UDialogueSubsystem::SelectDialogueChoice(const FName ChoiceID)
 {
 	if (!IsDialogueActive())
+	{
+		return false;
+	}
+
+	const FDialogueNodeRow* CurrentNode = GetCurrentNode();
+	if (!CurrentNode || CurrentNode->NodeType != EDialogueNodeType::ChoiceNode)
+	{
+		return false;
+	}
+
+	if (ChoiceID.IsNone())
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectDialogueChoice: Empty ChoiceID."));
+		return false;
+	}
+
+	// Find choice by stable ID, not by filtered array index
+	const FDialogueChoiceOption* SelectedChoice = nullptr;
+	for (const FDialogueChoiceOption& Choice : CurrentNode->Choices)
+	{
+		if (Choice.ChoiceID == ChoiceID)
+		{
+			SelectedChoice = &Choice;
+			break;
+		}
+	}
+
+	if (!SelectedChoice)
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectDialogueChoice: ChoiceID '%s' not found on node '%s'."),
+			*ChoiceID.ToString(), *CurrentNodeID.ToString());
+		return false;
+	}
+
+	if (SelectedChoice->NextNodeID.IsNone())
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectDialogueChoice: ChoiceID '%s' has no NextNodeID."),
+			*ChoiceID.ToString());
+		return false;
+	}
+
+	// Verify all conditions for this choice are met
+	if (!EvaluateConditions(SelectedChoice->Conditions))
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectDialogueChoice: ChoiceID '%s' conditions not met on node '%s'."),
+			*ChoiceID.ToString(), *CurrentNodeID.ToString());
+		return false;
+	}
+
+	const FDialogueNodeRow* NextNode = FindNodeRow(SelectedChoice->NextNodeID);
+	if (!NextNode)
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectDialogueChoice: Next node '%s' (from ChoiceID '%s') not found."),
+			*SelectedChoice->NextNodeID.ToString(), *ChoiceID.ToString());
+		return false;
+	}
+
+	CurrentNodeID = SelectedChoice->NextNodeID;
+
+	if (NextNode->NodeType == EDialogueNodeType::ExitNode)
+	{
+		OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
+		OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *NextNode);
+		CloseDialogueSession();
+		return true;
+	}
+
+	OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
+	OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *NextNode);
+	return true;
+}
+
+bool UDialogueSubsystem::SelectInteractionOption(const FName OptionID)
+{
+	if (SessionMode != EDialogueSessionMode::PlayerInteraction)
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectInteractionOption: Not in PlayerInteraction mode."));
+		return false;
+	}
+
+	if (OptionID.IsNone())
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectInteractionOption: Empty OptionID."));
+		return false;
+	}
+
+	ANPCCharacter* NPC = CurrentDialogueNPC.Get();
+	if (!IsValid(NPC))
+	{
+		CloseDialogueSession();
+		return false;
+	}
+
+	// Exit is special-cased here rather than fetched from DT
+	if (OptionID == TEXT("Exit"))
+	{
+		CloseDialogueSession();
+		return true;
+	}
+
+	TArray<FNPCInteractionOption> Options = EvaluateInteractionOptions(NPC, CurrentInteractionSetID);
+	const FNPCInteractionOption* Found = nullptr;
+	for (const FNPCInteractionOption& Opt : Options)
+	{
+		if (Opt.OptionID == OptionID)
+		{
+			Found = &Opt;
+			break;
+		}
+	}
+
+	if (!Found)
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectInteractionOption: OptionID '%s' not found or conditions not met."),
+			*OptionID.ToString());
+		return false;
+	}
+
+	const FNPCInteractionOption Option = *Found;
+	bReturnToMenu = Option.bReturnToMenu;
+
+	switch (Option.ActionType)
+	{
+	case ENPCInteractionActionType::StartDialogue:
+		if (Option.DialogueTreeID.IsNone())
+		{
+			UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectInteractionOption: StartDialogue action missing DialogueTreeID for option '%s'."),
+				*OptionID.ToString());
+			return false;
+		}
+		// Reuse internal dialogue start — keep the interaction context alive
+		return StartDialogueInternal(
+			Option.DialogueTreeID,
+			NPC,
+			EDialogueSessionMode::PlayerInteraction,
+			true);
+
+	case ENPCInteractionActionType::OpenNPCInfo:
+		OnSpecialInteractionRequested.Broadcast(Option.ActionType, NPC);
+		return true;
+
+	case ENPCInteractionActionType::OpenCommission:
+		OnSpecialInteractionRequested.Broadcast(Option.ActionType, NPC);
+		return true;
+
+	case ENPCInteractionActionType::Exit:
+		CloseDialogueSession();
+		return true;
+
+	default:
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("SelectInteractionOption: Unknown action type for option '%s'."),
+			*OptionID.ToString());
+		return false;
+	}
+}
+
+bool UDialogueSubsystem::AdvanceDialogue(const int32 ChoiceIndex)
+{
+	// Legacy compatibility wrapper: build a stable ChoiceID from the index and call the new path.
+	if (!IsDialogueActive())
+	{
+		return false;
+	}
+
+	const FDialogueNodeRow* CurrentNode = GetCurrentNode();
+	if (!CurrentNode)
+	{
+		CloseDialogueSession();
+		return false;
+	}
+
+	switch (CurrentNode->NodeType)
+	{
+	case EDialogueNodeType::LineNode:
+	case EDialogueNodeType::ClueNode:
+		return ContinueDialogue();
+
+	case EDialogueNodeType::ChoiceNode:
+		if (CurrentNode->Choices.IsValidIndex(ChoiceIndex))
+		{
+			const FName ChoiceID = CurrentNode->Choices[ChoiceIndex].ChoiceID;
+			if (!ChoiceID.IsNone())
+			{
+				return SelectDialogueChoice(ChoiceID);
+			}
+			// Fallback: use old index-based behavior for choices without ChoiceIDs
+			{
+				const FName FallbackNext = CurrentNode->Choices[ChoiceIndex].NextNodeID;
+				if (FallbackNext.IsNone())
+				{
+					CloseDialogueSession();
+					return false;
+				}
+				const FDialogueNodeRow* NextNode = FindNodeRow(FallbackNext);
+				if (!NextNode)
+				{
+					CloseDialogueSession();
+					return false;
+				}
+				CurrentNodeID = FallbackNext;
+				if (NextNode->NodeType == EDialogueNodeType::ExitNode)
+				{
+					OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
+					OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *NextNode);
+					CloseDialogueSession();
+					return true;
+				}
+				OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
+				OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *NextNode);
+				return true;
+			}
+		}
+		return false;
+
+	case EDialogueNodeType::ExitNode:
+		CloseDialogueSession();
+		return false;
+
+	default:
+		return false;
+	}
+}
+
+bool UDialogueSubsystem::CanPlayerCloseCurrentSession() const
+{
+	return bSessionActive && SessionMode == EDialogueSessionMode::PlayerInteraction;
+}
+
+bool UDialogueSubsystem::RequestCloseDialogueSession()
+{
+	if (!CanPlayerCloseCurrentSession())
+	{
+		UE_LOG(
+			LogDialogueSubsystem,
+			Verbose,
+			TEXT("RequestCloseDialogueSession: Player close was ignored for the current Story dialogue session."));
+		return false;
+	}
+
+	CloseDialogueSession();
+	return true;
+}
+
+void UDialogueSubsystem::CloseDialogueSession()
+{
+	if (!bSessionActive)
 	{
 		return;
 	}
 
+	if (SessionMode == EDialogueSessionMode::PlayerInteraction && IsDialogueActive() && bReturnToMenu)
+	{
+		ANPCCharacter* NPC = CurrentDialogueNPC.Get();
+		if (IsValid(NPC))
+		{
+			// End current dialogue tree, but keep interaction session alive
+			const FName EndedID = ActiveDialogueID;
+			ActiveDialogueID = NAME_None;
+			CurrentNodeID = NAME_None;
+			OnDialogueEnded.Broadcast(EndedID);
+			OnDialogueEndedWithIDNative.Broadcast(EndedID);
+			OnDialogueEndedNative.Broadcast();
+			OnDialogueEndedForNPCNative.Broadcast(EndedID, NPC);
+
+			// Refresh interaction menu
+			OnInteractionMenuChanged.Broadcast();
+			return;
+		}
+	}
+
+	EndDialogue();
+}
+
+void UDialogueSubsystem::EndDialogue()
+{
+	if (!bSessionActive && !IsDialogueActive())
+	{
+		return;
+	}
+
+	ANPCCharacter* EndedNPC = CurrentDialogueNPC.Get();
+	const EDialogueSessionMode EndingMode = SessionMode;
+
 	const FName EndedID = ActiveDialogueID;
 	ActiveDialogueID = NAME_None;
 	CurrentNodeID = NAME_None;
+	CurrentInteractionSetID = NAME_None;
+	SessionMode = EDialogueSessionMode::Story;
+	bReturnToMenu = true;
+	bSessionActive = false;
+
+	if (bHasNPCStateSnapshot && IsValid(EndedNPC))
+	{
+		EndedNPC->SetBehaviorMode(PreviousNPCBehaviorMode);
+		if (EndedNPC->NPCRoutineComponent)
+		{
+			EndedNPC->NPCRoutineComponent->SetRoutineState(PreviousNPCRoutineState);
+		}
+	}
+	CurrentDialogueNPC.Reset();
+	bHasNPCStateSnapshot = false;
 
 	OnDialogueEnded.Broadcast(EndedID);
+	OnDialogueEndedWithIDNative.Broadcast(EndedID);
 	OnDialogueEndedNative.Broadcast();
+	OnDialogueEndedForNPCNative.Broadcast(EndedID, EndedNPC);
+	if (EndingMode == EDialogueSessionMode::PlayerInteraction)
+	{
+		OnInteractionMenuChanged.Broadcast();
+	}
+	OnDialogueModeChanged.Broadcast(EDialogueSessionMode::Story);
+	OnDialogueSessionClosedNative.Broadcast();
 }
 
 const FDialogueNodeRow* UDialogueSubsystem::GetCurrentNode() const
@@ -153,10 +604,56 @@ TArray<FDialogueChoiceOption> UDialogueSubsystem::GetAvailableChoices() const
 		return {};
 	}
 
-	return CurrentNode->Choices;
+	TArray<FDialogueChoiceOption> Filtered;
+	TSet<FName> SeenChoiceIDs;
+	for (const FDialogueChoiceOption& Choice : CurrentNode->Choices)
+	{
+		if (Choice.ChoiceID.IsNone() || Choice.NextNodeID.IsNone())
+		{
+			UE_LOG(LogDialogueSubsystem, Warning,
+				TEXT("GetAvailableChoices: Ignoring a choice with an empty ChoiceID or NextNodeID on node '%s'."),
+				*CurrentNodeID.ToString());
+			continue;
+		}
+		if (SeenChoiceIDs.Contains(Choice.ChoiceID))
+		{
+			UE_LOG(LogDialogueSubsystem, Warning,
+				TEXT("GetAvailableChoices: Ignoring duplicate ChoiceID '%s' on node '%s'."),
+				*Choice.ChoiceID.ToString(), *CurrentNodeID.ToString());
+			continue;
+		}
+		SeenChoiceIDs.Add(Choice.ChoiceID);
+
+		if (EvaluateConditions(Choice.Conditions))
+		{
+			Filtered.Add(Choice);
+		}
+	}
+	return Filtered;
+}
+
+TArray<FNPCInteractionOption> UDialogueSubsystem::GetAvailableInteractionOptions() const
+{
+	if (SessionMode != EDialogueSessionMode::PlayerInteraction)
+	{
+		return {};
+	}
+
+	ANPCCharacter* NPC = CurrentDialogueNPC.Get();
+	if (!IsValid(NPC))
+	{
+		return {};
+	}
+
+	return EvaluateInteractionOptions(NPC, CurrentInteractionSetID);
 }
 
 bool UDialogueSubsystem::EvaluateConditions(const TArray<FDialogueCondition>& Conditions) const
+{
+	return EvaluateConditionsForNPC(Conditions, CurrentDialogueNPC.Get());
+}
+
+bool UDialogueSubsystem::EvaluateConditionsForNPC(const TArray<FDialogueCondition>& Conditions, ANPCCharacter* NPC) const
 {
 	if (Conditions.Num() == 0)
 	{
@@ -189,9 +686,25 @@ bool UDialogueSubsystem::EvaluateConditions(const TArray<FDialogueCondition>& Co
 			break;
 
 		case EConditionType::TrustLevel:
+			if (NPC && NPC->NPCInfoComponent)
+			{
+				const FNPCInfo& Info = NPC->NPCInfoComponent->GetNPCInfo();
+				bMet = static_cast<int32>(Info.TrustLevel) >= static_cast<int32>(Condition.RequiredTrust);
+			}
+			bMet = bMet && NPC;
+			break;
+
 		case EConditionType::CommissionState:
+			if (NPC && NPC->NPCCommissionComponent)
+			{
+				bMet = NPC->NPCCommissionComponent->GetCommissionState() == Condition.RequiredCommissionState;
+			}
+			bMet = bMet && NPC;
+			break;
+
 		case EConditionType::HasItem:
-			bMet = true;
+			// Item-backed dialogue conditions remain unavailable until an inventory provider is registered.
+			bMet = false;
 			break;
 
 		default:
@@ -222,6 +735,17 @@ const UDataTable* UDialogueSubsystem::ResolveDialogueTable() const
 	}
 #endif
 	return GetDefault<UDispatchContentSettings>()->LoadDialogueTable();
+}
+
+const UDataTable* UDialogueSubsystem::ResolveInteractionTable() const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (bUseInteractionTableForTesting)
+	{
+		return InteractionTableForTesting;
+	}
+#endif
+	return GetDefault<UDispatchContentSettings>()->LoadNPCInteractionTable();
 }
 
 UClueSubsystem* UDialogueSubsystem::ResolveClueSubsystem() const
@@ -259,11 +783,133 @@ const FDialogueNodeRow* UDialogueSubsystem::FindNodeRow(const FName NodeID) cons
 	return Table->FindRow<FDialogueNodeRow>(NodeID, TEXT("FindDialogueNode"), false);
 }
 
+TArray<FNPCInteractionOption> UDialogueSubsystem::EvaluateInteractionOptions(ANPCCharacter* NPC, FName InteractionSetID) const
+{
+	TArray<FNPCInteractionOption> Result;
+	bool bDefinitionValid = false;
+
+	if (!IsValid(NPC))
+	{
+		return Result;
+	}
+
+	// Compatibility: if no InteractionSetID but an old InteractionDialogueTreeID exists, build a simple menu
+	if (InteractionSetID.IsNone())
+	{
+		UNPCDialogueComponent* DialogueComp = NPC->NPCDialogueComponent;
+		const FName OldTreeID = DialogueComp ? DialogueComp->GetInteractionDialogueTreeID() : NAME_None;
+		if (!OldTreeID.IsNone())
+		{
+			bDefinitionValid = true;
+			FNPCInteractionOption AskOption;
+			AskOption.OptionID = TEXT("Compat.Ask");
+			AskOption.OptionText = FText::FromString(TEXT("询问"));
+			AskOption.ActionType = ENPCInteractionActionType::StartDialogue;
+			AskOption.DialogueTreeID = OldTreeID;
+			AskOption.bReturnToMenu = true;
+			Result.Add(AskOption);
+		}
+	}
+	else
+	{
+		const UDataTable* Table = ResolveInteractionTable();
+		if (!Table || Table->GetRowStruct() != FNPCInteractionSetRow::StaticStruct())
+		{
+			UE_LOG(LogDialogueSubsystem, Warning,
+				TEXT("EvaluateInteractionOptions: Interaction table is missing or has the wrong row type."));
+			return Result;
+		}
+
+		const FNPCInteractionSetRow* SetRow = Table->FindRow<FNPCInteractionSetRow>(
+			InteractionSetID, TEXT("EvaluateInteractionOptions"), false);
+		if (!SetRow)
+		{
+			UE_LOG(LogDialogueSubsystem, Warning,
+				TEXT("EvaluateInteractionOptions: InteractionSetID '%s' was not found."),
+				*InteractionSetID.ToString());
+			return Result;
+		}
+
+		bDefinitionValid = true;
+		TSet<FName> SeenOptionIDs;
+		for (const FNPCInteractionOption& Option : SetRow->Options)
+		{
+			if (Option.OptionID.IsNone())
+			{
+				UE_LOG(LogDialogueSubsystem, Warning,
+					TEXT("EvaluateInteractionOptions: Ignoring an option with an empty OptionID in set '%s'."),
+					*InteractionSetID.ToString());
+				continue;
+			}
+			if (SeenOptionIDs.Contains(Option.OptionID))
+			{
+				UE_LOG(LogDialogueSubsystem, Warning,
+					TEXT("EvaluateInteractionOptions: Ignoring duplicate OptionID '%s' in set '%s'."),
+					*Option.OptionID.ToString(), *InteractionSetID.ToString());
+				continue;
+			}
+			SeenOptionIDs.Add(Option.OptionID);
+
+			if (Option.ActionType == ENPCInteractionActionType::StartDialogue && Option.DialogueTreeID.IsNone())
+			{
+				UE_LOG(LogDialogueSubsystem, Warning,
+					TEXT("EvaluateInteractionOptions: Ignoring StartDialogue option '%s' without a DialogueTreeID."),
+					*Option.OptionID.ToString());
+				continue;
+			}
+			if (Option.ActionType == ENPCInteractionActionType::OpenCommission &&
+				(!NPC->NPCCommissionComponent || !NPC->NPCCommissionComponent->IsAvailable() ||
+				 !OnSpecialInteractionRequested.IsBound()))
+			{
+				continue;
+			}
+			if (!EvaluateConditionsForNPC(Option.Conditions, NPC))
+			{
+				continue;
+			}
+
+			Result.Add(Option);
+		}
+	}
+
+	if (!bDefinitionValid)
+	{
+		return Result;
+	}
+
+	// Auto-append Exit if none is explicitly configured
+	bool bHasExit = false;
+	for (const FNPCInteractionOption& Opt : Result)
+	{
+		if (Opt.ActionType == ENPCInteractionActionType::Exit)
+		{
+			bHasExit = true;
+			break;
+		}
+	}
+	if (!bHasExit)
+	{
+		FNPCInteractionOption ExitOption;
+		ExitOption.OptionID = TEXT("Exit");
+		ExitOption.OptionText = FText::FromString(TEXT("离开"));
+		ExitOption.ActionType = ENPCInteractionActionType::Exit;
+		Result.Add(ExitOption);
+	}
+
+	return Result;
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 void UDialogueSubsystem::SetDialogueTableForTesting(UDataTable* InTable)
 {
 	bUseDialogueTableForTesting = true;
 	DialogueTableForTesting = InTable;
+}
+
+void UDialogueSubsystem::SetInteractionTableForTesting(UDataTable* InTable)
+{
+	bUseInteractionTableForTesting = true;
+	InteractionTableForTesting = InTable;
 }
 
 void UDialogueSubsystem::SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem)

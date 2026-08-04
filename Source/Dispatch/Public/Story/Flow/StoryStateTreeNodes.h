@@ -5,6 +5,7 @@
 #include "StateTreeTaskBase.h"
 #include "Items/NoticeBoard.h"
 #include "Characters/NPCCharacter.h"
+#include "NPC/NPCSceneTypes.h"
 #include "Story/State/StoryStateTypes.h"
 #include "StoryStateTreeNodes.generated.h"
 
@@ -467,6 +468,31 @@ struct DISPATCH_API FStoryStateTreeSetNPCBehaviorTask : public FStateTreeTaskCom
 	FStoryStateTreeSetNPCBehaviorTask() { bShouldCallTick = false; }
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreePlayNPCSceneTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	FName SceneID = NAME_None;
+
+	UPROPERTY(Transient)
+	FName ActiveNPCID = NAME_None;
+};
+
+USTRUCT(DisplayName = "Story: Play NPC Scene")
+struct DISPATCH_API FStoryStateTreePlayNPCSceneTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreePlayNPCSceneTaskInstanceData;
+	FStoryStateTreePlayNPCSceneTask() { bShouldCallTick = true; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	EStateTreeRunStatus MapSceneStatus(ENPCSceneStatus Status) const;
 };
 
 USTRUCT()

@@ -693,10 +693,8 @@ void APlayerCharacter::TraceForInteractable()
 {
 	if (!GetWorld() || !FirstPersonCamera)
 	{
-		if (!bCurrentInteractableFromOverlap)
-		{
-			SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface>());
-		}
+		AActor* OverlapCandidate = ChooseOverlapInteractCandidate();
+		SetCurrentInteractActor(OverlapCandidate, OverlapCandidate != nullptr);
 		return;
 	}
 
@@ -718,7 +716,8 @@ void APlayerCharacter::TraceForInteractable()
 		return;
 	}
 
-	SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface>());
+	AActor* OverlapCandidate = ChooseOverlapInteractCandidate();
+	SetCurrentInteractActor(OverlapCandidate, OverlapCandidate != nullptr);
 }
 
 void APlayerCharacter::SetCurrentInteractableFromTrace(TScriptInterface<IInteractInterface> NewInteractable)
@@ -742,6 +741,11 @@ void APlayerCharacter::SetCurrentInteractable(TScriptInterface<IInteractInterfac
 	}
 
 	OverlapInteractCandidates.AddUnique(OverlapActor);
+	if (!CurrentInteractActor || bCurrentInteractableFromOverlap)
+	{
+		AActor* OverlapCandidate = ChooseOverlapInteractCandidate();
+		SetCurrentInteractActor(OverlapCandidate, OverlapCandidate != nullptr);
+	}
 }
 
 void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
@@ -754,9 +758,10 @@ void APlayerCharacter::ClearCurrentInteractable(UObject* InteractableObject)
 	}
 
 	OverlapInteractCandidates.Remove(Cast<AActor>(InteractableObject));
-	if (CurrentInteractActor == InteractableObject)
+	if (CurrentInteractActor == InteractableObject && bCurrentInteractableFromOverlap)
 	{
-		SetCurrentInteractActor(nullptr, false);
+		AActor* OverlapCandidate = ChooseOverlapInteractCandidate();
+		SetCurrentInteractActor(OverlapCandidate, OverlapCandidate != nullptr);
 	}
 }
 

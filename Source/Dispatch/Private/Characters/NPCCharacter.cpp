@@ -9,6 +9,8 @@
 #include "Component/NPCStoryMemoryComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SphereComponent.h"
+#include "Engine/GameInstance.h"
+#include "Quest/DialogueSubsystem.h"
 
 namespace
 {
@@ -45,7 +47,7 @@ ANPCCharacter::ANPCCharacter()
 
 	InteractionBox = CreateDefaultSubobject<UBoxComponent>(TEXT("InteractionBox"));
 	InteractionBox->SetupAttachment(GetRootComponent());
-	InteractionBox->SetBoxExtent(FVector(140.0f, 140.0f, 160.0f));
+	InteractionBox->SetBoxExtent(FVector(250.0f, 250.0f, 160.0f));
 	InteractionBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	InteractionBox->SetCollisionObjectType(ECC_WorldDynamic);
 	InteractionBox->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -83,9 +85,18 @@ void ANPCCharacter::Tick(float DeltaTime)
 
 void ANPCCharacter::InteractWithPlayer(AActor* Interactor)
 {
+	UGameInstance* GameInstance = GetGameInstance();
+	UDialogueSubsystem* DialogueSubsystem = GameInstance ? GameInstance->GetSubsystem<UDialogueSubsystem>() : nullptr;
+	if (DialogueSubsystem && DialogueSubsystem->StartNPCInteraction(this))
+	{
+		return;
+	}
+
+	// Fallback: old-style conversation
 	EnterConversation(Interactor);
 }
 
+// DEPRECATED: Use StartNPCInteraction through DialogueSubsystem instead.
 void ANPCCharacter::OpenDialogue(AActor* Interactor)
 {
 	EnterConversation(Interactor);
@@ -386,6 +397,11 @@ void ANPCCharacter::OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedCo
 
 void ANPCCharacter::OnVisionSphereBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
+	// DEPRECATED: Proximity talk is now driven by StateTree / NPC Scene.
+	// This callback is disabled to prevent the old VisionSphere-based trigger.
+	return;
+
+	/*
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(OtherActor);
 	if (!PlayerCharacter)
 	{
@@ -393,6 +409,7 @@ void ANPCCharacter::OnVisionSphereBeginOverlap(UPrimitiveComponent* OverlappedCo
 	}
 
 	TryNoticePlayer(PlayerCharacter);
+	*/
 }
 
 bool ANPCCharacter::CanStartProximityTalk(APlayerCharacter* PlayerCharacter) const

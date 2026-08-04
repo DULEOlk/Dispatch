@@ -12,6 +12,7 @@
 #include "Characters/NPCCharacter.h"
 #include "Component/NPCRoutineComponent.h"
 #include "Quest/DialogueSubsystem.h"
+#include "NPC/NPCSceneSubsystem.h"
 #include "Quest/QuestSubsystem.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
@@ -463,16 +464,11 @@ EStateTreeRunStatus FStoryStateTreeStartDialogueTask::EnterState(
 		return EStateTreeRunStatus::Failed;
 	}
 
-	if (ANPCCharacter* NPC = Cast<ANPCCharacter>(Data.TargetNPC))
-	{
-		NPC->SetBehaviorMode(ENPCBehaviorMode::InConversation);
-		if (NPC->NPCRoutineComponent)
-		{
-			NPC->NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Talking);
-		}
-	}
-
-	return DialogueSubsystem->StartDialogue(Data.DialogueTreeID)
+	ANPCCharacter* NPC = Cast<ANPCCharacter>(Data.TargetNPC);
+	const bool bStarted = NPC
+		? DialogueSubsystem->StartStoryDialogueForNPC(NPC, Data.DialogueTreeID)
+		: DialogueSubsystem->StartDialogue(Data.DialogueTreeID);
+	return bStarted
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
 }
@@ -490,6 +486,86 @@ EStateTreeRunStatus FStoryStateTreeSetNPCBehaviorTask::EnterState(
 
 	NPC->SetBehaviorMode(Data.BehaviorMode);
 	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FStoryStateTreePlayNPCSceneTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director || Data.SceneID.IsNone())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	UNPCSceneSubsystem* Scenes = Director->GetWorld() ? Director->GetWorld()->GetSubsystem<UNPCSceneSubsystem>() : nullptr;
+	if (!Scenes)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	if (!Scenes->PlayNPCScene(Data.SceneID))
+	{
+		Data.ActiveNPCID = Scenes->GetNPCIDForScene(Data.SceneID);
+		if (!Data.ActiveNPCID.IsNone())
+		{
+			Scenes->AbortNPCScene(Data.ActiveNPCID);
+		}
+		return EStateTreeRunStatus::Failed;
+	}
+	Data.ActiveNPCID = Scenes->GetNPCIDForScene(Data.SceneID);
+	return Data.ActiveNPCID.IsNone()
+		? EStateTreeRunStatus::Failed
+		: MapSceneStatus(Scenes->GetNPCSceneStatus(Data.ActiveNPCID));
+}
+
+EStateTreeRunStatus FStoryStateTreePlayNPCSceneTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	UNPCSceneSubsystem* Scenes = Director && Director->GetWorld()
+		? Director->GetWorld()->GetSubsystem<UNPCSceneSubsystem>() : nullptr;
+	if (!Scenes || Data.ActiveNPCID.IsNone() || Scenes->GetActiveSceneID(Data.ActiveNPCID) != Data.SceneID)
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return MapSceneStatus(Scenes->GetNPCSceneStatus(Data.ActiveNPCID));
+}
+
+void FStoryStateTreePlayNPCSceneTask::ExitState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	if (Transition.CurrentRunStatus == EStateTreeRunStatus::Succeeded)
+	{
+		return;
+	}
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	UNPCSceneSubsystem* Scenes = Director && Director->GetWorld()
+		? Director->GetWorld()->GetSubsystem<UNPCSceneSubsystem>() : nullptr;
+	if (Scenes && !Data.ActiveNPCID.IsNone() && Scenes->GetActiveSceneID(Data.ActiveNPCID) == Data.SceneID)
+	{
+		Scenes->AbortNPCScene(Data.ActiveNPCID);
+	}
+}
+
+EStateTreeRunStatus FStoryStateTreePlayNPCSceneTask::MapSceneStatus(const ENPCSceneStatus Status) const
+{
+	switch (Status)
+	{
+	case ENPCSceneStatus::Moving:
+	case ENPCSceneStatus::WaitingForPlayer:
+	case ENPCSceneStatus::WaitingForEntryDialogue:
+		return EStateTreeRunStatus::Running;
+	case ENPCSceneStatus::Active:
+		return EStateTreeRunStatus::Succeeded;
+	case ENPCSceneStatus::Inactive:
+	case ENPCSceneStatus::Failed:
+	default:
+		return EStateTreeRunStatus::Failed;
+	}
 }
 
 EStateTreeRunStatus FStoryStateTreeWaitForDialogueEndTask::EnterState(

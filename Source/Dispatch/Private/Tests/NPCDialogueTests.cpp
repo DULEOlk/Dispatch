@@ -49,10 +49,15 @@ bool FDialogueTreeTraversalTest::RunTest(const FString& Parameters)
 	FDialogueNodeRow Second;
 	Second.NodeType = EDialogueNodeType::ChoiceNode;
 	Second.SpeakerName = FText::FromString(TEXT("TestNPC"));
-	Second.Choices = {
-		{FText::FromString(TEXT("Leave")), TEXT("Tree.Exit")},
-		{FText::FromString(TEXT("Stay")), TEXT("Tree.Stay")}
-	};
+	FDialogueChoiceOption LeaveChoice;
+	LeaveChoice.ChoiceID = TEXT("Leave");
+	LeaveChoice.ChoiceText = FText::FromString(TEXT("Leave"));
+	LeaveChoice.NextNodeID = TEXT("Tree.Exit");
+	FDialogueChoiceOption StayChoice;
+	StayChoice.ChoiceID = TEXT("Stay");
+	StayChoice.ChoiceText = FText::FromString(TEXT("Stay"));
+	StayChoice.NextNodeID = TEXT("Tree.Stay");
+	Second.Choices = {LeaveChoice, StayChoice};
 	Table->AddRow(TEXT("Node.Second"), Second);
 
 	FDialogueNodeRow ExitNode;
@@ -72,6 +77,7 @@ bool FDialogueTreeTraversalTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("StartDialogue succeeds"), System->StartDialogue(TEXT("Tree.Root")));
 	TestTrue(TEXT("Dialogue is active"), System->IsDialogueActive());
+	TestTrue(TEXT("Continue advances the root line"), System->ContinueDialogue());
 
 	const FDialogueNodeRow* Current = System->GetCurrentNode();
 	TestNotNull(TEXT("Current node is valid"), Current);
