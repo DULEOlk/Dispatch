@@ -7,6 +7,7 @@
 
 class UDataTable;
 class UClueSubsystem;
+class UCommissionSubsystem;
 class UStoryWorldStateSubsystem;
 class ANPCCharacter;
 enum class ENPCBehaviorMode : uint8;
@@ -135,6 +136,7 @@ public:
 	void SetInteractionTableForTesting(UDataTable* InTable);
 	void SetClueSubsystemForTesting(UClueSubsystem* InClueSubsystem);
 	void SetWorldStateForTesting(UStoryWorldStateSubsystem* InState);
+	void SetCommissionSubsystemForTesting(UCommissionSubsystem* InCommissionSubsystem);
 #endif
 
 private:
@@ -147,6 +149,7 @@ private:
 	const UDataTable* ResolveInteractionTable() const;
 	UClueSubsystem* ResolveClueSubsystem() const;
 	UStoryWorldStateSubsystem* ResolveWorldState() const;
+	UCommissionSubsystem* ResolveCommissionSubsystem() const;
 	const FDialogueNodeRow* FindNodeRow(FName NodeID) const;
 	TArray<FNPCInteractionOption> EvaluateInteractionOptions(ANPCCharacter* NPC, FName InteractionSetID) const;
 
@@ -176,6 +179,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStoryWorldStateSubsystem> WorldStateForTesting;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCommissionSubsystem> CommissionSubsystemForTesting;
 
 	bool bUseDialogueTableForTesting = false;
 	bool bUseInteractionTableForTesting = false;

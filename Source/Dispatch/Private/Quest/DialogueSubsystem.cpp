@@ -1,6 +1,7 @@
 #include "Quest/DialogueSubsystem.h"
 
 #include "Characters/NPCCharacter.h"
+#include "Commission/CommissionSubsystem.h"
 #include "Component/NPCCommissionComponent.h"
 #include "Component/NPCDialogueComponent.h"
 #include "Component/NPCInfoComponent.h"
@@ -414,6 +415,14 @@ bool UDialogueSubsystem::SelectInteractionOption(const FName OptionID)
 		return true;
 
 	case ENPCInteractionActionType::OpenCommission:
+		if (UCommissionSubsystem* Commissions = ResolveCommissionSubsystem();
+			!Commissions || !Commissions->CanOpenPendingCommissionForNPC(NPC))
+		{
+			UE_LOG(LogDialogueSubsystem, Warning,
+				TEXT("SelectInteractionOption: OpenCommission is no longer valid for NPC '%s'."),
+				*GetNameSafe(NPC));
+			return false;
+		}
 		OnSpecialInteractionRequested.Broadcast(Option.ActionType, NPC);
 		return true;
 
@@ -858,8 +867,9 @@ TArray<FNPCInteractionOption> UDialogueSubsystem::EvaluateInteractionOptions(ANP
 				continue;
 			}
 			if (Option.ActionType == ENPCInteractionActionType::OpenCommission &&
-				(!NPC->NPCCommissionComponent || !NPC->NPCCommissionComponent->IsAvailable() ||
-				 !OnSpecialInteractionRequested.IsBound()))
+				(!OnSpecialInteractionRequested.IsBound() ||
+				 !ResolveCommissionSubsystem() ||
+				 !ResolveCommissionSubsystem()->CanOpenPendingCommissionForNPC(NPC)))
 			{
 				continue;
 			}
@@ -921,4 +931,22 @@ void UDialogueSubsystem::SetWorldStateForTesting(UStoryWorldStateSubsystem* InSt
 {
 	WorldStateForTesting = InState;
 }
+
+void UDialogueSubsystem::SetCommissionSubsystemForTesting(UCommissionSubsystem* InCommissionSubsystem)
+{
+	CommissionSubsystemForTesting = InCommissionSubsystem;
+}
 #endif
+
+UCommissionSubsystem* UDialogueSubsystem::ResolveCommissionSubsystem() const
+{
+	if (CommissionSubsystemForTesting)
+	{
+		return CommissionSubsystemForTesting;
+	}
+	if (const UGameInstance* GameInstance = GetGameInstance())
+	{
+		return GameInstance->GetSubsystem<UCommissionSubsystem>();
+	}
+	return nullptr;
+}

@@ -1,19 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Commission/CommissionTypes.h"
 #include "Components/ActorComponent.h"
 #include "Quest/QuestTypes.h"
 #include "NPCCommissionComponent.generated.h"
-
-UENUM(BlueprintType)
-enum class ENPCCommissionState : uint8
-{
-	Available,
-	Busy,
-	OnCommission,
-	Resting,
-	Injured
-};
 
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class DISPATCH_API UNPCCommissionComponent : public UActorComponent
@@ -22,6 +13,9 @@ class DISPATCH_API UNPCCommissionComponent : public UActorComponent
 
 public:
 	UNPCCommissionComponent();
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Commission")
+	FGameplayTagContainer CommissionTags;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Commission")
 	ENPCCommissionState CommissionState = ENPCCommissionState::Available;
@@ -35,15 +29,25 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission")
 	FQuestInfo ActiveCommission;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission")
+	FGuid ActiveCommissionInstanceID;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission")
+	FCommissionInstance ActiveCommissionInstance;
+
 	UFUNCTION(BlueprintCallable, Category = "Commission")
 	bool CanAcceptCommission(const FQuestInfo& QuestInfo) const;
 
 	bool CanAcceptCommission(FName CommissionID) const;
 
+	bool CanAcceptCommission(const FCommissionInstance& Instance) const;
+
 	UFUNCTION(BlueprintCallable, Category = "Commission")
 	bool AssignCommission(const FQuestInfo& QuestInfo);
 
 	bool AssignCommission(FName CommissionID);
+
+	bool AssignCommission(const FCommissionInstance& Instance);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")
 	void ClearCommission();

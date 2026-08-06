@@ -8,8 +8,11 @@ class UDialogueScreenWidget;
 class UDialogueSubsystem;
 class UDialogueOptionEntryWidget;
 class UDialogueOptionViewModel;
+class UCommissionUIBase;
+class ANPCCharacter;
 class APlayerCharacter;
 enum class EDialogueSessionMode : uint8;
+enum class ENPCInteractionActionType : uint8;
 
 UCLASS()
 class DISPATCH_API UDialogueUIControllerSubsystem : public ULocalPlayerSubsystem
@@ -33,11 +36,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dialogue|UI")
 	UDialogueScreenWidget* GetDialogueWidget() const { return DialogueWidget; }
 
+	UFUNCTION(BlueprintPure, Category = "Dialogue|UI")
+	UCommissionUIBase* GetCommissionWidget() const { return CommissionWidget; }
+
 private:
 	void BindToDialogueSubsystem();
 	void UnbindFromDialogueSubsystem();
 	void OnDialogueModeChanged(EDialogueSessionMode NewMode);
 	void OnDialogueEnded();
+	void OnSpecialInteractionRequested(ENPCInteractionActionType ActionType, ANPCCharacter* TargetNPC);
+	bool CreateCommissionWidget(ANPCCharacter* TargetNPC);
+	void DestroyCommissionWidget(bool bCancelDraft);
+	void OnCommissionCancelled();
+	void OnCommissionDispatched(const struct FCommissionInstance& Instance);
 
 	APlayerCharacter* ResolveLocalPlayerCharacter() const;
 
@@ -47,7 +58,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDialogueSubsystem> BoundSubsystem;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UCommissionUIBase> CommissionWidget;
+
 	FDelegateHandle ModeChangedHandle;
 	FDelegateHandle DialogueEndedHandle;
 	FDelegateHandle SessionClosedHandle;
+	FDelegateHandle SpecialInteractionHandle;
+	FDelegateHandle CommissionCancelledHandle;
+	FDelegateHandle CommissionDispatchedHandle;
 };

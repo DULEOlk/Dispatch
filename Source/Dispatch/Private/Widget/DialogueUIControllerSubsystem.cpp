@@ -1,12 +1,16 @@
 #include "Widget/DialogueUIControllerSubsystem.h"
 
 #include "Characters/PlayerCharacter.h"
+#include "Characters/NPCCharacter.h"
+#include "Commission/CommissionSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "NPC/NPCInteractionTypes.h"
 #include "Quest/DialogueSubsystem.h"
 #include "Quest/DispatchContentSettings.h"
 #include "Widget/DialogueOptionEntryWidget.h"
 #include "Widget/DialogueOptionViewModel.h"
 #include "Widget/DialogueScreenWidget.h"
+#include "Widget/UCommissionUIBase.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDialogueUIController, Log, All);
 
@@ -19,6 +23,7 @@ void UDialogueUIControllerSubsystem::Initialize(FSubsystemCollectionBase& Collec
 void UDialogueUIControllerSubsystem::Deinitialize()
 {
 	UnbindFromDialogueSubsystem();
+	DestroyCommissionWidget(true);
 	DestroyDialogueWidget();
 	Super::Deinitialize();
 }
@@ -141,6 +146,7 @@ void UDialogueUIControllerSubsystem::OnReturnToMenuPressed()
 
 void UDialogueUIControllerSubsystem::OnSessionClosed()
 {
+	DestroyCommissionWidget(true);
 	DestroyDialogueWidget();
 }
 
@@ -166,6 +172,8 @@ void UDialogueUIControllerSubsystem::BindToDialogueSubsystem()
 		this, &UDialogueUIControllerSubsystem::OnDialogueEnded);
 	SessionClosedHandle = BoundSubsystem->OnDialogueSessionClosedNative.AddUObject(
 		this, &UDialogueUIControllerSubsystem::OnSessionClosed);
+	SpecialInteractionHandle = BoundSubsystem->OnSpecialInteractionRequested.AddUObject(
+		this, &UDialogueUIControllerSubsystem::OnSpecialInteractionRequested);
 }
 
 void UDialogueUIControllerSubsystem::UnbindFromDialogueSubsystem()
@@ -178,9 +186,11 @@ void UDialogueUIControllerSubsystem::UnbindFromDialogueSubsystem()
 	BoundSubsystem->OnDialogueModeChanged.Remove(ModeChangedHandle);
 	BoundSubsystem->OnDialogueEndedNative.Remove(DialogueEndedHandle);
 	BoundSubsystem->OnDialogueSessionClosedNative.Remove(SessionClosedHandle);
+	BoundSubsystem->OnSpecialInteractionRequested.Remove(SpecialInteractionHandle);
 	ModeChangedHandle.Reset();
 	DialogueEndedHandle.Reset();
 	SessionClosedHandle.Reset();
+	SpecialInteractionHandle.Reset();
 	BoundSubsystem = nullptr;
 }
 
@@ -221,6 +231,106 @@ void UDialogueUIControllerSubsystem::OnDialogueEnded()
 		{
 			DestroyDialogueWidget();
 		}
+	}
+}
+
+void UDialogueUIControllerSubsystem::OnSpecialInteractionRequested(
+	const ENPCInteractionActionType ActionType,
+	ANPCCharacter* TargetNPC)
+{
+	if (ActionType != ENPCInteractionActionType::OpenCommission)
+	{
+		return;
+	}
+	if (!CreateCommissionWidget(TargetNPC))
+	{
+		if (DialogueWidget)
+		{
+			DialogueWidget->SetVisibility(ESlateVisibility::Visible);
+			RefreshDialogueWidget();
+		}
+	}
+}
+
+bool UDialogueUIControllerSubsystem::CreateCommissionWidget(ANPCCharacter* TargetNPC)
+{
+	if (CommissionWidget || !IsValid(TargetNPC))
+	{
+		UE_LOG(LogDialogueUIController, Warning,
+			TEXT("CreateCommissionWidget: existing widget or invalid NPC '%s'."), *GetNameSafe(TargetNPC));
+		return false;
+	}
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	APlayerController* PC = LocalPlayer ? LocalPlayer->GetPlayerController(GetWorld()) : nullptr;
+	const UDispatchContentSettings* Settings = GetDefault<UDispatchContentSettings>();
+	TSubclassOf<UCommissionUIBase> WidgetClass = Settings->CommissionWidgetClass.LoadSynchronous();
+	if (!PC || !WidgetClass)
+	{
+		UE_LOG(LogDialogueUIController, Warning,
+			TEXT("CreateCommissionWidget: player controller or CommissionWidgetClass is unavailable for NPC '%s'."),
+			*GetNameSafe(TargetNPC));
+		return false;
+	}
+
+	CommissionWidget = CreateWidget<UCommissionUIBase>(PC, WidgetClass);
+	if (!CommissionWidget || !CommissionWidget->InitializeCommissionDraft(TargetNPC))
+	{
+		UE_LOG(LogDialogueUIController, Warning,
+			TEXT("CreateCommissionWidget: unified draft initialization failed for NPC '%s'."), *GetNameSafe(TargetNPC));
+		if (CommissionWidget)
+		{
+			CommissionWidget->RemoveFromParent();
+			CommissionWidget = nullptr;
+		}
+		return false;
+	}
+
+	CommissionCancelledHandle = CommissionWidget->OnCommissionCancelledNative.AddUObject(
+		this, &UDialogueUIControllerSubsystem::OnCommissionCancelled);
+	CommissionDispatchedHandle = CommissionWidget->OnCommissionDispatchedNative.AddUObject(
+		this, &UDialogueUIControllerSubsystem::OnCommissionDispatched);
+	CommissionWidget->AddToViewport(110);
+	if (DialogueWidget)
+	{
+		DialogueWidget->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	return true;
+}
+
+void UDialogueUIControllerSubsystem::DestroyCommissionWidget(const bool bCancelDraft)
+{
+	if (!CommissionWidget)
+	{
+		return;
+	}
+	CommissionWidget->OnCommissionCancelledNative.Remove(CommissionCancelledHandle);
+	CommissionWidget->OnCommissionDispatchedNative.Remove(CommissionDispatchedHandle);
+	CommissionCancelledHandle.Reset();
+	CommissionDispatchedHandle.Reset();
+	if (bCancelDraft)
+	{
+		CommissionWidget->CancelCommission();
+	}
+	CommissionWidget->RemoveFromParent();
+	CommissionWidget = nullptr;
+}
+
+void UDialogueUIControllerSubsystem::OnCommissionCancelled()
+{
+	DestroyCommissionWidget(false);
+	if (DialogueWidget && BoundSubsystem && BoundSubsystem->IsDialogueSessionActive())
+	{
+		DialogueWidget->SetVisibility(ESlateVisibility::Visible);
+		RefreshDialogueWidget();
+	}
+}
+
+void UDialogueUIControllerSubsystem::OnCommissionDispatched(const FCommissionInstance& Instance)
+{
+	DestroyCommissionWidget(false);
+	if (BoundSubsystem)
+	{
+		BoundSubsystem->CloseDialogueSession();
 	}
 }
 

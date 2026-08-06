@@ -51,3 +51,8 @@ const UDataTable* UDispatchContentSettings::LoadNPCInteractionTable() const
 {
 	return NPCInteractionTable.LoadSynchronous();
 }
+
+const UDataTable* UDispatchContentSettings::LoadCommissionRulesTable() const
+{
+	return CommissionRulesTable.LoadSynchronous();
+}

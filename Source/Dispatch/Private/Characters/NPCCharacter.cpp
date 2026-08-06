@@ -126,6 +126,23 @@ bool ANPCCharacter::TryAssignCommission(FName CommissionID)
 	return true;
 }
 
+bool ANPCCharacter::TryAssignCommissionInstance(const FCommissionInstance& Instance)
+{
+	if (!NPCCommissionComponent || !NPCCommissionComponent->AssignCommission(Instance))
+	{
+		return false;
+	}
+
+	if (NPCRoutineComponent)
+	{
+		NPCRoutineComponent->SetRoutineState(ENPCRoutineState::OnCommission);
+	}
+
+	OnNPCStateChanged();
+	OnCommissionAssigned(Instance.CommissionID);
+	return true;
+}
+
 void ANPCCharacter::SetBehaviorMode(ENPCBehaviorMode NewMode)
 {
 	if (BehaviorMode == NewMode)

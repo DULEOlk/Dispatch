@@ -46,6 +46,9 @@ bool FNPCComponentsApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("CurrentCommissionID property exists"), FindFProperty<FNameProperty>(UNPCCommissionComponent::StaticClass(), TEXT("CurrentCommissionID")));
 	TestNotNull(TEXT("Has active commission property exists"), FindFProperty<FBoolProperty>(UNPCCommissionComponent::StaticClass(), TEXT("bHasActiveCommission")));
 	TestNotNull(TEXT("Active commission property exists"), FindFProperty<FStructProperty>(UNPCCommissionComponent::StaticClass(), TEXT("ActiveCommission")));
+	TestNotNull(TEXT("Commission tags property exists"), FindFProperty<FStructProperty>(UNPCCommissionComponent::StaticClass(), TEXT("CommissionTags")));
+	TestNotNull(TEXT("Active instance ID property exists"), FindFProperty<FStructProperty>(UNPCCommissionComponent::StaticClass(), TEXT("ActiveCommissionInstanceID")));
+	TestNotNull(TEXT("Active instance snapshot property exists"), FindFProperty<FStructProperty>(UNPCCommissionComponent::StaticClass(), TEXT("ActiveCommissionInstance")));
 	TestNotNull(TEXT("RoutineState property exists"), FindFProperty<FEnumProperty>(UNPCRoutineComponent::StaticClass(), TEXT("RoutineState")));
 	TestNotNull(TEXT("KnownStories property exists"), FindFProperty<FArrayProperty>(UNPCStoryMemoryComponent::StaticClass(), TEXT("KnownStories")));
 	TestNotNull(TEXT("Story hook property exists"), FindFProperty<FTextProperty>(FNPCStoryMemory::StaticStruct(), TEXT("HookText")));
@@ -87,6 +90,7 @@ bool FNPCComponentsApiTest::RunTest(const FString& Parameters)
 		TEXT("DeclineStoryOffer"),
 		TEXT("AskRecentEvent"),
 		TEXT("RequestCommissionUI"),
+		TEXT("TryAssignCommissionInstance"),
 		TEXT("GetCommissionOpinion"),
 		TEXT("GetSupplyResponse")
 	};
@@ -172,6 +176,26 @@ bool FNPCComponentsBehaviorTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Clear commission empties id"), CommissionComponent->CurrentCommissionID, NAME_None);
 	TestEqual(TEXT("Clear commission restores availability"), CommissionComponent->GetCommissionState(), ENPCCommissionState::Available);
 	TestFalse(TEXT("Clear commission removes active commission flag"), CommissionComponent->bHasActiveCommission);
+
+	FCommissionInstance Instance;
+	Instance.InstanceID = FGuid::NewGuid();
+	Instance.CommissionID = TEXT("Quest.Unified");
+	Instance.NPCID = TEXT("NPC.Mara");
+	Instance.ResolvedOutcomeID = TEXT("Outcome.Unified.Success");
+	Instance.State = ECommissionInstanceState::Active;
+	FCommissionPreparationRef Preparation;
+	Preparation.Type = ECommissionPreparationType::Evidence;
+	Preparation.ContentID = TEXT("Evidence.Seal");
+	Instance.Preparations.Add(Preparation);
+	TestTrue(TEXT("Available NPC accepts unified instance"), CommissionComponent->AssignCommission(Instance));
+	TestEqual(TEXT("Unified assignment stores instance GUID"), CommissionComponent->ActiveCommissionInstanceID, Instance.InstanceID);
+	TestEqual(TEXT("Unified assignment stores locked outcome"), CommissionComponent->ActiveCommissionInstance.ResolvedOutcomeID, Instance.ResolvedOutcomeID);
+	TestEqual(TEXT("Unified assignment stores preparation snapshot"), CommissionComponent->ActiveCommissionInstance.Preparations, Instance.Preparations);
+	TestEqual(TEXT("Unified assignment updates legacy ID"), CommissionComponent->CurrentCommissionID, Instance.CommissionID);
+	TestFalse(TEXT("Occupied NPC rejects a second unified instance"), CommissionComponent->AssignCommission(Instance));
+	CommissionComponent->ClearCommission();
+	TestFalse(TEXT("Clear removes unified instance GUID"), CommissionComponent->ActiveCommissionInstanceID.IsValid());
+	TestTrue(TEXT("Clear resets unified instance snapshot"), CommissionComponent->ActiveCommissionInstance.CommissionID.IsNone());
 
 	FQuestInfo EmptyQuest;
 	TestFalse(TEXT("Quest without id cannot be accepted"), CommissionComponent->CanAcceptCommission(EmptyQuest));

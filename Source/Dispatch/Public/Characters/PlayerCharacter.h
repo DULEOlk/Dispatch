@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Characters/BaseCharacter.h"
+#include "Commission/CommissionTypes.h"
 #include "Interface/InteractInterface.h"
 #include "Items/Item.h"
 #include "PlayerCharacter.generated.h"
@@ -240,6 +241,19 @@ public:
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
 	TArray<FDispatchItemInfo> GetInventoryItems() const;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
+	int32 GetItemCount(FName ItemID) const;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
+	bool CanApplyItemTransaction(
+		const TArray<FCommissionItemAmount>& RemovedItems,
+		const TArray<FCommissionItemAmount>& GrantedItems) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Inventory")
+	bool ApplyItemTransaction(
+		const TArray<FCommissionItemAmount>& RemovedItems,
+		const TArray<FCommissionItemAmount>& GrantedItems);
 
 	UFUNCTION(BlueprintCallable, Category = "Movement")
 	void StartRun();

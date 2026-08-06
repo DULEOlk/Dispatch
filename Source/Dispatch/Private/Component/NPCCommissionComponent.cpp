@@ -17,6 +17,17 @@ bool UNPCCommissionComponent::CanAcceptCommission(FName CommissionID) const
 	return IsAvailable() && CanAcceptCommission(QuestInfo);
 }
 
+bool UNPCCommissionComponent::CanAcceptCommission(const FCommissionInstance& Instance) const
+{
+	return IsAvailable()
+		&& !bHasActiveCommission
+		&& Instance.InstanceID.IsValid()
+		&& !Instance.CommissionID.IsNone()
+		&& !Instance.NPCID.IsNone()
+		&& !Instance.ResolvedOutcomeID.IsNone()
+		&& Instance.State == ECommissionInstanceState::Active;
+}
+
 bool UNPCCommissionComponent::AssignCommission(const FQuestInfo& QuestInfo)
 {
 	if (!CanAcceptCommission(QuestInfo))
@@ -54,10 +65,44 @@ bool UNPCCommissionComponent::AssignCommission(FName CommissionID)
 	return true;
 }
 
+bool UNPCCommissionComponent::AssignCommission(const FCommissionInstance& Instance)
+{
+	if (!CanAcceptCommission(Instance))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("Failed to assign commission instance. CommissionID=%s NPCID=%s InstanceID=%s OutcomeID=%s Owner=%s Stage=AssignInstance."),
+			*Instance.CommissionID.ToString(),
+			*Instance.NPCID.ToString(),
+			*Instance.InstanceID.ToString(),
+			*Instance.ResolvedOutcomeID.ToString(),
+			*GetNameSafe(GetOwner()));
+		return false;
+	}
+
+	ActiveCommissionInstance = Instance;
+	ActiveCommissionInstanceID = Instance.InstanceID;
+	CurrentCommissionID = Instance.CommissionID;
+	ActiveCommission = FQuestInfo();
+	ActiveCommission.QuestID = Instance.CommissionID;
+	bHasActiveCommission = true;
+	CommissionState = ENPCCommissionState::OnCommission;
+
+	UE_LOG(LogTemp, Log,
+		TEXT("Assigned commission instance. CommissionID=%s NPCID=%s InstanceID=%s OutcomeID=%s Owner=%s."),
+		*Instance.CommissionID.ToString(),
+		*Instance.NPCID.ToString(),
+		*Instance.InstanceID.ToString(),
+		*Instance.ResolvedOutcomeID.ToString(),
+		*GetNameSafe(GetOwner()));
+	return true;
+}
+
 void UNPCCommissionComponent::ClearCommission()
 {
 	CurrentCommissionID = NAME_None;
 	ActiveCommission = FQuestInfo();
+	ActiveCommissionInstanceID.Invalidate();
+	ActiveCommissionInstance = FCommissionInstance();
 	bHasActiveCommission = false;
 	CommissionState = ENPCCommissionState::Available;
 }

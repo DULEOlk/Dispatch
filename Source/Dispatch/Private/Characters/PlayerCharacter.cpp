@@ -23,6 +23,116 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogPlayerCharacter, Log, All);
 
+namespace
+{
+bool NormalizeItemAmounts(
+	const TArray<FCommissionItemAmount>& Amounts,
+	TMap<FName, int32>& OutAmounts)
+{
+	OutAmounts.Reset();
+	for (const FCommissionItemAmount& Amount : Amounts)
+	{
+		if (Amount.ItemID.IsNone() || Amount.Count <= 0)
+		{
+			return false;
+		}
+		OutAmounts.FindOrAdd(Amount.ItemID) += Amount.Count;
+	}
+	return true;
+}
+
+int32 CountInventoryItem(const TArray<FDispatchItemInfo>& Items, const FName ItemID)
+{
+	int32 Count = 0;
+	for (const FDispatchItemInfo& Item : Items)
+	{
+		if (Item.ItemID == ItemID)
+		{
+			Count += FMath::Max(0, Item.Count);
+		}
+	}
+	return Count;
+}
+
+bool TryApplyInventoryTransaction(
+	TArray<FDispatchItemInfo>& InOutItems,
+	const TArray<FCommissionItemAmount>& RemovedItems,
+	const TArray<FCommissionItemAmount>& GrantedItems)
+{
+	TMap<FName, int32> RemovedByID;
+	TMap<FName, int32> GrantedByID;
+	if (!NormalizeItemAmounts(RemovedItems, RemovedByID)
+		|| !NormalizeItemAmounts(GrantedItems, GrantedByID))
+	{
+		return false;
+	}
+
+	for (const TPair<FName, int32>& Removal : RemovedByID)
+	{
+		if (CountInventoryItem(InOutItems, Removal.Key) < Removal.Value)
+		{
+			return false;
+		}
+	}
+
+	for (const TPair<FName, int32>& Removal : RemovedByID)
+	{
+		int32 Remaining = Removal.Value;
+		for (FDispatchItemInfo& Item : InOutItems)
+		{
+			if (Item.ItemID != Removal.Key || Remaining <= 0)
+			{
+				continue;
+			}
+			const int32 Removed = FMath::Min(FMath::Max(0, Item.Count), Remaining);
+			Item.Count -= Removed;
+			Remaining -= Removed;
+		}
+	}
+	InOutItems.RemoveAll(
+		[](const FDispatchItemInfo& Item)
+		{
+			return Item.Count <= 0;
+		});
+
+	for (const TPair<FName, int32>& Grant : GrantedByID)
+	{
+		int32 Remaining = Grant.Value;
+		FDispatchItemInfo Template;
+		Template.ItemID = Grant.Key;
+		Template.ItemName = FText::FromName(Grant.Key);
+		Template.MaxStack = 99;
+
+		for (FDispatchItemInfo& Item : InOutItems)
+		{
+			if (Item.ItemID != Grant.Key)
+			{
+				continue;
+			}
+			Template = Item;
+			const int32 Capacity = FMath::Max(0, Item.MaxStack - Item.Count);
+			const int32 Added = FMath::Min(Capacity, Remaining);
+			Item.Count += Added;
+			Remaining -= Added;
+			if (Remaining <= 0)
+			{
+				break;
+			}
+		}
+
+		const int32 StackLimit = FMath::Max(1, Template.MaxStack);
+		while (Remaining > 0)
+		{
+			FDispatchItemInfo NewStack = Template;
+			NewStack.Count = FMath::Min(StackLimit, Remaining);
+			InOutItems.Add(MoveTemp(NewStack));
+			Remaining -= FMath::Min(StackLimit, Remaining);
+		}
+	}
+	return true;
+}
+}
+
 APlayerCharacter::APlayerCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -917,6 +1027,32 @@ void APlayerCharacter::AddItem(const FDispatchItemInfo& NewItem)
 TArray<FDispatchItemInfo> APlayerCharacter::GetInventoryItems() const
 {
 	return InventoryItems;
+}
+
+int32 APlayerCharacter::GetItemCount(const FName ItemID) const
+{
+	return ItemID.IsNone() ? 0 : CountInventoryItem(InventoryItems, ItemID);
+}
+
+bool APlayerCharacter::CanApplyItemTransaction(
+	const TArray<FCommissionItemAmount>& RemovedItems,
+	const TArray<FCommissionItemAmount>& GrantedItems) const
+{
+	TArray<FDispatchItemInfo> Candidate = InventoryItems;
+	return TryApplyInventoryTransaction(Candidate, RemovedItems, GrantedItems);
+}
+
+bool APlayerCharacter::ApplyItemTransaction(
+	const TArray<FCommissionItemAmount>& RemovedItems,
+	const TArray<FCommissionItemAmount>& GrantedItems)
+{
+	TArray<FDispatchItemInfo> Candidate = InventoryItems;
+	if (!TryApplyInventoryTransaction(Candidate, RemovedItems, GrantedItems))
+	{
+		return false;
+	}
+	InventoryItems = MoveTemp(Candidate);
+	return true;
 }
 
 

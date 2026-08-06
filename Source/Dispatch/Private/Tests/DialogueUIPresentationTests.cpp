@@ -5,6 +5,7 @@
 #include "Widget/DialogueOptionEntryWidget.h"
 #include "Widget/DialogueScreenWidget.h"
 #include "Widget/DialogueUIControllerSubsystem.h"
+#include "Widget/UCommissionUIBase.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FDialogueUIPresentationContractTest,
@@ -28,6 +29,12 @@ bool FDialogueUIPresentationContractTest::RunTest(const FString& Parameters)
 	TestNotNull(
 		TEXT("UI controller exposes an explicit refresh path"),
 		UDialogueUIControllerSubsystem::StaticClass()->FindFunctionByName(TEXT("RefreshDialogueWidget")));
+	TestNotNull(
+		TEXT("UI controller exposes the commission widget opened by dialogue"),
+		UDialogueUIControllerSubsystem::StaticClass()->FindFunctionByName(TEXT("GetCommissionWidget")));
+	TestNotNull(
+		TEXT("Commission widget exposes a C++ cancel path back to the dialogue menu"),
+		UCommissionUIBase::StaticClass()->FindFunctionByName(TEXT("CancelCommission")));
 	return true;
 }
 

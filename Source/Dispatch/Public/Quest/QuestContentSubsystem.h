@@ -23,6 +23,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quest|Report")
 	bool BuildQuestDefinition(FName QuestID, FQuestDefinition& OutDefinition) const;
 
+	UFUNCTION(BlueprintPure, Category = "Quest|Commission")
+	bool ResolveQuestDispatchRuleID(FName QuestID, FName& OutRuleSetID) const;
+
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetTablesForTesting(UDataTable* InQuestTable, UDataTable* InDocumentTable, UDataTable* InClueTable);
 	void SetReportTablesForTesting(UDataTable* InTemplateTable, UDataTable* InSectionTable, UDataTable* InOptionTable);

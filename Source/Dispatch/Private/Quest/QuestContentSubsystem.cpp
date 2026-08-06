@@ -46,6 +46,45 @@ bool UQuestContentSubsystem::ResolveQuestContent(const FName QuestID, FResolvedQ
 	return true;
 }
 
+bool UQuestContentSubsystem::ResolveQuestDispatchRuleID(const FName QuestID, FName& OutRuleSetID) const
+{
+	OutRuleSetID = NAME_None;
+	if (QuestID.IsNone())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("ResolveQuestDispatchRuleID failed: QuestID is empty."));
+		return false;
+	}
+
+	const UDataTable* QuestTable = ResolveQuestTable();
+	if (!QuestTable || QuestTable->GetRowStruct() != FQuestContentRow::StaticStruct())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("ResolveQuestDispatchRuleID failed for CommissionID=%s: quest table is missing or has the wrong row type."),
+			*QuestID.ToString());
+		return false;
+	}
+
+	const FQuestContentRow* Quest = QuestTable->FindRow<FQuestContentRow>(
+		QuestID, TEXT("Resolve quest dispatch rule"), false);
+	if (!Quest)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("ResolveQuestDispatchRuleID failed for CommissionID=%s: quest row was not found."),
+			*QuestID.ToString());
+		return false;
+	}
+	if (Quest->DispatchRuleID.IsNone())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("ResolveQuestDispatchRuleID failed for CommissionID=%s: DispatchRuleID is empty."),
+			*QuestID.ToString());
+		return false;
+	}
+
+	OutRuleSetID = Quest->DispatchRuleID;
+	return true;
+}
+
 bool UQuestContentSubsystem::BuildDocumentRichText(const FName DocumentID, FText& OutRichText) const
 {
 	OutRichText = FText::GetEmpty();

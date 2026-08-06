@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "Characters/PlayerCharacter.h"
+#include "Commission/CommissionTypes.h"
 #include "Items/Item.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerInventoryAddItemTest, "Dispatch.Inventory.AddItem", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -42,6 +43,45 @@ bool FPlayerInventoryAddItemTest::RunTest(const FString& Parameters)
 
 	TestPlayer->AddItem(BananaInfo);
 	TestEqual(TEXT("Different ItemID creates a new entry"), TestPlayer->GetInventoryItems().Num(), 2);
+	TestEqual(TEXT("Item count query returns stacked amount"), TestPlayer->GetItemCount(TEXT("Apple")), 2);
+	TestEqual(TEXT("Unknown item count is zero"), TestPlayer->GetItemCount(TEXT("Missing")), 0);
+
+	FCommissionItemAmount RemoveApple;
+	RemoveApple.ItemID = TEXT("Apple");
+	RemoveApple.Count = 1;
+	FCommissionItemAmount GrantBanana;
+	GrantBanana.ItemID = TEXT("Banana");
+	GrantBanana.Count = 2;
+	TestTrue(
+		TEXT("Valid inventory transaction preflights"),
+		TestPlayer->CanApplyItemTransaction({RemoveApple}, {GrantBanana}));
+	TestTrue(
+		TEXT("Valid inventory transaction commits"),
+		TestPlayer->ApplyItemTransaction({RemoveApple}, {GrantBanana}));
+	TestEqual(TEXT("Transaction removes exact item count"), TestPlayer->GetItemCount(TEXT("Apple")), 1);
+	TestEqual(TEXT("Transaction grants exact item count"), TestPlayer->GetItemCount(TEXT("Banana")), 3);
+
+	const TArray<FDispatchItemInfo> BeforeRejectedTransaction = TestPlayer->GetInventoryItems();
+	FCommissionItemAmount RemoveMissing;
+	RemoveMissing.ItemID = TEXT("Missing");
+	RemoveMissing.Count = 1;
+	TestFalse(
+		TEXT("Missing removal fails preflight"),
+		TestPlayer->CanApplyItemTransaction({RemoveMissing}, {}));
+	TestFalse(
+		TEXT("Missing removal rejects transaction"),
+		TestPlayer->ApplyItemTransaction({RemoveMissing}, {}));
+	TestEqual(TEXT("Rejected transaction preserves entry count"), TestPlayer->GetInventoryItems().Num(), BeforeRejectedTransaction.Num());
+	for (int32 Index = 0; Index < BeforeRejectedTransaction.Num(); ++Index)
+	{
+		TestEqual(TEXT("Rejected transaction preserves item ID"), TestPlayer->GetInventoryItems()[Index].ItemID, BeforeRejectedTransaction[Index].ItemID);
+		TestEqual(TEXT("Rejected transaction preserves item count"), TestPlayer->GetInventoryItems()[Index].Count, BeforeRejectedTransaction[Index].Count);
+	}
+
+	FCommissionItemAmount InvalidAmount;
+	InvalidAmount.ItemID = TEXT("Apple");
+	InvalidAmount.Count = 0;
+	TestFalse(TEXT("Zero item amount is invalid"), TestPlayer->ApplyItemTransaction({InvalidAmount}, {}));
 
 	return true;
 }

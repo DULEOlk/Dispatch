@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Commission/CommissionTypes.h"
 #include "GameFramework/Character.h"
 #include "Interface/InteractInterface.h"
 #include "NPCCharacter.generated.h"
@@ -104,6 +105,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")
 	bool TryAssignCommission(FName CommissionID);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Commission")
+	bool TryAssignCommissionInstance(const FCommissionInstance& Instance);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Behavior")
 	void SetBehaviorMode(ENPCBehaviorMode NewMode);
