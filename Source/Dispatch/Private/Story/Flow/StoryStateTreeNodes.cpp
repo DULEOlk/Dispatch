@@ -16,6 +16,7 @@
 #include "Quest/QuestSubsystem.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
+#include "Story/Flow/StoryObjectiveDefinition.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryDirector.h"
 
@@ -155,6 +156,59 @@ EStateTreeRunStatus FStoryStateTreeCompleteDayTransitionTask::EnterState(FStateT
 {
 	AStoryDirector* Director = GetDirector(Context);
 	return Director && Director->CompleteStoryDayTransition() ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FStoryStateTreeRunObjectiveTask::EnterState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	Data.StartingSignalSerial = 0;
+	Data.StartedObjectiveID = NAME_None;
+	if (!Director || !IsValid(Data.Objective) || !Data.Objective->IsDefinitionValid())
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning,
+			TEXT("RunObjective task failed: Director=%s Objective=%s."),
+			*GetNameSafe(Director), *GetNameSafe(Data.Objective));
+		return EStateTreeRunStatus::Failed;
+	}
+
+	Data.StartingSignalSerial = Director->GetSubmittedSignalSerial();
+	if (!Director->BeginObjective(Data.Objective))
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	Data.StartedObjectiveID = Data.Objective->ObjectiveID;
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FStoryStateTreeRunObjectiveTask::Tick(
+	FStateTreeExecutionContext& Context,
+	const float DeltaTime) const
+{
+	AStoryDirector* Director = GetDirector(Context);
+	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (!Director || Data.StartedObjectiveID.IsNone() || !IsValid(Data.Objective))
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+
+	return Director->HasMatchingSignalSince(Data.StartingSignalSerial, Data.Objective)
+		? EStateTreeRunStatus::Succeeded
+		: EStateTreeRunStatus::Running;
+}
+
+void FStoryStateTreeRunObjectiveTask::ExitState(
+	FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
+	if (AStoryDirector* Director = GetDirector(Context); Director && !Data.StartedObjectiveID.IsNone())
+	{
+		Director->EndObjective(Data.StartedObjectiveID);
+	}
+	Data.StartedObjectiveID = NAME_None;
 }
 
 EStateTreeRunStatus FStoryStateTreeSetObjectiveTask::EnterState(

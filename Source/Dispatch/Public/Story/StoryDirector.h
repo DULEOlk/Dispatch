@@ -11,6 +11,7 @@ class UStateTree;
 class UStateTreeComponent;
 class UStoryDebugPreset;
 class UStoryEventRuleAsset;
+class UStoryObjectiveDefinition;
 class UStoryWorldStateSubsystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnStorySignalSubmitted, FStorySignal, Signal);
@@ -66,6 +67,9 @@ public:
 	FText CurrentObjective;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD")
+	FName CurrentObjectiveID = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD")
 	FName CurrentObjectiveMarkerTarget = NAME_None;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|HUD")
@@ -100,6 +104,7 @@ public:
 	uint64 GetSubmittedSignalSerial() const { return SubmittedSignalSerial; }
 	bool HasMatchingSignalSince(uint64 StartingSerial, FGameplayTag Trigger, FName SourceID,
 		FName ContextName, bool bMatchContextValue, int32 ContextValue) const;
+	bool HasMatchingSignalSince(uint64 StartingSerial, const UStoryObjectiveDefinition* Objective) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Story|Day")
 	bool StartStoryDay(int32 Day);
@@ -121,6 +126,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Story|HUD")
 	FText GetCurrentObjective() const { return CurrentObjective; }
+
+	UFUNCTION(BlueprintCallable, Category = "Story|Objective")
+	bool BeginObjective(const UStoryObjectiveDefinition* Objective);
+
+	UFUNCTION(BlueprintCallable, Category = "Story|Objective")
+	void EndObjective(FName ObjectiveID);
+
+	UFUNCTION(BlueprintPure, Category = "Story|Objective")
+	FName GetCurrentObjectiveID() const { return CurrentObjectiveID; }
 
 	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
 	void SetObjectiveMarkerTarget(FName TargetID);

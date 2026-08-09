@@ -11,6 +11,7 @@
 
 class AActor;
 class USoundBase;
+class UStoryObjectiveDefinition;
 
 UENUM(BlueprintType)
 enum class EStoryNumberComparison : uint8
@@ -161,6 +162,30 @@ struct DISPATCH_API FStoryStateTreeCompleteDayTransitionTask : public FStateTree
 	GENERATED_BODY()
 	FStoryStateTreeCompleteDayTransitionTask() { bShouldCallTick = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct DISPATCH_API FStoryStateTreeRunObjectiveTaskInstanceData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	TObjectPtr<UStoryObjectiveDefinition> Objective = nullptr;
+
+	uint64 StartingSignalSerial = 0;
+	FName StartedObjectiveID = NAME_None;
+};
+
+USTRUCT(DisplayName = "Story: Run Objective")
+struct DISPATCH_API FStoryStateTreeRunObjectiveTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FStoryStateTreeRunObjectiveTaskInstanceData;
+	FStoryStateTreeRunObjectiveTask() { bShouldCallTick = true; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
 USTRUCT()

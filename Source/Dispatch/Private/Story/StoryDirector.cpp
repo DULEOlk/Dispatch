@@ -9,6 +9,7 @@
 #include "StateTreeExecutionTypes.h"
 #include "Story/Debug/StoryDebugPreset.h"
 #include "Story/Flow/DayFlowManager.h"
+#include "Story/Flow/StoryObjectiveDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryEventBase.h"
@@ -175,6 +176,25 @@ bool AStoryDirector::HasMatchingSignalSince(
 	return false;
 }
 
+bool AStoryDirector::HasMatchingSignalSince(
+	const uint64 StartingSerial,
+	const UStoryObjectiveDefinition* Objective) const
+{
+	if (!IsValid(Objective))
+	{
+		return false;
+	}
+
+	for (const TPair<uint64, FStorySignal>& Entry : SubmittedSignalHistory)
+	{
+		if (Entry.Key > StartingSerial && Objective->MatchesSignal(Entry.Value))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool AStoryDirector::StartStoryDay(const int32 Day)
 {
 	ADayFlowManager* Flow = ResolveDayFlowManager();
@@ -231,6 +251,7 @@ void AStoryDirector::SetCurrentObjective(const FText& Objective)
 
 void AStoryDirector::ClearCurrentObjective()
 {
+	CurrentObjectiveID = NAME_None;
 	CurrentObjective = FText::GetEmpty();
 	if (ADispatchPlayerController* Controller = Cast<ADispatchPlayerController>(
 		UGameplayStatics::GetPlayerController(this, 0)))
@@ -240,6 +261,37 @@ void AStoryDirector::ClearCurrentObjective()
 			HUD->ClearCurrentObjective();
 		}
 	}
+}
+
+bool AStoryDirector::BeginObjective(const UStoryObjectiveDefinition* Objective)
+{
+	if (!IsValid(Objective) || !Objective->IsDefinitionValid())
+	{
+		return false;
+	}
+
+	SetCurrentObjective(Objective->ObjectiveText);
+	if (Objective->bShowMarker)
+	{
+		SetObjectiveMarkerTarget(Objective->TargetID);
+	}
+	else
+	{
+		ClearObjectiveMarkerTarget();
+	}
+	CurrentObjectiveID = Objective->ObjectiveID;
+	return true;
+}
+
+void AStoryDirector::EndObjective(const FName ObjectiveID)
+{
+	if (ObjectiveID.IsNone() || CurrentObjectiveID != ObjectiveID)
+	{
+		return;
+	}
+
+	ClearObjectiveMarkerTarget();
+	ClearCurrentObjective();
 }
 
 void AStoryDirector::SetObjectiveMarkerTarget(const FName TargetID)
