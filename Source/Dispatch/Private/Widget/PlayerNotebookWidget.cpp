@@ -1,6 +1,7 @@
 #include "Widget/PlayerNotebookWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Characters/PlayerCharacter.h"
 #include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
@@ -9,27 +10,252 @@
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
 #include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
+#include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
+#include "Components/WrapBox.h"
+#include "Components/WrapBoxSlot.h"
 #include "Controller/DispatchPlayerController.h"
 #include "Engine/Texture2D.h"
 #include "Widget/QuestListItemWidget.h"
+#include "Widget/InventorySlotWidget.h"
 
 void UPlayerNotebookWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	ResolveInventoryWidgetBindings();
 	ClearQuestSelection();
+	ClearInventoryItemPreview();
+}
+
+void UPlayerNotebookWidget::ResolveInventoryWidgetBindings()
+{
+	if (!WidgetTree)
+	{
+		return;
+	}
+
+	if (!WrapBox_BagItems)
+	{
+		WrapBox_BagItems = Cast<UWrapBox>(
+			WidgetTree->FindWidget(TEXT("WrapBox_BagItems")));
+	}
+	if (!Image_DetailIcon)
+	{
+		Image_DetailIcon = Cast<UImage>(
+			WidgetTree->FindWidget(TEXT("Image_DetailIcon")));
+	}
+	if (!Text_DetailName)
+	{
+		Text_DetailName = Cast<UTextBlock>(
+			WidgetTree->FindWidget(TEXT("Text_DetailName")));
+	}
+	if (!Text_DetailDescription)
+	{
+		Text_DetailDescription = Cast<UTextBlock>(
+			WidgetTree->FindWidget(TEXT("Text_DetailDescription")));
+	}
 }
 
 void UPlayerNotebookWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	RebuildInventoryGrid();
 	ActivateModalPresentation(Cast<ADispatchPlayerController>(GetOwningPlayer()));
 }
 
 void UPlayerNotebookWidget::NativeDestruct()
 {
+	ReleaseGeneratedInventorySlots();
 	DeactivateModalPresentation();
 	Super::NativeDestruct();
+}
+
+void UPlayerNotebookWidget::RebuildInventoryGrid()
+{
+	const APlayerCharacter* PlayerCharacter =
+		Cast<APlayerCharacter>(GetOwningPlayerPawn());
+	BuildInventoryGrid(
+		PlayerCharacter
+			? PlayerCharacter->GetInventoryItems()
+			: TArray<FDispatchItemInfo>());
+}
+
+void UPlayerNotebookWidget::BuildInventoryGrid(
+	const TArray<FDispatchItemInfo>& InventoryItems)
+{
+	ResolveInventoryWidgetBindings();
+	ClearInventoryItemPreview();
+	ReleaseGeneratedInventorySlots();
+
+	if (!WrapBox_BagItems)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("%s cannot build inventory without WrapBox_BagItems."),
+			*GetName());
+		return;
+	}
+	WrapBox_BagItems->ClearChildren();
+
+	if (!InventorySlotClass)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("%s cannot build inventory without InventorySlotClass."),
+			*GetName());
+		return;
+	}
+
+	WrapBox_BagItems->SetOrientation(Orient_Horizontal);
+	WrapBox_BagItems->SetHorizontalAlignment(HAlign_Left);
+	WrapBox_BagItems->SetInnerSlotPadding(FVector2D::ZeroVector);
+	WrapBox_BagItems->SetExplicitWrapSize(true);
+	WrapBox_BagItems->SetWrapSize(InventoryGridWrapWidth);
+
+	for (int32 Index = 0; Index < InventorySlotsPerPage; ++Index)
+	{
+		UInventorySlotWidget* InventorySlot =
+			CreateWidget<UInventorySlotWidget>(this, InventorySlotClass);
+		if (!InventorySlot)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("%s failed to create inventory slot %d."),
+				*GetName(),
+				Index);
+			continue;
+		}
+
+		USizeBox* SlotSizeBox = WidgetTree
+			? WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass())
+			: NewObject<USizeBox>(this);
+		if (!SlotSizeBox)
+		{
+			UE_LOG(
+				LogTemp,
+				Warning,
+				TEXT("%s failed to create the size container for inventory slot %d."),
+				*GetName(),
+				Index);
+			continue;
+		}
+		SlotSizeBox->SetWidthOverride(InventorySlotWidth);
+		SlotSizeBox->SetHeightOverride(InventorySlotHeight);
+		SlotSizeBox->SetContent(InventorySlot);
+		if (USizeBoxSlot* SizeBoxSlot =
+			Cast<USizeBoxSlot>(InventorySlot->Slot))
+		{
+			SizeBoxSlot->SetHorizontalAlignment(HAlign_Left);
+			SizeBoxSlot->SetVerticalAlignment(VAlign_Top);
+		}
+		InventorySlot->ApplyCodeOwnedLayout(
+			FVector2D(InventorySlotWidth, InventorySlotHeight));
+
+		if (InventoryItems.IsValidIndex(Index))
+		{
+			InventorySlot->ConfigureItem(InventoryItems[Index]);
+		}
+		else
+		{
+			InventorySlot->ClearItem();
+		}
+
+		InventorySlot->OnSelected.AddUObject(
+			this,
+			&ThisClass::HandleInventorySlotSelected);
+		GeneratedInventorySlots.Add(InventorySlot);
+
+		if (UWrapBoxSlot* WrapSlot =
+			WrapBox_BagItems->AddChildToWrapBox(SlotSizeBox))
+		{
+			WrapSlot->SetPadding(FMargin(InventorySlotPadding));
+			WrapSlot->SetFillEmptySpace(false);
+			WrapSlot->SetHorizontalAlignment(HAlign_Center);
+			WrapSlot->SetVerticalAlignment(VAlign_Center);
+		}
+	}
+}
+
+void UPlayerNotebookWidget::ShowInventoryItemPreview(
+	const FDispatchItemInfo& ItemInfo)
+{
+	ResolveInventoryWidgetBindings();
+	if (Text_DetailName)
+	{
+		Text_DetailName->SetText(ItemInfo.ItemName);
+	}
+	if (Text_DetailDescription)
+	{
+		Text_DetailDescription->SetText(ItemInfo.Description);
+	}
+	if (Image_DetailIcon)
+	{
+		Image_DetailIcon->SetBrushFromTexture(nullptr);
+		Image_DetailIcon->SetBrushFromTexture(ItemInfo.Icon);
+		Image_DetailIcon->SetVisibility(
+			ItemInfo.Icon
+				? ESlateVisibility::HitTestInvisible
+				: ESlateVisibility::Collapsed);
+	}
+}
+
+void UPlayerNotebookWidget::ClearInventoryItemPreview()
+{
+	if (Text_DetailName)
+	{
+		Text_DetailName->SetText(FText::GetEmpty());
+	}
+	if (Text_DetailDescription)
+	{
+		Text_DetailDescription->SetText(FText::GetEmpty());
+	}
+	if (Image_DetailIcon)
+	{
+		Image_DetailIcon->SetBrushFromTexture(nullptr);
+		Image_DetailIcon->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UPlayerNotebookWidget::HandleInventorySlotSelected(
+	UInventorySlotWidget* InventorySlot)
+{
+	if (!IsValid(InventorySlot) || !InventorySlot->HasItem())
+	{
+		return;
+	}
+
+	if (SelectedInventorySlot != InventorySlot)
+	{
+		if (SelectedInventorySlot)
+		{
+			SelectedInventorySlot->SetInventorySelected(false);
+		}
+		SelectedInventorySlot = InventorySlot;
+		SelectedInventorySlot->SetInventorySelected(true);
+	}
+	ShowInventoryItemPreview(InventorySlot->GetItemInfo());
+}
+
+void UPlayerNotebookWidget::ReleaseGeneratedInventorySlots()
+{
+	if (SelectedInventorySlot)
+	{
+		SelectedInventorySlot->SetInventorySelected(false);
+		SelectedInventorySlot = nullptr;
+	}
+
+	for (UInventorySlotWidget* InventorySlot : GeneratedInventorySlots)
+	{
+		if (InventorySlot)
+		{
+			InventorySlot->OnSelected.RemoveAll(this);
+		}
+	}
+	GeneratedInventorySlots.Reset();
 }
 
 void UPlayerNotebookWidget::ActivateModalPresentation(ADispatchPlayerController* InPlayerController)
