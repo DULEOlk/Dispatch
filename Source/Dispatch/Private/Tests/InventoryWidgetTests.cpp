@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "Widget/InventorySlotWidget.h"
+#include "Widget/LetterWidgetBase.h"
 #include "Widget/PlayerNotebookWidget.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -16,6 +17,7 @@
 #include "Components/WrapBoxSlot.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Quest/LetterDefinition.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UObject/UnrealType.h"
 
@@ -456,15 +458,18 @@ bool FInventoryPreviewPresentationTest::RunTest(const FString& Parameters)
 	UTextBlock* Name = Notebook ? NewObject<UTextBlock>(Notebook) : nullptr;
 	UTextBlock* Description = Notebook ? NewObject<UTextBlock>(Notebook) : nullptr;
 	UImage* PreviewImage = Notebook ? NewObject<UImage>(Notebook) : nullptr;
+	UCanvasPanel* DetailPanel = Notebook ? NewObject<UCanvasPanel>(Notebook) : nullptr;
 	TestNotNull(TEXT("Notebook can be created"), Notebook);
 	TestNotNull(TEXT("Preview name can be created"), Name);
 	TestNotNull(TEXT("Preview description can be created"), Description);
 	TestNotNull(TEXT("Preview image can be created"), PreviewImage);
-	if (!Notebook || !Name || !Description || !PreviewImage)
+	TestNotNull(TEXT("Preview detail panel can be created"), DetailPanel);
+	if (!Notebook || !Name || !Description || !PreviewImage || !DetailPanel)
 	{
 		return false;
 	}
 
+	InventoryWidgetTests::SetWidgetBinding(Notebook, TEXT("DetailPanel"), DetailPanel);
 	InventoryWidgetTests::SetWidgetBinding(Notebook, TEXT("Text_DetailName"), Name);
 	InventoryWidgetTests::SetWidgetBinding(
 		Notebook,
@@ -475,8 +480,18 @@ bool FInventoryPreviewPresentationTest::RunTest(const FString& Parameters)
 		TEXT("Image_DetailIcon"),
 		PreviewImage);
 
+	Notebook->ClearInventoryItemPreview();
+	TestEqual(
+		TEXT("Detail panel starts collapsed without a selection"),
+		DetailPanel->GetVisibility(),
+		ESlateVisibility::Collapsed);
+
 	const FDispatchItemInfo Key = InventoryWidgetTests::MakeKeyItem(Notebook, 1);
 	Notebook->ShowInventoryItemPreview(Key);
+	TestEqual(
+		TEXT("The visible detail panel leaves child actions clickable"),
+		DetailPanel->GetVisibility(),
+		ESlateVisibility::SelfHitTestInvisible);
 
 	TestEqual(
 		TEXT("Preview shows item name"),
@@ -496,6 +511,10 @@ bool FInventoryPreviewPresentationTest::RunTest(const FString& Parameters)
 		static_cast<UObject*>(Key.Icon));
 
 	Notebook->ClearInventoryItemPreview();
+	TestEqual(
+		TEXT("Clearing selection collapses the detail panel"),
+		DetailPanel->GetVisibility(),
+		ESlateVisibility::Collapsed);
 	TestTrue(TEXT("Cleared preview has empty name"), Name->GetText().IsEmpty());
 	TestTrue(
 		TEXT("Cleared preview has empty description"),
@@ -527,6 +546,114 @@ bool FInventoryPreviewPresentationTest::RunTest(const FString& Parameters)
 		PreviewImage->GetVisibility(),
 		ESlateVisibility::Collapsed);
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FInventoryLetterActionPresentationTest,
+	"Dispatch.Widget.Inventory.Preview.LetterAction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FInventoryLetterActionPresentationTest::RunTest(const FString& Parameters)
+{
+	UPlayerNotebookWidget* Notebook = NewObject<UPlayerNotebookWidget>();
+	if (Notebook)
+	{
+		Notebook->WidgetTree = NewObject<UWidgetTree>(Notebook, TEXT("WidgetTree"));
+	}
+	UButton* ActionButton = Notebook && Notebook->WidgetTree
+		? Notebook->WidgetTree->ConstructWidget<UButton>(
+			UButton::StaticClass(),
+			TEXT("Button_ItemAction"))
+		: nullptr;
+	UTextBlock* ActionLabel = Notebook && Notebook->WidgetTree
+		? Notebook->WidgetTree->ConstructWidget<UTextBlock>(
+			UTextBlock::StaticClass(),
+			TEXT("Text_ItemAction"))
+		: nullptr;
+	TestNotNull(TEXT("Notebook can be created"), Notebook);
+	TestNotNull(TEXT("Item action button can be created"), ActionButton);
+	TestNotNull(TEXT("Item action label can be created"), ActionLabel);
+	if (!Notebook || !ActionButton || !ActionLabel)
+	{
+		return false;
+	}
+
+	ActionButton->SetContent(ActionLabel);
+	Notebook->WidgetTree->RootWidget = ActionButton;
+
+	const FClassProperty* LetterWidgetClassProperty = FindFProperty<FClassProperty>(
+		UPlayerNotebookWidget::StaticClass(),
+		TEXT("LetterWidgetClass"));
+	TestNotNull(TEXT("Notebook exposes a configurable letter reader class"),
+		LetterWidgetClassProperty);
+	if (LetterWidgetClassProperty)
+	{
+		TestEqual(TEXT("Notebook restricts readers to LetterWidgetBase"),
+			LetterWidgetClassProperty->MetaClass.Get(),
+			ULetterWidgetBase::StaticClass());
+	}
+
+	Notebook->ShowInventoryItemPreview(
+		InventoryWidgetTests::MakeKeyItem(Notebook, 1));
+	TestFalse(TEXT("Ordinary items cannot be read"), Notebook->CanReadSelectedLetter());
+	TestEqual(TEXT("Ordinary items keep the item action collapsed"),
+		ActionButton->GetVisibility(),
+		ESlateVisibility::Collapsed);
+
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>(Notebook);
+	Letter->LetterID = TEXT("Letter.Day01.Merchant");
+	Letter->Title = FText::FromString(TEXT("Merchant's Letter"));
+	Notebook->ShowInventoryItemPreview(Letter->MakeInventoryItemInfo());
+	TestTrue(TEXT("Collected letters enable the read action"),
+		Notebook->CanReadSelectedLetter());
+	TestEqual(TEXT("Collected letters reveal the item action"),
+		ActionButton->GetVisibility(),
+		ESlateVisibility::Visible);
+	TestEqual(TEXT("The letter item action uses the Chinese view label"),
+		ActionLabel->GetText().ToString(),
+		FString(TEXT("查看")));
+
+	Notebook->ClearInventoryItemPreview();
+	TestFalse(TEXT("Clearing selection disables the read action"),
+		Notebook->CanReadSelectedLetter());
+	TestEqual(TEXT("Clearing selection collapses the item action"),
+		ActionButton->GetVisibility(),
+		ESlateVisibility::Collapsed);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FInventoryLetterActionOpenTest,
+	"Dispatch.Widget.Inventory.Preview.LetterActionOpen",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FInventoryLetterActionOpenTest::RunTest(const FString& Parameters)
+{
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	UPlayerNotebookWidget* Notebook = TestWorld
+		? CreateWidget<UPlayerNotebookWidget>(
+			TestWorld,
+			UPlayerNotebookWidget::StaticClass())
+		: nullptr;
+	TestNotNull(TEXT("Test world exists"), TestWorld);
+	TestNotNull(TEXT("Notebook exists"), Notebook);
+	if (!TestWorld || !Notebook)
+	{
+		return false;
+	}
+
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>(Notebook);
+	Letter->LetterID = TEXT("Letter.Day01.Merchant");
+	Letter->Title = FText::FromString(TEXT("Merchant's Letter"));
+	Notebook->ShowInventoryItemPreview(Letter->MakeInventoryItemInfo());
+	TestFalse(TEXT("Opening fails safely before a reader class is configured"),
+		Notebook->OpenSelectedLetter());
+
+	Notebook->LetterWidgetClass = ULetterWidgetBase::StaticClass();
+	TestTrue(TEXT("A configured notebook opens the selected letter"),
+		Notebook->OpenSelectedLetter());
 	return true;
 }
 

@@ -17,6 +17,7 @@
 #include "Interface/InteractInterface.h"
 #include "Items/NoticeBoard.h"
 #include "Items/WritingDesk.h"
+#include "Quest/LetterDefinition.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Widget/PlayerHUDWidget.h"
@@ -41,12 +42,15 @@ bool NormalizeItemAmounts(
 	return true;
 }
 
-int32 CountInventoryItem(const TArray<FDispatchItemInfo>& Items, const FName ItemID)
+int32 CountInventoryItem(
+	const TArray<FDispatchItemInfo>& Items,
+	const FName ItemID,
+	const bool bConsumableOnly = false)
 {
 	int32 Count = 0;
 	for (const FDispatchItemInfo& Item : Items)
 	{
-		if (Item.ItemID == ItemID)
+		if (Item.ItemID == ItemID && (!bConsumableOnly || !IsValid(Item.LetterDefinition)))
 		{
 			Count += FMath::Max(0, Item.Count);
 		}
@@ -69,7 +73,7 @@ bool TryApplyInventoryTransaction(
 
 	for (const TPair<FName, int32>& Removal : RemovedByID)
 	{
-		if (CountInventoryItem(InOutItems, Removal.Key) < Removal.Value)
+		if (CountInventoryItem(InOutItems, Removal.Key, true) < Removal.Value)
 		{
 			return false;
 		}
@@ -80,7 +84,7 @@ bool TryApplyInventoryTransaction(
 		int32 Remaining = Removal.Value;
 		for (FDispatchItemInfo& Item : InOutItems)
 		{
-			if (Item.ItemID != Removal.Key || Remaining <= 0)
+			if (Item.ItemID != Removal.Key || IsValid(Item.LetterDefinition) || Remaining <= 0)
 			{
 				continue;
 			}
@@ -105,7 +109,7 @@ bool TryApplyInventoryTransaction(
 
 		for (FDispatchItemInfo& Item : InOutItems)
 		{
-			if (Item.ItemID != Grant.Key)
+			if (Item.ItemID != Grant.Key || IsValid(Item.LetterDefinition))
 			{
 				continue;
 			}
@@ -1032,6 +1036,50 @@ TArray<FDispatchItemInfo> APlayerCharacter::GetInventoryItems() const
 int32 APlayerCharacter::GetItemCount(const FName ItemID) const
 {
 	return ItemID.IsNone() ? 0 : CountInventoryItem(InventoryItems, ItemID);
+}
+
+bool APlayerCharacter::CollectLetter(const ULetterDefinition* Letter)
+{
+	if (!IsValid(Letter) || !Letter->IsDefinitionValid())
+	{
+		return false;
+	}
+	if (FindCollectedLetter(Letter->LetterID))
+	{
+		return true;
+	}
+	if (InventoryItems.ContainsByPredicate(
+		[Letter](const FDispatchItemInfo& Item)
+		{
+			return Item.ItemID == Letter->LetterID;
+		}))
+	{
+		return false;
+	}
+
+	InventoryItems.Add(Letter->MakeInventoryItemInfo());
+	return FindCollectedLetter(Letter->LetterID) == Letter;
+}
+
+ULetterDefinition* APlayerCharacter::FindCollectedLetter(const FName LetterID) const
+{
+	if (LetterID.IsNone())
+	{
+		return nullptr;
+	}
+	for (const FDispatchItemInfo& Item : InventoryItems)
+	{
+		if (Item.ItemID == LetterID && IsValid(Item.LetterDefinition))
+		{
+			return Item.LetterDefinition.Get();
+		}
+	}
+	return nullptr;
+}
+
+int32 APlayerCharacter::GetConsumableItemCount(const FName ItemID) const
+{
+	return ItemID.IsNone() ? 0 : CountInventoryItem(InventoryItems, ItemID, true);
 }
 
 bool APlayerCharacter::CanApplyItemTransaction(

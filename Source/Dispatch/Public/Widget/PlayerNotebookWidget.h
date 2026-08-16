@@ -8,8 +8,11 @@
 
 class ADispatchPlayerController;
 class UBackgroundBlur;
+class UButton;
 class UImage;
 class UInventorySlotWidget;
+class ULetterDefinition;
+class ULetterWidgetBase;
 class UPanelWidget;
 class UQuestListItemWidget;
 class URichTextBlock;
@@ -17,6 +20,14 @@ class UScrollBox;
 class UTextBlock;
 class UTexture2D;
 class UWrapBox;
+
+enum class EInventoryItemAction : uint8
+{
+	None,
+	View,
+	Equip,
+	Unequip
+};
 
 UCLASS()
 class DISPATCH_API UPlayerNotebookWidget : public UUserWidget
@@ -36,6 +47,12 @@ public:
 	void BuildInventoryGrid(const TArray<FDispatchItemInfo>& InventoryItems);
 	void ShowInventoryItemPreview(const FDispatchItemInfo& ItemInfo);
 	void ClearInventoryItemPreview();
+
+	UFUNCTION(BlueprintPure, Category = "Inventory|Letter")
+	bool CanReadSelectedLetter() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Letter")
+	bool OpenSelectedLetter();
 
 	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
 	void BuildQuestList(const TArray<FQuestInfo>& QuestArray);
@@ -67,6 +84,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Notebook")
 	TSubclassOf<UInventorySlotWidget> InventorySlotClass;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Letter")
+	TSubclassOf<ULetterWidgetBase> LetterWidgetClass;
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
@@ -97,6 +117,9 @@ protected:
 	TObjectPtr<UWrapBox> WrapBox_BagItems;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Notebook")
+	TObjectPtr<UPanelWidget> DetailPanel;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Notebook")
 	TObjectPtr<UImage> Image_DetailIcon;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Notebook")
@@ -105,6 +128,12 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Notebook")
 	TObjectPtr<UTextBlock> Text_DetailDescription;
 
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Action")
+	TObjectPtr<UButton> Button_ItemAction;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Action")
+	TObjectPtr<UTextBlock> Text_ItemAction;
+
 
 private:
 	UFUNCTION()
@@ -112,6 +141,9 @@ private:
 
 	void EnsureModalBackground();
 	void ResolveInventoryWidgetBindings();
+	EInventoryItemAction ResolveInventoryItemAction() const;
+	void BindInventoryItemAction();
+	void RefreshInventoryItemAction();
 	void PopulateQuestDetails(const FQuestInfo& QuestData);
 	void ApplyQuestTexture(
 		UImage* TargetImage,
@@ -120,6 +152,9 @@ private:
 		const TCHAR* FieldName) const;
 	void HandleInventorySlotSelected(UInventorySlotWidget* InventorySlot);
 	void ReleaseGeneratedInventorySlots();
+
+	UFUNCTION()
+	void HandleItemActionClicked();
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UQuestListItemWidget>> RegisteredQuestItems;
@@ -138,6 +173,14 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInventorySlotWidget> SelectedInventorySlot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ULetterDefinition> PreviewedLetterDefinition;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ULetterWidgetBase> ActiveLetterWidget;
+
+	EInventoryItemAction CurrentInventoryItemAction = EInventoryItemAction::None;
 
 	bool bModalPresentationActive = false;
 	bool bRestorePlayerHUDOnDeactivate = false;

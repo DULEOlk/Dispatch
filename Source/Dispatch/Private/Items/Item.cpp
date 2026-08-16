@@ -2,6 +2,8 @@
 
 #include "Items/Item.h"
 
+#include "Quest/LetterDefinition.h"
+
 #include "Characters/PlayerCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
@@ -65,6 +67,11 @@ void AItem::BreakDispatchItemInfo(const FDispatchItemInfo& InItemInfo, FName& It
 	Icon = InItemInfo.Icon;
 	Count = InItemInfo.Count;
 	MaxStack = InItemInfo.MaxStack;
+}
+
+ULetterDefinition* AItem::GetLetterDefinitionFromItemInfo(const FDispatchItemInfo& InItemInfo)
+{
+	return IsValid(InItemInfo.LetterDefinition) ? InItemInfo.LetterDefinition.Get() : nullptr;
 }
 
 void AItem::OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)

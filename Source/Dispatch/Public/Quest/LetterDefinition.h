@@ -2,7 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Items/Item.h"
 #include "LetterDefinition.generated.h"
+
+class UTexture2D;
 
 USTRUCT(BlueprintType)
 struct DISPATCH_API FLetterContentSegment
@@ -40,9 +43,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Letter")
 	FText Sender;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Letter|Inventory")
+	TObjectPtr<UTexture2D> InventoryIcon = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Letter|Inventory", meta = (MultiLine = "true"))
+	FText InventorySummary;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Letter")
 	TArray<FLetterContentSegment> ContentSegments;
 
 	UFUNCTION(BlueprintPure, Category = "Letter|Clue")
 	bool FindClueSegment(FName ClueID, FLetterContentSegment& OutSegment) const;
+
+	UFUNCTION(BlueprintPure, Category = "Letter")
+	bool IsDefinitionValid() const;
+
+	UFUNCTION(BlueprintPure, Category = "Letter|Inventory")
+	FDispatchItemInfo MakeInventoryItemInfo() const;
 };

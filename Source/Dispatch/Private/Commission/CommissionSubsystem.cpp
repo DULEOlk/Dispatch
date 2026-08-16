@@ -328,7 +328,7 @@ bool UCommissionSubsystem::GetAvailablePreparations(
 			TMap<FName, int32> ItemEntryIndices;
 			for (const FDispatchItemInfo& Item : Player->GetInventoryItems())
 			{
-				if (Item.ItemID.IsNone() || Item.Count <= 0)
+				if (Item.ItemID.IsNone() || Item.Count <= 0 || Item.LetterDefinition != nullptr)
 				{
 					continue;
 				}
@@ -724,7 +724,7 @@ bool UCommissionSubsystem::IsPreparationAvailable(
 	if (Preparation.Type == ECommissionPreparationType::Item)
 	{
 		const APlayerCharacter* Player = ResolvePlayer();
-		if (!Player || Player->GetItemCount(Preparation.ContentID) <= 0)
+		if (!Player || Player->GetConsumableItemCount(Preparation.ContentID) <= 0)
 		{
 			OutDetail = FString::Printf(TEXT("Item preparation '%s' is not available."), *Preparation.ContentID.ToString());
 			return false;

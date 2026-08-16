@@ -4,6 +4,7 @@
 #include "Story/StoryDirector.h"
 #include "Story/Flow/StoryStateTreeNodes.h"
 #include "Story/Flow/StoryFlowBlueprintLibrary.h"
+#include "Quest/LetterDefinition.h"
 #include "Story/PrisonArrival/PrisonArrivalSequenceActor.h"
 #include "Components/StateTreeComponent.h"
 #include "UObject/UnrealType.h"
@@ -39,9 +40,17 @@ bool FStoryFlowStateTreeApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Play-sound task is available"), FStoryStateTreePlaySoundTask::StaticStruct());
 	TestNotNull(TEXT("Actor-visibility task is available"), FStoryStateTreeSetActorEnabledTask::StaticStruct());
 	TestNotNull(TEXT("Deliver-letter task is available"), FStoryStateTreeDeliverLetterTask::StaticStruct());
-	const FNameProperty* LetterIDProperty = FindFProperty<FNameProperty>(
-		FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("LetterID"));
-	TestNotNull(TEXT("Deliver-letter task exposes LetterID"), LetterIDProperty);
+	TestNull(TEXT("Deliver-letter task has one definition input"),
+		FindFProperty<FNameProperty>(
+			FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("LetterID")));
+	const FObjectPropertyBase* LetterProperty = FindFProperty<FObjectPropertyBase>(
+		FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("Letter"));
+	TestNotNull(TEXT("Deliver-letter task exposes a direct letter asset"), LetterProperty);
+	if (LetterProperty)
+	{
+		TestEqual(TEXT("Deliver-letter task accepts letter definitions"),
+			LetterProperty->PropertyClass.Get(), ULetterDefinition::StaticClass());
+	}
 	TestNotNull(TEXT("Set-notice-quest task is available"), FStoryStateTreeSetNoticeQuestTask::StaticStruct());
 	TestNotNull(TEXT("Set-notice-quest task exposes slot index"),
 		FindFProperty<FIntProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("SlotIndex")));

@@ -2,11 +2,14 @@
 
 #include "Misc/AutomationTest.h"
 
+#include "Characters/PlayerCharacter.h"
 #include "Interface/InteractInterface.h"
 #include "Items/Item.h"
 #include "Items/Mailbox.h"
+#include "Misc/PackageName.h"
 #include "NiagaraComponent.h"
-#include "Engine/DataTable.h"
+#include "Quest/LetterDefinition.h"
+#include "Widget/LetterWidgetBase.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMailboxDefaultsTest, "Dispatch.Items.Mailbox.Defaults", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -28,35 +31,43 @@ bool FMailboxDefaultsTest::RunTest(const FString& Parameters)
 	if (HasLetterProperty)
 	{
 		TestTrue(TEXT("bHasLetter is blueprint visible"), HasLetterProperty->HasAnyPropertyFlags(CPF_BlueprintVisible));
+		TestTrue(TEXT("bHasLetter is read-only outside definition delivery"),
+			HasLetterProperty->HasAnyPropertyFlags(CPF_BlueprintReadOnly));
 		TestFalse(TEXT("Mailbox starts empty"), HasLetterProperty->GetPropertyValue_InContainer(MailboxDefaults));
 	}
 
-	const FStructProperty* LetterItemInfoProperty = FindFProperty<FStructProperty>(AMailbox::StaticClass(), TEXT("LetterItemInfo"));
-	TestNotNull(TEXT("Mailbox exposes LetterItemInfo"), LetterItemInfoProperty);
-	if (LetterItemInfoProperty)
-	{
-		TestEqual(TEXT("LetterItemInfo uses dispatch item info"), LetterItemInfoProperty->Struct.Get(), FDispatchItemInfo::StaticStruct());
-		TestTrue(TEXT("LetterItemInfo is blueprint visible"), LetterItemInfoProperty->HasAnyPropertyFlags(CPF_BlueprintVisible));
-	}
-
-	TestTrue(TEXT("Letter DataTable rows derive from the table row base type"),
-		FMailboxLetterRow::StaticStruct()->IsChildOf(FTableRowBase::StaticStruct()));
-	TestNotNull(TEXT("Mailbox exposes a letter DataTable"),
+	TestNull(TEXT("Mailbox exposes no duplicate item payload"),
+		FindFProperty<FStructProperty>(AMailbox::StaticClass(), TEXT("LetterItemInfo")));
+	TestNull(TEXT("Legacy letter row schema is removed"),
+		FindObject<UScriptStruct>(nullptr, TEXT("/Script/Dispatch.MailboxLetterRow")));
+	TestNull(TEXT("Mailbox exposes no letter DataTable"),
 		FindFProperty<FObjectPropertyBase>(AMailbox::StaticClass(), TEXT("LetterDataTable")));
-	UFunction* DeliverLetterFunction = AMailbox::StaticClass()->FindFunctionByName(TEXT("DeliverLetterByID"));
-	TestNotNull(TEXT("Mailbox exposes DeliverLetterByID"), DeliverLetterFunction);
-	if (DeliverLetterFunction)
+	TestNull(TEXT("Mailbox exposes no row-ID delivery function"),
+		AMailbox::StaticClass()->FindFunctionByName(TEXT("DeliverLetterByID")));
+	TestNotNull(TEXT("Mailbox stores a direct letter definition"),
+		FindFProperty<FObjectPropertyBase>(AMailbox::StaticClass(), TEXT("CurrentLetter")));
+	const FClassProperty* LetterWidgetClassProperty = FindFProperty<FClassProperty>(
+		AMailbox::StaticClass(), TEXT("LetterWidgetClass"));
+	TestNotNull(TEXT("Mailbox exposes a configurable letter widget class"), LetterWidgetClassProperty);
+	if (LetterWidgetClassProperty)
 	{
-		TestTrue(TEXT("DeliverLetterByID is blueprint callable"),
-			DeliverLetterFunction->HasAnyFunctionFlags(FUNC_BlueprintCallable));
+		TestEqual(TEXT("Mailbox restricts letter widgets to the C++ base class"),
+			LetterWidgetClassProperty->MetaClass.Get(), ULetterWidgetBase::StaticClass());
+	}
+	TestNotNull(TEXT("Mailbox exposes direct letter delivery"),
+		AMailbox::StaticClass()->FindFunctionByName(TEXT("DeliverLetter")));
+	TestNotNull(TEXT("Mailbox exposes read completion"),
+		AMailbox::StaticClass()->FindFunctionByName(TEXT("CompleteLetterReading")));
+	UFunction* OnLetterOpenedFunction = AMailbox::StaticClass()->FindFunctionByName(TEXT("OnLetterOpened"));
+	TestNotNull(TEXT("Mailbox exposes the direct-letter Blueprint event"), OnLetterOpenedFunction);
+	if (OnLetterOpenedFunction)
+	{
+		TestTrue(TEXT("Direct-letter presentation is a Blueprint event"),
+			OnLetterOpenedFunction->HasAnyFunctionFlags(FUNC_BlueprintEvent));
 	}
 
-	UFunction* SetHasLetterFunction = AMailbox::StaticClass()->FindFunctionByName(TEXT("SetHasLetter"));
-	TestNotNull(TEXT("Mailbox exposes SetHasLetter"), SetHasLetterFunction);
-	if (SetHasLetterFunction)
-	{
-		TestTrue(TEXT("SetHasLetter is blueprint callable"), SetHasLetterFunction->HasAnyFunctionFlags(FUNC_BlueprintCallable));
-	}
+	TestNull(TEXT("Blueprint cannot create an occupied mailbox without a definition"),
+		AMailbox::StaticClass()->FindFunctionByName(TEXT("SetHasLetter")));
 
 	UFunction* RefreshMailboxStateFunction = AMailbox::StaticClass()->FindFunctionByName(TEXT("RefreshMailboxState"));
 	TestNotNull(TEXT("Mailbox exposes RefreshMailboxState"), RefreshMailboxStateFunction);
@@ -65,13 +76,8 @@ bool FMailboxDefaultsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("RefreshMailboxState is blueprint callable"), RefreshMailboxStateFunction->HasAnyFunctionFlags(FUNC_BlueprintCallable));
 	}
 
-	UFunction* OnLetterTakenFunction = AMailbox::StaticClass()->FindFunctionByName(TEXT("OnLetterTaken"));
-	TestNotNull(TEXT("Mailbox exposes OnLetterTaken"), OnLetterTakenFunction);
-	if (OnLetterTakenFunction)
-	{
-		TestTrue(TEXT("OnLetterTaken is a blueprint event"), OnLetterTakenFunction->HasAnyFunctionFlags(FUNC_BlueprintEvent));
-		TestTrue(TEXT("OnLetterTaken is implementable in blueprint"), OnLetterTakenFunction->HasAnyFunctionFlags(FUNC_Event));
-	}
+	TestNull(TEXT("Mailbox exposes no legacy item-taken event"),
+		AMailbox::StaticClass()->FindFunctionByName(TEXT("OnLetterTaken")));
 
 	UFunction* OnMailboxEmptyFunction = AMailbox::StaticClass()->FindFunctionByName(TEXT("OnMailboxEmpty"));
 	TestNotNull(TEXT("Mailbox exposes OnMailboxEmpty"), OnMailboxEmptyFunction);
@@ -84,38 +90,77 @@ bool FMailboxDefaultsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMailboxLetterDeliveryTest, "Dispatch.Items.Mailbox.LetterDelivery", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMailboxLegacyAssetRemovalTest, "Dispatch.Items.Mailbox.LegacyAssetRemoval", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FMailboxLetterDeliveryTest::RunTest(const FString& Parameters)
+bool FMailboxLegacyAssetRemovalTest::RunTest(const FString& Parameters)
 {
-	AMailbox* TestMailbox = NewObject<AMailbox>();
-	UDataTable* LetterTable = NewObject<UDataTable>();
-	LetterTable->RowStruct = FMailboxLetterRow::StaticStruct();
+	TestFalse(TEXT("Legacy DT_Letters asset is removed"),
+		FPackageName::DoesPackageExist(TEXT("/Game/BluePrints/DataTable/DT_Letters")));
+	return true;
+}
 
-	FMailboxLetterRow IntroRow;
-	IntroRow.ItemInfo.ItemID = TEXT("Wrong_Internal_ID");
-	IntroRow.ItemInfo.ItemName = FText::FromString(TEXT("Intro Letter"));
-	IntroRow.ItemInfo.Description = FText::FromString(TEXT("Open the mailbox."));
-	LetterTable->AddRow(TEXT("Letter_Day01_Intro"), IntroRow);
-	TestMailbox->LetterDataTable = LetterTable;
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMailboxBlueprintPresentationBindingTest,
+	"Dispatch.Items.Mailbox.BlueprintPresentationBinding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-	TestTrue(TEXT("A valid row can be delivered"), TestMailbox->DeliverLetterByID(TEXT("Letter_Day01_Intro")));
-	TestTrue(TEXT("Delivering a row marks the mailbox as occupied"), TestMailbox->bHasLetter);
-	TestEqual(TEXT("Row name becomes the canonical inventory item ID"),
-		TestMailbox->LetterItemInfo.ItemID, FName(TEXT("Letter_Day01_Intro")));
-	TestEqual(TEXT("Full item payload is copied for UI and inventory"),
-		TestMailbox->LetterItemInfo.Description.ToString(), FString(TEXT("Open the mailbox.")));
+bool FMailboxBlueprintPresentationBindingTest::RunTest(const FString& Parameters)
+{
+	const UClass* MailboxBlueprintClass = LoadClass<AMailbox>(
+		nullptr, TEXT("/Game/BluePrints/Items/Mailbox/BP_Mailbox.BP_Mailbox_C"));
+	const UClass* LetterWidgetBlueprintClass = LoadClass<ULetterWidgetBase>(
+		nullptr, TEXT("/Game/BluePrints/Widget/WBP_LetterUI.WBP_LetterUI_C"));
 
-	const FDispatchItemInfo DeliveredLetter = TestMailbox->LetterItemInfo;
-	AddExpectedError(TEXT("Mailbox delivery failed: row 'Missing_Letter'"),
-		EAutomationExpectedErrorFlags::Contains, 1);
-	TestFalse(TEXT("A missing row is rejected"), TestMailbox->DeliverLetterByID(TEXT("Missing_Letter")));
-	TestEqual(TEXT("Failed delivery preserves the active letter ID"),
-		TestMailbox->LetterItemInfo.ItemID, DeliveredLetter.ItemID);
-	TestEqual(TEXT("Failed delivery preserves the active letter text"),
-		TestMailbox->LetterItemInfo.Description.ToString(), DeliveredLetter.Description.ToString());
-	TestTrue(TEXT("Failed delivery does not empty the mailbox"), TestMailbox->bHasLetter);
+	TestNotNull(TEXT("BP_Mailbox can be loaded"), MailboxBlueprintClass);
+	TestNotNull(TEXT("WBP_LetterUI derives from the C++ letter widget base"), LetterWidgetBlueprintClass);
+	if (!MailboxBlueprintClass || !LetterWidgetBlueprintClass)
+	{
+		return false;
+	}
 
+	const AMailbox* MailboxDefaults = Cast<AMailbox>(MailboxBlueprintClass->GetDefaultObject());
+	TestNotNull(TEXT("BP_Mailbox has valid class defaults"), MailboxDefaults);
+	if (MailboxDefaults)
+	{
+		TestTrue(TEXT("BP_Mailbox opens the project letter UI"),
+			MailboxDefaults->LetterWidgetClass.Get() == LetterWidgetBlueprintClass);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMailboxLetterDefinitionDeliveryTest,
+	"Dispatch.Items.Mailbox.LetterDefinitionDelivery",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMailboxLetterDefinitionDeliveryTest::RunTest(const FString& Parameters)
+{
+	AMailbox* Mailbox = NewObject<AMailbox>();
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>();
+	TestFalse(TEXT("An invalid definition cannot be delivered"), Mailbox->DeliverLetter(Letter));
+	TestFalse(TEXT("Rejected direct delivery keeps the mailbox empty"), Mailbox->bHasLetter);
+	TestNull(TEXT("Rejected direct delivery stores no definition"), Mailbox->CurrentLetter);
+
+	Letter->LetterID = TEXT("Letter.Day01.Merchant");
+	Letter->Title = FText::FromString(TEXT("Merchant's Letter"));
+	TestTrue(TEXT("A valid definition can be delivered"), Mailbox->DeliverLetter(Letter));
+	TestTrue(TEXT("Direct delivery marks the mailbox occupied"), Mailbox->bHasLetter);
+	TestEqual(TEXT("Direct delivery stores the source definition"), Mailbox->CurrentLetter.Get(), Letter);
+
+	ULetterDefinition* InvalidReplacement = NewObject<ULetterDefinition>();
+	TestFalse(TEXT("An invalid replacement is rejected"), Mailbox->DeliverLetter(InvalidReplacement));
+	TestEqual(TEXT("Rejected replacement preserves the active definition"),
+		Mailbox->CurrentLetter.Get(), Letter);
+
+	APlayerCharacter* Player = NewObject<APlayerCharacter>();
+	TestTrue(TEXT("Closing the letter completes reading"), Mailbox->CompleteLetterReading(Player));
+	TestEqual(TEXT("Read completion collects the definition"),
+		Player->FindCollectedLetter(Letter->LetterID), Letter);
+	TestFalse(TEXT("Read completion empties the mailbox"), Mailbox->bHasLetter);
+	TestNull(TEXT("Read completion clears the active definition"), Mailbox->CurrentLetter);
+	TestFalse(TEXT("Reading cannot complete twice"), Mailbox->CompleteLetterReading(Player));
+	TestEqual(TEXT("Repeated completion creates no duplicate"), Player->GetInventoryItems().Num(), 1);
 	return true;
 }
 
@@ -146,14 +191,20 @@ bool FMailboxInteractStateTest::RunTest(const FString& Parameters)
 	TestMailbox->RefreshMailboxState();
 	TestFalse(TEXT("Empty mailbox hides letter niagara"), TestMailbox->LetterNiagara->IsVisible());
 
-	TestMailbox->SetHasLetter(true);
-	TestTrue(TEXT("Mailbox stores new letter state"), HasLetterProperty->GetPropertyValue_InContainer(TestMailbox));
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>();
+	Letter->LetterID = TEXT("Letter.Test.Interaction");
+	Letter->Title = FText::FromString(TEXT("Interaction Test"));
+	TestTrue(TEXT("Definition delivery occupies the mailbox"), TestMailbox->DeliverLetter(Letter));
+	TestTrue(TEXT("Mailbox stores delivered-letter state"), HasLetterProperty->GetPropertyValue_InContainer(TestMailbox));
 	TestTrue(TEXT("Mailbox shows letter niagara when a letter arrives"), TestMailbox->LetterNiagara->IsVisible());
 	TestEqual(TEXT("Mailbox prompts to open while it has a letter"), TestMailbox->GetInteractText_Implementation().ToString(), FString(TEXT("E \u6253\u5F00\u90AE\u7BB1")));
 
 	TestMailbox->Interact(nullptr);
-	TestFalse(TEXT("Taking a letter empties the mailbox"), HasLetterProperty->GetPropertyValue_InContainer(TestMailbox));
-	TestFalse(TEXT("Taking a letter hides letter niagara"), TestMailbox->LetterNiagara->IsVisible());
+	TestTrue(TEXT("Opening does not consume a definition before reading completes"), HasLetterProperty->GetPropertyValue_InContainer(TestMailbox));
+	APlayerCharacter* Player = NewObject<APlayerCharacter>();
+	TestTrue(TEXT("Completing reading consumes the delivered definition"), TestMailbox->CompleteLetterReading(Player));
+	TestFalse(TEXT("Reading completion empties the mailbox"), HasLetterProperty->GetPropertyValue_InContainer(TestMailbox));
+	TestFalse(TEXT("Reading completion hides letter niagara"), TestMailbox->LetterNiagara->IsVisible());
 	TestEqual(TEXT("Mailbox prompts as empty after the letter is taken"), TestMailbox->GetInteractText_Implementation().ToString(), FString(TEXT("E \u65E0\u90AE\u4EF6")));
 
 	TestMailbox->Interact(nullptr);

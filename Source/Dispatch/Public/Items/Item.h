@@ -12,6 +12,7 @@ class UPrimitiveComponent;
 class USceneComponent;
 class UStaticMeshComponent;
 class UTexture2D;
+class ULetterDefinition;
 struct FHitResult;
 
 USTRUCT(BlueprintType, meta = (DisplayName = "DispatchItemInfo", HasNativeBreak = "/Script/Dispatch.Item.BreakDispatchItemInfo"))
@@ -36,6 +37,10 @@ struct FDispatchItemInfo
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item")
 	int32 MaxStack = 99;
+
+	/** Optional source content for a collected letter. Null for ordinary material items. */
+	UPROPERTY(BlueprintReadOnly, Category = "Item|Letter")
+	TObjectPtr<ULetterDefinition> LetterDefinition = nullptr;
 };
 
 UCLASS(Blueprintable)
@@ -68,6 +73,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Item", meta = (DisplayName = "Break DispatchItemInfo", NativeBreakFunc))
 	static void BreakDispatchItemInfo(const FDispatchItemInfo& InItemInfo, FName& ItemID, FText& ItemName, FText& Description, UTexture2D*& Icon, int32& Count, int32& MaxStack);
+
+	UFUNCTION(BlueprintPure, Category = "Item|Letter")
+	static ULetterDefinition* GetLetterDefinitionFromItemInfo(const FDispatchItemInfo& InItemInfo);
 
 	UFUNCTION()
 	void OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);

@@ -14,6 +14,7 @@
 #include "Quest/DialogueSubsystem.h"
 #include "NPC/NPCSceneSubsystem.h"
 #include "Quest/QuestSubsystem.h"
+#include "Quest/LetterDefinition.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
 #include "Story/Flow/StoryObjectiveDefinition.h"
@@ -439,15 +440,21 @@ EStateTreeRunStatus FStoryStateTreeDeliverLetterTask::EnterState(
 	AMailbox* Mailbox = Director
 		? Cast<AMailbox>(UGameplayStatics::GetActorOfClass(Director, AMailbox::StaticClass()))
 		: nullptr;
-	if (!Mailbox || Data.LetterID.IsNone())
+	if (!Mailbox)
 	{
 		UE_LOG(LogStoryStateTreeNodes, Warning,
-			TEXT("DeliverLetter task failed: Mailbox=%s LetterID=%s"),
-			*GetNameSafe(Mailbox), *Data.LetterID.ToString());
+			TEXT("DeliverLetter task failed: no Mailbox found."));
 		return EStateTreeRunStatus::Failed;
 	}
 
-	return Mailbox->DeliverLetterByID(Data.LetterID)
+	if (!IsValid(Data.Letter))
+	{
+		UE_LOG(LogStoryStateTreeNodes, Warning,
+			TEXT("DeliverLetter task failed: no Letter definition is configured."));
+		return EStateTreeRunStatus::Failed;
+	}
+
+	return Mailbox->DeliverLetter(Data.Letter)
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
 }

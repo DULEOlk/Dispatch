@@ -13,6 +13,7 @@
 #include "Quest/ClueSubsystem.h"
 #include "Quest/DialogueSubsystem.h"
 #include "Quest/DispatchDialogueTypes.h"
+#include "Quest/LetterDefinition.h"
 #include "Quest/QuestContentSubsystem.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryDirector.h"
@@ -227,6 +228,22 @@ bool FCommissionSubsystemDefinitionDraftTest::RunTest(const FString& Parameters)
 			return Entry.Preparation == Prep(ECommissionPreparationType::Item, TEXT("Item.Rope"));
 		});
 	TestEqual(TEXT("Preparation entry aggregates stack counts"), RopeView ? RopeView->AvailableCount : 0, 3);
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>();
+	Letter->LetterID = TEXT("Letter.Day01.Merchant");
+	Letter->Title = FText::FromString(TEXT("Merchant's Letter"));
+	TestTrue(TEXT("Fixture player collects a letter"), Fixture.Player->CollectLetter(Letter));
+	AvailablePreparations.Reset();
+	TestTrue(TEXT("Subsystem refreshes available preparations"),
+		Fixture.Commissions->GetAvailablePreparations(AvailablePreparations));
+	TestFalse(TEXT("Collected letters are excluded from commission materials"),
+		AvailablePreparations.ContainsByPredicate(
+			[](const FCommissionPreparationViewData& Entry)
+			{
+				return Entry.Preparation == Prep(ECommissionPreparationType::Item, TEXT("Letter.Day01.Merchant"));
+			}));
+	TestFalse(TEXT("A collected letter cannot fill a commission item slot"),
+		Fixture.Commissions->SetPreparationSlot(
+			2, Prep(ECommissionPreparationType::Item, TEXT("Letter.Day01.Merchant"))));
 	TestTrue(TEXT("Available preparations include collected evidence"), AvailablePreparations.ContainsByPredicate(
 		[](const FCommissionPreparationViewData& Entry)
 		{

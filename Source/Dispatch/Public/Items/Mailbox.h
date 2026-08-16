@@ -4,9 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
-#include "Engine/DataTable.h"
 #include "Interface/InteractInterface.h"
-#include "Items/Item.h"
 #include "Story/State/StoryStateTypes.h"
 #include "Mailbox.generated.h"
 
@@ -16,16 +14,9 @@ class UNiagaraComponent;
 class UPrimitiveComponent;
 class UStoryNavigationTargetComponent;
 class UStaticMeshComponent;
+class ULetterDefinition;
+class ULetterWidgetBase;
 struct FHitResult;
-
-USTRUCT(BlueprintType)
-struct DISPATCH_API FMailboxLetterRow : public FTableRowBase
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Letter")
-	FDispatchItemInfo ItemInfo;
-};
 
 UCLASS(Blueprintable)
 class DISPATCH_API AMailbox : public AActor, public IInteractInterface
@@ -47,15 +38,16 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mailbox|Story")
 	TObjectPtr<UStoryNavigationTargetComponent> StoryNavigationTarget;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mailbox|Letter")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mailbox|Letter")
 	bool bHasLetter = false;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mailbox|Letter")
-	FDispatchItemInfo LetterItemInfo;
+	/** Direct letter content used by new Story: Deliver Letter nodes. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mailbox|Letter")
+	TObjectPtr<ULetterDefinition> CurrentLetter = nullptr;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mailbox|Letter Data",
-		meta = (RequiredAssetDataTags = "RowStructure=/Script/Dispatch.MailboxLetterRow"))
-	TObjectPtr<UDataTable> LetterDataTable = nullptr;
+	/** Widget Blueprint used to present directly delivered letter definitions. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Mailbox|Letter UI")
+	TSubclassOf<ULetterWidgetBase> LetterWidgetClass;
 
 	virtual FText GetInteractText_Implementation() const override;
 
@@ -63,13 +55,14 @@ public:
 	virtual void Interact(AActor* Interactor) override;
 
 	UFUNCTION(BlueprintCallable, Category = "Mailbox|Letter")
-	void SetHasLetter(bool bNewHasLetter);
-
-	UFUNCTION(BlueprintCallable, Category = "Mailbox|Letter")
 	void RefreshMailboxState();
 
 	UFUNCTION(BlueprintCallable, Category = "Mailbox|Letter")
-	bool DeliverLetterByID(FName LetterID);
+	bool DeliverLetter(ULetterDefinition* Letter);
+
+	/** Called by the letter UI when the player closes a directly delivered letter. */
+	UFUNCTION(BlueprintCallable, Category = "Mailbox|Letter")
+	bool CompleteLetterReading(APlayerCharacter* Reader);
 
 	/** Builds the generic signal used for every opened letter. */
 	static FStorySignal BuildLetterOpenedSignal(FName LetterID);
@@ -87,9 +80,14 @@ protected:
 	void OnInteractionBoxEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
 	bool IsInteractorInRange(const APlayerCharacter* PlayerCharacter) const;
+	bool TryOpenLetterWidget(APlayerCharacter* Reader);
+	void SetHasLetter(bool bNewHasLetter);
+
+	UPROPERTY(Transient)
+	TObjectPtr<ULetterWidgetBase> ActiveLetterWidget = nullptr;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Mailbox|Letter")
-	void OnLetterTaken(AActor* Interactor, const FDispatchItemInfo& TakenLetterItemInfo);
+	void OnLetterOpened(AActor* Interactor, ULetterDefinition* Letter);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Mailbox|Letter")
 	void OnMailboxEmpty(AActor* Interactor);

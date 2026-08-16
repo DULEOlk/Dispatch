@@ -5,6 +5,7 @@
 #include "Characters/PlayerCharacter.h"
 #include "Commission/CommissionTypes.h"
 #include "Items/Item.h"
+#include "Quest/LetterDefinition.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerInventoryAddItemTest, "Dispatch.Inventory.AddItem", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -83,6 +84,58 @@ bool FPlayerInventoryAddItemTest::RunTest(const FString& Parameters)
 	InvalidAmount.Count = 0;
 	TestFalse(TEXT("Zero item amount is invalid"), TestPlayer->ApplyItemTransaction({InvalidAmount}, {}));
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerInventoryLetterCollectionTest,
+	"Dispatch.Inventory.LetterCollection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerInventoryLetterCollectionTest::RunTest(const FString& Parameters)
+{
+	APlayerCharacter* Player = NewObject<APlayerCharacter>();
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>();
+	TestFalse(TEXT("An invalid definition cannot be collected"), Player->CollectLetter(Letter));
+
+	Letter->LetterID = TEXT("Letter.Day01.Merchant");
+	Letter->Title = FText::FromString(TEXT("Merchant's Letter"));
+	TestTrue(TEXT("A valid letter can be collected"), Player->CollectLetter(Letter));
+	TestEqual(TEXT("Collecting creates one inventory entry"), Player->GetInventoryItems().Num(), 1);
+	TestEqual(TEXT("Collected letters can be resolved by ID"),
+		Player->FindCollectedLetter(Letter->LetterID), Letter);
+	TestEqual(TEXT("The general inventory count includes a collected letter"),
+		Player->GetItemCount(Letter->LetterID), 1);
+	TestEqual(TEXT("Collected letters are not consumable materials"),
+		Player->GetConsumableItemCount(Letter->LetterID), 0);
+
+	TestTrue(TEXT("Collecting the same letter again is idempotent"), Player->CollectLetter(Letter));
+	TestEqual(TEXT("Duplicate collection creates no second entry"), Player->GetInventoryItems().Num(), 1);
+	TestEqual(TEXT("Duplicate collection does not increase count"),
+		Player->GetItemCount(Letter->LetterID), 1);
+
+	FCommissionItemAmount RemoveLetter;
+	RemoveLetter.ItemID = Letter->LetterID;
+	RemoveLetter.Count = 1;
+	TestFalse(TEXT("A letter cannot pass consumable transaction preflight"),
+		Player->CanApplyItemTransaction({RemoveLetter}, {}));
+	TestFalse(TEXT("A letter cannot be removed by a consumable transaction"),
+		Player->ApplyItemTransaction({RemoveLetter}, {}));
+	TestEqual(TEXT("A rejected transaction preserves the collected letter"),
+		Player->FindCollectedLetter(Letter->LetterID), Letter);
+
+	APlayerCharacter* CollisionPlayer = NewObject<APlayerCharacter>();
+	FDispatchItemInfo CollidingMaterial;
+	CollidingMaterial.ItemID = Letter->LetterID;
+	CollidingMaterial.ItemName = FText::FromString(TEXT("Misconfigured material"));
+	CollidingMaterial.Count = 1;
+	CollisionPlayer->AddItem(CollidingMaterial);
+	TestFalse(TEXT("A material ID collision rejects letter collection"),
+		CollisionPlayer->CollectLetter(Letter));
+	TestEqual(TEXT("Rejected collision preserves the material count"),
+		CollisionPlayer->GetItemCount(Letter->LetterID), 1);
+	TestNull(TEXT("Rejected collision creates no collected-letter reference"),
+		CollisionPlayer->FindCollectedLetter(Letter->LetterID));
 	return true;
 }
 

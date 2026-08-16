@@ -2,6 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 
+#include "Quest/LetterDefinition.h"
 #include "Story/Flow/StoryStateTreeNodes.h"
 #include "UObject/UnrealType.h"
 
@@ -20,6 +21,17 @@ bool FStoryDeliverLetterResponsibilityTest::RunTest(const FString& Parameters)
 			FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("TargetID")));
 	TestFalse(TEXT("Deliver letter completes immediately without ticking"),
 		FStoryStateTreeDeliverLetterTask().bShouldCallTick);
+	const FObjectPropertyBase* LetterProperty = FindFProperty<FObjectPropertyBase>(
+		FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("Letter"));
+	TestNotNull(TEXT("Deliver letter accepts a definition asset"), LetterProperty);
+	if (LetterProperty)
+	{
+		TestEqual(TEXT("Deliver letter uses ULetterDefinition assets"),
+			LetterProperty->PropertyClass.Get(), ULetterDefinition::StaticClass());
+	}
+	TestNull(TEXT("Deliver letter exposes no competing row ID input"),
+		FindFProperty<FNameProperty>(
+			FStoryStateTreeDeliverLetterTaskInstanceData::StaticStruct(), TEXT("LetterID")));
 	return true;
 }
 

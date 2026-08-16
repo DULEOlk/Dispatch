@@ -15,6 +15,7 @@ class UUserWidget;
 class UPlayerHUDWidget;
 class UInputAction;
 class UInputMappingContext;
+class ULetterDefinition;
 struct FInputActionValue;
 
 UCLASS()
@@ -244,6 +245,15 @@ public:
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
 	int32 GetItemCount(FName ItemID) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Letter")
+	bool CollectLetter(const ULetterDefinition* Letter);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory|Letter")
+	ULetterDefinition* FindCollectedLetter(FName LetterID) const;
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
+	int32 GetConsumableItemCount(FName ItemID) const;
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
 	bool CanApplyItemTransaction(

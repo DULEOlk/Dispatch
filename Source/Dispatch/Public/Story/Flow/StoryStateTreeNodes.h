@@ -11,6 +11,7 @@
 
 class AActor;
 class USoundBase;
+class ULetterDefinition;
 class UStoryObjectiveDefinition;
 
 UENUM(BlueprintType)
@@ -394,7 +395,7 @@ struct DISPATCH_API FStoryStateTreeDeliverLetterTaskInstanceData
 	GENERATED_BODY()
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
-	FName LetterID = NAME_None;
+	TObjectPtr<ULetterDefinition> Letter = nullptr;
 };
 
 USTRUCT(DisplayName = "Story: Deliver Letter")

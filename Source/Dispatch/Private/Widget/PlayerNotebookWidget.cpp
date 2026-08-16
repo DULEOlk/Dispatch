@@ -4,6 +4,7 @@
 #include "Characters/PlayerCharacter.h"
 #include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
@@ -17,13 +18,16 @@
 #include "Components/WrapBoxSlot.h"
 #include "Controller/DispatchPlayerController.h"
 #include "Engine/Texture2D.h"
+#include "Quest/LetterDefinition.h"
 #include "Widget/QuestListItemWidget.h"
 #include "Widget/InventorySlotWidget.h"
+#include "Widget/LetterWidgetBase.h"
 
 void UPlayerNotebookWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	ResolveInventoryWidgetBindings();
+	BindInventoryItemAction();
 	ClearQuestSelection();
 	ClearInventoryItemPreview();
 }
@@ -40,6 +44,11 @@ void UPlayerNotebookWidget::ResolveInventoryWidgetBindings()
 		WrapBox_BagItems = Cast<UWrapBox>(
 			WidgetTree->FindWidget(TEXT("WrapBox_BagItems")));
 	}
+	if (!DetailPanel)
+	{
+		DetailPanel = Cast<UPanelWidget>(
+			WidgetTree->FindWidget(TEXT("DetailPanel")));
+	}
 	if (!Image_DetailIcon)
 	{
 		Image_DetailIcon = Cast<UImage>(
@@ -55,17 +64,53 @@ void UPlayerNotebookWidget::ResolveInventoryWidgetBindings()
 		Text_DetailDescription = Cast<UTextBlock>(
 			WidgetTree->FindWidget(TEXT("Text_DetailDescription")));
 	}
+	if (!Button_ItemAction)
+	{
+		Button_ItemAction = Cast<UButton>(
+			WidgetTree->FindWidget(TEXT("Button_ItemAction")));
+	}
+	if (!Text_ItemAction)
+	{
+		Text_ItemAction = Cast<UTextBlock>(
+			WidgetTree->FindWidget(TEXT("Text_ItemAction")));
+	}
+	if (!Text_ItemAction && Button_ItemAction)
+	{
+		Text_ItemAction = Cast<UTextBlock>(Button_ItemAction->GetContent());
+	}
+}
+
+void UPlayerNotebookWidget::BindInventoryItemAction()
+{
+	ResolveInventoryWidgetBindings();
+	if (Button_ItemAction)
+	{
+		Button_ItemAction->OnClicked.RemoveDynamic(
+			this,
+			&ThisClass::HandleItemActionClicked);
+		Button_ItemAction->OnClicked.AddDynamic(
+			this,
+			&ThisClass::HandleItemActionClicked);
+	}
+	RefreshInventoryItemAction();
 }
 
 void UPlayerNotebookWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	BindInventoryItemAction();
 	RebuildInventoryGrid();
 	ActivateModalPresentation(Cast<ADispatchPlayerController>(GetOwningPlayer()));
 }
 
 void UPlayerNotebookWidget::NativeDestruct()
 {
+	if (Button_ItemAction)
+	{
+		Button_ItemAction->OnClicked.RemoveDynamic(
+			this,
+			&ThisClass::HandleItemActionClicked);
+	}
 	ReleaseGeneratedInventorySlots();
 	DeactivateModalPresentation();
 	Super::NativeDestruct();
@@ -184,6 +229,13 @@ void UPlayerNotebookWidget::ShowInventoryItemPreview(
 	const FDispatchItemInfo& ItemInfo)
 {
 	ResolveInventoryWidgetBindings();
+	if (DetailPanel)
+	{
+		DetailPanel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	}
+	PreviewedLetterDefinition = IsValid(ItemInfo.LetterDefinition)
+		? ItemInfo.LetterDefinition
+		: nullptr;
 	if (Text_DetailName)
 	{
 		Text_DetailName->SetText(ItemInfo.ItemName);
@@ -201,10 +253,17 @@ void UPlayerNotebookWidget::ShowInventoryItemPreview(
 				? ESlateVisibility::HitTestInvisible
 				: ESlateVisibility::Collapsed);
 	}
+	RefreshInventoryItemAction();
 }
 
 void UPlayerNotebookWidget::ClearInventoryItemPreview()
 {
+	ResolveInventoryWidgetBindings();
+	if (DetailPanel)
+	{
+		DetailPanel->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	PreviewedLetterDefinition = nullptr;
 	if (Text_DetailName)
 	{
 		Text_DetailName->SetText(FText::GetEmpty());
@@ -217,6 +276,98 @@ void UPlayerNotebookWidget::ClearInventoryItemPreview()
 	{
 		Image_DetailIcon->SetBrushFromTexture(nullptr);
 		Image_DetailIcon->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	RefreshInventoryItemAction();
+}
+
+bool UPlayerNotebookWidget::CanReadSelectedLetter() const
+{
+	return IsValid(PreviewedLetterDefinition);
+}
+
+bool UPlayerNotebookWidget::OpenSelectedLetter()
+{
+	if (!CanReadSelectedLetter() || !LetterWidgetClass)
+	{
+		return false;
+	}
+	if (IsValid(ActiveLetterWidget) && ActiveLetterWidget->IsInViewport())
+	{
+		return true;
+	}
+
+	ULetterWidgetBase* LetterWidget = CreateWidget<ULetterWidgetBase>(
+		this,
+		LetterWidgetClass);
+	if (!IsValid(LetterWidget)
+		|| !LetterWidget->InitializeLetter(
+			PreviewedLetterDefinition,
+			nullptr,
+			Cast<APlayerCharacter>(GetOwningPlayerPawn())))
+	{
+		return false;
+	}
+
+	LetterWidget->SetReturnWidget(this);
+	ActiveLetterWidget = LetterWidget;
+	LetterWidget->AddToViewport();
+	return true;
+}
+
+EInventoryItemAction UPlayerNotebookWidget::ResolveInventoryItemAction() const
+{
+	return CanReadSelectedLetter()
+		? EInventoryItemAction::View
+		: EInventoryItemAction::None;
+}
+
+void UPlayerNotebookWidget::RefreshInventoryItemAction()
+{
+	CurrentInventoryItemAction = ResolveInventoryItemAction();
+
+	FText ActionText;
+	switch (CurrentInventoryItemAction)
+	{
+	case EInventoryItemAction::View:
+		ActionText = FText::FromString(TEXT("查看"));
+		break;
+	case EInventoryItemAction::Equip:
+		ActionText = FText::FromString(TEXT("装备"));
+		break;
+	case EInventoryItemAction::Unequip:
+		ActionText = FText::FromString(TEXT("卸下"));
+		break;
+	case EInventoryItemAction::None:
+	default:
+		break;
+	}
+
+	if (Text_ItemAction)
+	{
+		Text_ItemAction->SetText(ActionText);
+	}
+	if (Button_ItemAction)
+	{
+		Button_ItemAction->SetVisibility(
+			CurrentInventoryItemAction != EInventoryItemAction::None
+				? ESlateVisibility::Visible
+				: ESlateVisibility::Collapsed);
+	}
+}
+
+void UPlayerNotebookWidget::HandleItemActionClicked()
+{
+	RefreshInventoryItemAction();
+	switch (CurrentInventoryItemAction)
+	{
+	case EInventoryItemAction::View:
+		OpenSelectedLetter();
+		break;
+	case EInventoryItemAction::Equip:
+	case EInventoryItemAction::Unequip:
+	case EInventoryItemAction::None:
+	default:
+		break;
 	}
 }
 

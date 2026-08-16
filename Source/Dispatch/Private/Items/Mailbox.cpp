@@ -2,13 +2,17 @@
 
 #include "Items/Mailbox.h"
 
+#include "Blueprint/UserWidget.h"
 #include "Characters/PlayerCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "NiagaraComponent.h"
+#include "Quest/LetterDefinition.h"
 #include "Story/Flow/StoryFlowBlueprintLibrary.h"
 #include "Story/Navigation/StoryNavigationTargetComponent.h"
 #include "Story/StoryDirector.h"
+#include "Widget/LetterWidgetBase.h"
 
 AMailbox::AMailbox()
 {
@@ -41,7 +45,7 @@ void AMailbox::BeginPlay()
 {
 	Super::BeginPlay();
 
-	RefreshMailboxState();
+	SetHasLetter(IsValid(CurrentLetter));
 }
 
 FText AMailbox::GetInteractText_Implementation() const
@@ -60,29 +64,91 @@ void AMailbox::Interact(AActor* Interactor)
 		}
 	}
 
+	if (IsValid(CurrentLetter))
+	{
+		if (TryOpenLetterWidget(Cast<APlayerCharacter>(Interactor)))
+		{
+			return;
+		}
+		OnLetterOpened(Interactor, CurrentLetter);
+		return;
+	}
 	if (bHasLetter)
 	{
-		const FDispatchItemInfo TakenLetter = LetterItemInfo;
-		OnLetterTaken(Interactor, TakenLetter);
-		if (AStoryDirector* Director = UStoryFlowBlueprintLibrary::GetStoryDirector(this))
-		{
-			Director->SubmitStorySignal(BuildLetterOpenedSignal(TakenLetter.ItemID));
-		}
 		SetHasLetter(false);
-
-		if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(Interactor))
-		{
-			TScriptInterface<IInteractInterface> MailboxInteractable;
-			MailboxInteractable.SetObject(this);
-			MailboxInteractable.SetInterface(Cast<IInteractInterface>(this));
-			PlayerCharacter->ClearCurrentInteractable(this);
-			PlayerCharacter->SetCurrentInteractable(MailboxInteractable);
-		}
-
-		return;
 	}
 
 	OnMailboxEmpty(Interactor);
+}
+
+bool AMailbox::TryOpenLetterWidget(APlayerCharacter* Reader)
+{
+	if (!IsValid(Reader) || !LetterWidgetClass)
+	{
+		return false;
+	}
+
+	if (IsValid(ActiveLetterWidget) && ActiveLetterWidget->IsInViewport())
+	{
+		return true;
+	}
+
+	APlayerController* PlayerController = Cast<APlayerController>(Reader->GetController());
+	if (!PlayerController)
+	{
+		return false;
+	}
+
+	ULetterWidgetBase* LetterWidget = CreateWidget<ULetterWidgetBase>(
+		PlayerController,
+		LetterWidgetClass);
+	if (!IsValid(LetterWidget)
+		|| !LetterWidget->InitializeLetter(CurrentLetter, this, Reader))
+	{
+		return false;
+	}
+
+	ActiveLetterWidget = LetterWidget;
+	LetterWidget->AddToViewport();
+	return true;
+}
+
+bool AMailbox::DeliverLetter(ULetterDefinition* Letter)
+{
+	if (!IsValid(Letter) || !Letter->IsDefinitionValid())
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("Mailbox direct delivery failed: Letter=%s"),
+			*GetNameSafe(Letter));
+		return false;
+	}
+
+	CurrentLetter = Letter;
+	SetHasLetter(true);
+	return true;
+}
+
+bool AMailbox::CompleteLetterReading(APlayerCharacter* Reader)
+{
+	if (!IsValid(Reader) || !IsValid(CurrentLetter))
+	{
+		return false;
+	}
+
+	ULetterDefinition* CompletedLetter = CurrentLetter;
+	if (!Reader->CollectLetter(CompletedLetter))
+	{
+		return false;
+	}
+
+	if (AStoryDirector* Director = UStoryFlowBlueprintLibrary::GetStoryDirector(this))
+	{
+		Director->SubmitStorySignal(BuildLetterOpenedSignal(CompletedLetter->LetterID));
+	}
+
+	CurrentLetter = nullptr;
+	SetHasLetter(false);
+	return true;
 }
 
 void AMailbox::SetHasLetter(bool bNewHasLetter)
@@ -107,33 +173,6 @@ void AMailbox::RefreshMailboxState()
 	{
 		LetterNiagara->Deactivate();
 	}
-}
-
-bool AMailbox::DeliverLetterByID(const FName LetterID)
-{
-	if (!LetterDataTable || LetterID.IsNone())
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("Mailbox delivery failed: LetterDataTable=%s LetterID=%s"),
-			*GetNameSafe(LetterDataTable), *LetterID.ToString());
-		return false;
-	}
-
-	const FMailboxLetterRow* LetterRow = LetterDataTable->FindRow<FMailboxLetterRow>(
-		LetterID, TEXT("Mailbox DeliverLetterByID"), false);
-	if (!LetterRow)
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("Mailbox delivery failed: row '%s' was not found in '%s'."),
-			*LetterID.ToString(), *GetNameSafe(LetterDataTable));
-		return false;
-	}
-
-	FDispatchItemInfo DeliveredItem = LetterRow->ItemInfo;
-	DeliveredItem.ItemID = LetterID;
-	LetterItemInfo = MoveTemp(DeliveredItem);
-	SetHasLetter(true);
-	return true;
 }
 
 FStorySignal AMailbox::BuildLetterOpenedSignal(const FName LetterID)
