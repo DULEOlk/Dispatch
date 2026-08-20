@@ -6,6 +6,8 @@
 #include "GameplayTagContainer.h"
 #include "DispatchDialogueTypes.generated.h"
 
+class UCommissionDefinition;
+
 UENUM(BlueprintType)
 enum class EDialogueNodeType : uint8
 {
@@ -19,11 +21,47 @@ UENUM(BlueprintType)
 enum class EConditionType : uint8
 {
 	HasClue,
+	HasLead,
 	HasWorldTag,
 	CommissionState,
 	TrustLevel,
 	HasItem,
 	NamedResult
+};
+
+UENUM(BlueprintType)
+enum class EDialogueEffectType : uint8
+{
+	GrantClue,
+	UnlockLead,
+	SetStoryTag,
+	SetNamedResult,
+	OpenCommission,
+	FinishDialogue
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FDialogueEffect
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Effect")
+	EDialogueEffectType Type = EDialogueEffectType::GrantClue;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Effect")
+	FName TargetID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Effect")
+	FName ValueID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Effect")
+	FName CommissionID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Effect")
+	FGameplayTag StoryTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dialogue|Effect")
+	TObjectPtr<UCommissionDefinition> Commission = nullptr;
 };
 
 USTRUCT(BlueprintType)
@@ -36,6 +74,9 @@ struct DISPATCH_API FDialogueCondition
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
 	FName TargetID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition", meta = (EditCondition = "Type == EConditionType::HasLead"))
+	FName CommissionID = NAME_None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Condition")
 	int32 Threshold = 0;

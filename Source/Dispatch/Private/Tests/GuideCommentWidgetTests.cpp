@@ -111,7 +111,8 @@ bool FGuideCommentWidgetBehaviorTest::RunTest(const FString& Parameters)
 		Text->GetText().ToString(), FString(TEXT("Old house")));
 
 	Widget->DismissComment();
-	TestEqual(TEXT("Dismiss collapses the comment"), Widget->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Dismiss keeps the intentionally persistent frame visible"),
+		Widget->GetVisibility(), ESlateVisibility::HitTestInvisible);
 	TestEqual(TEXT("Dismiss clears the rendered sentence"), Text->GetText().ToString(), FString());
 	return true;
 }

@@ -6,6 +6,7 @@
 #include "DialogueSubsystem.generated.h"
 
 class UDataTable;
+class UDialogueDefinition;
 class UClueSubsystem;
 class UCommissionSubsystem;
 class UStoryWorldStateSubsystem;
@@ -20,6 +21,13 @@ enum class EDialogueSessionMode : uint8
 {
 	Story,
 	PlayerInteraction
+};
+
+enum class EDialogueEffectApplyResult : uint8
+{
+	Succeeded,
+	Finished,
+	Failed
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
@@ -64,13 +72,22 @@ public:
 	FOnDialogueModeChangedNative OnDialogueModeChanged;
 	FOnSpecialInteractionRequestedNative OnSpecialInteractionRequested;
 
-	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	UFUNCTION(BlueprintCallable, Category = "Dialogue", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy Dialogue DataTable lookup. Use StartDialogueDefinition."))
 	bool StartDialogue(FName DialogueTreeID);
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool StartDialogueDefinition(UDialogueDefinition* Dialogue);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy Dialogue DataTable lookup. Use StartDialogueDefinitionForNPC."))
 	bool StartDialogueForNPC(ANPCCharacter* TargetNPC, FName DialogueTreeID);
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue")
+	bool StartDialogueDefinitionForNPC(ANPCCharacter* TargetNPC, UDialogueDefinition* Dialogue);
+
+	UFUNCTION(BlueprintCallable, Category = "Dialogue", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy Dialogue DataTable lookup. Use StartDialogueDefinitionForNPC."))
 	bool StartStoryDialogueForNPC(ANPCCharacter* TargetNPC, FName DialogueTreeID);
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue")
@@ -140,6 +157,9 @@ public:
 #endif
 
 private:
+	void AbortDialogueSession();
+	void EndDialogueInternal(bool bBroadcastCompletion);
+	bool StartDialogueDefinitionInternal(UDialogueDefinition* Dialogue, ANPCCharacter* TargetNPC);
 	bool StartDialogueInternal(
 		FName DialogueTreeID,
 		ANPCCharacter* TargetNPC,
@@ -151,10 +171,15 @@ private:
 	UStoryWorldStateSubsystem* ResolveWorldState() const;
 	UCommissionSubsystem* ResolveCommissionSubsystem() const;
 	const FDialogueNodeRow* FindNodeRow(FName NodeID) const;
+	EDialogueEffectApplyResult ApplyCurrentNodeEffects();
+	int32 ResolveCurrentStoryDay() const;
 	TArray<FNPCInteractionOption> EvaluateInteractionOptions(ANPCCharacter* NPC, FName InteractionSetID) const;
 
 	FName ActiveDialogueID;
 	FName CurrentNodeID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDialogueDefinition> ActiveDialogueDefinition = nullptr;
 	FName CurrentInteractionSetID;
 	EDialogueSessionMode SessionMode = EDialogueSessionMode::Story;
 	bool bReturnToMenu = true;

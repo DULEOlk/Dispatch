@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Story/State/StoryStateTypes.h"
+#include "Writing/DailyWritingTypes.h"
 #include "StoryRuleTypes.generated.h"
 
 class AStoryEventBase;
@@ -60,4 +61,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") FText DayTitle;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") int32 RequiredWorkCount = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") TArray<TSoftObjectPtr<UStoryEventRuleAsset>> AvailableEvents;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing") FDailyWritingTemplate DailyWriting;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Temporary migration escape hatch. Configure exactly three writing sections, then disable this."))
+	bool bAllowLegacyDayWithoutWriting = true;
+#if WITH_EDITOR
+	virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;
+#endif
 };

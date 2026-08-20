@@ -2,6 +2,7 @@
 
 #include "Characters/NPCCharacter.h"
 #include "Characters/PlayerCharacter.h"
+#include "Commission/CommissionDefinition.h"
 #include "Commission/CommissionRuleEvaluator.h"
 #include "Component/NPCCommissionComponent.h"
 #include "Component/NPCInfoComponent.h"
@@ -12,9 +13,11 @@
 #include "NPC/NPCSceneTypes.h"
 #include "NPC/NPCSceneSubsystem.h"
 #include "Quest/ClueSubsystem.h"
+#include "Quest/DialogueDefinition.h"
 #include "Quest/DialogueSubsystem.h"
 #include "Quest/DispatchContentSettings.h"
 #include "Quest/DispatchDialogueTypes.h"
+#include "Quest/LetterDefinition.h"
 #include "Quest/QuestContentSubsystem.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/State/StoryStateTypes.h"
@@ -89,6 +92,21 @@ bool UCommissionSubsystem::SetPendingDispatchCommission(const FName CommissionID
 		return false;
 	}
 	PendingDispatchCommissionID = CommissionID;
+	PendingDispatchCommissionDefinition = Definition.Definition;
+	LastErrorText = FText::GetEmpty();
+	return true;
+}
+
+bool UCommissionSubsystem::SetPendingDispatchCommissionDefinition(UCommissionDefinition* Commission)
+{
+	FResolvedCommissionDefinition Resolved;
+	if (!ResolveCommissionDefinitionAsset(Commission, Resolved))
+	{
+		return false;
+	}
+
+	PendingDispatchCommissionDefinition = Commission;
+	PendingDispatchCommissionID = Commission->CommissionID;
 	LastErrorText = FText::GetEmpty();
 	return true;
 }
@@ -102,6 +120,32 @@ bool UCommissionSubsystem::ResolveCommissionDefinition(
 	{
 		return SetError(CommissionID, NAME_None, NAME_None, FGuid(), NAME_None,
 			TEXT("ResolveDefinition"), TEXT("CommissionID is empty."));
+	}
+
+	const UCommissionDefinition* DirectDefinition = nullptr;
+	if (PendingDispatchCommissionDefinition
+		&& PendingDispatchCommissionDefinition->CommissionID == CommissionID)
+	{
+		DirectDefinition = PendingDispatchCommissionDefinition;
+	}
+	else if (CurrentDraft.Definition && CurrentDraft.Definition->CommissionID == CommissionID)
+	{
+		DirectDefinition = CurrentDraft.Definition;
+	}
+	else
+	{
+		for (const TPair<FGuid, FCommissionInstance>& Pair : CommissionInstances)
+		{
+			if (Pair.Value.Definition && Pair.Value.Definition->CommissionID == CommissionID)
+			{
+				DirectDefinition = Pair.Value.Definition;
+				break;
+			}
+		}
+	}
+	if (DirectDefinition)
+	{
+		return ResolveCommissionDefinitionAsset(DirectDefinition, OutDefinition);
 	}
 
 	UQuestContentSubsystem* QuestContent = ResolveQuestContentSubsystem();
@@ -139,7 +183,7 @@ bool UCommissionSubsystem::ResolveCommissionDefinition(
 		return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), NAME_None,
 			TEXT("ResolveDefinition"), ValidationError);
 	}
-	if (!ValidateExternalReferences(CommissionID, RuleSetID, *RuleSet))
+	if (!ValidateExternalReferences(CommissionID, RuleSetID, *RuleSet, false))
 	{
 		return false;
 	}
@@ -159,6 +203,67 @@ bool UCommissionSubsystem::ResolveCommissionDefinition(
 	return true;
 }
 
+bool UCommissionSubsystem::ResolveCommissionDefinitionAsset(
+	const UCommissionDefinition* Commission,
+	FResolvedCommissionDefinition& OutDefinition) const
+{
+	OutDefinition = FResolvedCommissionDefinition();
+	if (!IsValid(Commission))
+	{
+		return SetError(NAME_None, NAME_None, NAME_None, FGuid(), NAME_None,
+			TEXT("ResolveDefinitionAsset"), TEXT("Commission definition asset is null."));
+	}
+
+	FString ValidationError;
+	if (!Commission->ValidateDefinition(ValidationError))
+	{
+		return SetError(Commission->CommissionID, Commission->CommissionID, NAME_None, FGuid(), NAME_None,
+			TEXT("ResolveDefinitionAsset"), ValidationError);
+	}
+
+	const FCommissionRuleSetRow RuleSet = Commission->BuildRuleSet();
+	if (!ValidateExternalReferences(Commission->CommissionID, Commission->CommissionID, RuleSet, true))
+	{
+		return false;
+	}
+
+	FResolvedQuestContent Content;
+	Content.QuestID = Commission->CommissionID;
+	Content.Title = Commission->Display.QuestTitle;
+	Content.QuestSummary = Commission->Display.QuestSummary;
+	Content.Description = Commission->Display.QuestDescription;
+	Content.QuestMeta = Commission->Display.QuestMeta;
+	Content.QuestLocation = Commission->Display.QuestLocation;
+	Content.QuestListIcon = Commission->Display.QuestListIcon;
+	Content.QuestDetailImage = Commission->Display.QuestDetailImage;
+	Content.QuestMapImage = Commission->Display.QuestMapImage;
+
+	OutDefinition.CommissionID = Commission->CommissionID;
+	OutDefinition.RuleSetID = Commission->CommissionID;
+	OutDefinition.Definition = const_cast<UCommissionDefinition*>(Commission);
+	OutDefinition.QuestContent = MoveTemp(Content);
+	OutDefinition.RuleSet = RuleSet;
+	LastErrorText = FText::GetEmpty();
+	return true;
+}
+
+bool UCommissionSubsystem::ResolveCurrentDraftDefinition(
+	FResolvedCommissionDefinition& OutDefinition) const
+{
+	return CurrentDraft.Definition
+		? ResolveCommissionDefinitionAsset(CurrentDraft.Definition, OutDefinition)
+		: ResolveCommissionDefinition(CurrentDraft.CommissionID, OutDefinition);
+}
+
+bool UCommissionSubsystem::ResolveInstanceDefinition(
+	const FCommissionInstance& Instance,
+	FResolvedCommissionDefinition& OutDefinition) const
+{
+	return Instance.Definition
+		? ResolveCommissionDefinitionAsset(Instance.Definition, OutDefinition)
+		: ResolveCommissionDefinition(Instance.CommissionID, OutDefinition);
+}
+
 bool UCommissionSubsystem::CanOpenPendingCommissionForNPC(ANPCCharacter* TargetNPC) const
 {
 	if (PendingDispatchCommissionID.IsNone() || !IsValid(TargetNPC)
@@ -168,7 +273,9 @@ bool UCommissionSubsystem::CanOpenPendingCommissionForNPC(ANPCCharacter* TargetN
 		return false;
 	}
 	FResolvedCommissionDefinition Definition;
-	return ResolveCommissionDefinition(PendingDispatchCommissionID, Definition);
+	return PendingDispatchCommissionDefinition
+		? ResolveCommissionDefinitionAsset(PendingDispatchCommissionDefinition, Definition)
+		: ResolveCommissionDefinition(PendingDispatchCommissionID, Definition);
 }
 
 bool UCommissionSubsystem::BeginDraft(const FName CommissionID, ANPCCharacter* TargetNPC)
@@ -193,12 +300,28 @@ bool UCommissionSubsystem::BeginDraft(const FName CommissionID, ANPCCharacter* T
 
 	CancelDraft();
 	CurrentDraft.CommissionID = CommissionID;
+	CurrentDraft.Definition = Definition.Definition;
 	CurrentDraft.NPCID = NPCID;
 	CurrentDraft.TargetNPC = TargetNPC;
 	CurrentDraft.Preparations.SetNum(Definition.RuleSet.MaxPreparationSlots);
 	bHasCurrentDraft = true;
 	LastErrorText = FText::GetEmpty();
 	return true;
+}
+
+bool UCommissionSubsystem::BeginDraftFromDefinition(
+	UCommissionDefinition* Commission,
+	ANPCCharacter* TargetNPC)
+{
+	if (!IsValid(Commission))
+	{
+		return SetError(NAME_None, NAME_None, NAME_None, FGuid(), NAME_None,
+			TEXT("BeginDraftFromDefinition"), TEXT("Commission definition asset is null."));
+	}
+
+	PendingDispatchCommissionDefinition = Commission;
+	PendingDispatchCommissionID = Commission->CommissionID;
+	return BeginDraft(Commission->CommissionID, TargetNPC);
 }
 
 bool UCommissionSubsystem::SetPreparationSlot(
@@ -212,7 +335,7 @@ bool UCommissionSubsystem::SetPreparationSlot(
 	}
 
 	FResolvedCommissionDefinition Definition;
-	if (!ResolveCommissionDefinition(CurrentDraft.CommissionID, Definition))
+	if (!ResolveCurrentDraftDefinition(Definition))
 	{
 		return false;
 	}
@@ -271,7 +394,7 @@ bool UCommissionSubsystem::EvaluateCurrentDraft(FCommissionEvaluation& OutEvalua
 	}
 
 	FResolvedCommissionDefinition Definition;
-	if (!ResolveCommissionDefinition(CurrentDraft.CommissionID, Definition))
+	if (!ResolveCurrentDraftDefinition(Definition))
 	{
 		return false;
 	}
@@ -315,7 +438,7 @@ bool UCommissionSubsystem::GetAvailablePreparations(
 	}
 
 	FResolvedCommissionDefinition Definition;
-	if (!ResolveCommissionDefinition(CurrentDraft.CommissionID, Definition))
+	if (!ResolveCurrentDraftDefinition(Definition))
 	{
 		return false;
 	}
@@ -424,6 +547,7 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	FCommissionInstance Instance;
 	Instance.InstanceID = FGuid::NewGuid();
 	Instance.CommissionID = CurrentDraft.CommissionID;
+	Instance.Definition = CurrentDraft.Definition;
 	Instance.NPCID = CurrentDraft.NPCID;
 	Instance.Preparations = CurrentDraft.Preparations;
 	Instance.ResolvedOutcomeID = Evaluation.OutcomeID;
@@ -454,6 +578,7 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	if (PendingDispatchCommissionID == Instance.CommissionID)
 	{
 		PendingDispatchCommissionID = NAME_None;
+		PendingDispatchCommissionDefinition = nullptr;
 	}
 	CurrentDraft = FCommissionDraft();
 	bHasCurrentDraft = false;
@@ -486,6 +611,22 @@ TArray<FCommissionInstance> UCommissionSubsystem::GetCommissionInstances() const
 	TArray<FCommissionInstance> Result;
 	CommissionInstances.GenerateValueArray(Result);
 	return Result;
+}
+
+bool UCommissionSubsystem::HasResolvedCommissionOutcome(
+	const FName CommissionID, const FName OutcomeID) const
+{
+	for (const TPair<FGuid, FCommissionInstance>& Pair : CommissionInstances)
+	{
+		const FCommissionInstance& Instance = Pair.Value;
+		if (Instance.State == ECommissionInstanceState::Resolved
+			&& Instance.CommissionID == CommissionID
+			&& (OutcomeID.IsNone() || Instance.ResolvedOutcomeID == OutcomeID))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 bool UCommissionSubsystem::MarkCommissionReady(const FGuid InstanceID)
@@ -524,7 +665,7 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 	}
 
 	FResolvedCommissionDefinition Definition;
-	if (!ResolveCommissionDefinition(Instance->CommissionID, Definition))
+	if (!ResolveInstanceDefinition(*Instance, Definition))
 	{
 		return false;
 	}
@@ -558,6 +699,22 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 			Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 			TEXT("The outcome inventory transaction could not be applied atomically."));
 	}
+	if (Outcome.ResultLetter)
+	{
+		const bool bConflictingGrant = Outcome.GrantedItems.ContainsByPredicate(
+			[&Outcome](const FCommissionItemAmount& Item)
+			{
+				return Item.ItemID == Outcome.ResultLetter->LetterID;
+			});
+		if (!Player || !Outcome.ResultLetter->IsDefinitionValid() || bConflictingGrant
+			|| (!Player->FindCollectedLetter(Outcome.ResultLetter->LetterID)
+				&& Player->GetItemCount(Outcome.ResultLetter->LetterID) > 0))
+		{
+			return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+				Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
+				TEXT("The direct result letter cannot be added to the player inventory."));
+		}
+	}
 	UClueSubsystem* Clues = ResolveClueSubsystem();
 	for (const FName ClueID : Outcome.GrantedClueIDs)
 	{
@@ -589,11 +746,21 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 			Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
 			TEXT("Inventory transaction unexpectedly failed after successful preflight."));
 	}
+	if (Outcome.ResultLetter && !Player->CollectLetter(Outcome.ResultLetter))
+	{
+		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+			Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
+			TEXT("The direct result letter failed to enter the player inventory after preflight."));
+	}
+	const int32 AcquiredDay = StoryDirector ? StoryDirector->GetCurrentStoryDay() : INDEX_NONE;
 	for (const FName ClueID : Outcome.GrantedClueIDs)
 	{
-		if (!Clues->HasClue(ClueID))
+		if (!Clues->CollectClueWithContext(
+			ClueID, AcquiredDay, Outcome.OutcomeID, Instance->CommissionID))
 		{
-			Clues->CollectClue(ClueID);
+			return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+				Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
+				FString::Printf(TEXT("Granted clue '%s' failed after preflight."), *ClueID.ToString()));
 		}
 	}
 	for (const FCommissionNamedResult& NamedResult : Outcome.NamedResults)
@@ -631,7 +798,8 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 bool UCommissionSubsystem::ValidateExternalReferences(
 	const FName CommissionID,
 	const FName RuleSetID,
-	const FCommissionRuleSetRow& RuleSet) const
+	const FCommissionRuleSetRow& RuleSet,
+	const bool bDirectDefinition) const
 {
 	UClueSubsystem* Clues = ResolveClueSubsystem();
 	TSet<FName> ClueIDs;
@@ -650,7 +818,26 @@ bool UCommissionSubsystem::ValidateExternalReferences(
 	for (const FCommissionBranchRule& Branch : RuleSet.Branches)
 	{
 		const FCommissionOutcome& Outcome = Branch.Outcome;
-		if (!Outcome.ReturnDialogueTreeID.IsNone()
+		if (bDirectDefinition && (!Outcome.ReturnDialogueTreeID.IsNone() || !Outcome.ResultLetterID.IsNone()))
+		{
+			return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), Branch.OutcomeID,
+				TEXT("ValidateReferences"), TEXT("Direct commission assets cannot use legacy dialogue or letter IDs."));
+		}
+		if (bDirectDefinition && Outcome.ReturnDialogue)
+		{
+			FString DialogueError;
+			if (!Outcome.ReturnDialogue->ValidateDefinition(DialogueError))
+			{
+				return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), Branch.OutcomeID,
+					TEXT("ValidateReferences"), FString::Printf(TEXT("Return dialogue asset is invalid: %s"), *DialogueError));
+			}
+		}
+		if (bDirectDefinition && Outcome.ResultLetter && !Outcome.ResultLetter->IsDefinitionValid())
+		{
+			return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), Branch.OutcomeID,
+				TEXT("ValidateReferences"), TEXT("Result letter asset is invalid."));
+		}
+		if (!bDirectDefinition && !Outcome.ReturnDialogueTreeID.IsNone()
 			&& (!DialogueTable || DialogueTable->GetRowStruct() != FDialogueNodeRow::StaticStruct()
 				|| !DialogueTable->FindRow<FDialogueNodeRow>(Outcome.ReturnDialogueTreeID, TEXT("Validate commission dialogue"), false)))
 		{
@@ -695,10 +882,11 @@ bool UCommissionSubsystem::BuildEvaluationContext(FCommissionEvaluationContext& 
 	if (const UClueSubsystem* Clues = ResolveClueSubsystem())
 	{
 		OutContext.ClueIDs.Append(Clues->GetCollectedClueIDs());
+		OutContext.LeadIDs.Append(Clues->GetUnlockedLeadIDsForCommission(CurrentDraft.CommissionID));
 	}
 
 	FResolvedCommissionDefinition Definition;
-	if (!ResolveCommissionDefinition(CurrentDraft.CommissionID, Definition))
+	if (!ResolveCurrentDraftDefinition(Definition))
 	{
 		return false;
 	}
@@ -934,7 +1122,9 @@ void UCommissionSubsystem::PresentOutcome(
 	const FCommissionOutcome& Outcome,
 	ANPCCharacter* NPC)
 {
-	const bool bHasDialogue = !Outcome.ReturnDialogueTreeID.IsNone();
+	const bool bHasDirectDialogue = IsValid(Outcome.ReturnDialogue);
+	const bool bHasLegacyDialogue = !Outcome.ReturnDialogueTreeID.IsNone();
+	const bool bHasDialogue = bHasDirectDialogue || bHasLegacyDialogue;
 	const bool bHasScene = !Outcome.FollowUpSceneID.IsNone();
 	if (!bHasDialogue && !bHasScene)
 	{
@@ -949,12 +1139,17 @@ void UCommissionSubsystem::PresentOutcome(
 		{
 			EnsureOutcomeDialogueBinding();
 			FPendingOutcomePresentation& Pending = PendingOutcomePresentations.AddDefaulted_GetRef();
-			Pending.DialogueTreeID = Outcome.ReturnDialogueTreeID;
+			Pending.DialogueTreeID = bHasDirectDialogue
+				? Outcome.ReturnDialogue->DialogueID
+				: Outcome.ReturnDialogueTreeID;
 			Pending.SceneID = Outcome.FollowUpSceneID;
 			Pending.NPC = NPC;
 			PendingIndex = PendingOutcomePresentations.Num() - 1;
 		}
-		if (Dialogue && Dialogue->StartStoryDialogueForNPC(NPC, Outcome.ReturnDialogueTreeID))
+		const bool bStarted = Dialogue && (bHasDirectDialogue
+			? Dialogue->StartDialogueDefinitionForNPC(NPC, Outcome.ReturnDialogue)
+			: Dialogue->StartStoryDialogueForNPC(NPC, Outcome.ReturnDialogueTreeID));
+		if (bStarted)
 		{
 			return;
 		}
@@ -965,7 +1160,7 @@ void UCommissionSubsystem::PresentOutcome(
 		SetError(Instance.CommissionID, NAME_None, Instance.NPCID, Instance.InstanceID,
 			Instance.ResolvedOutcomeID, TEXT("PresentOutcome"),
 			FString::Printf(TEXT("Return dialogue '%s' failed to start after core settlement."),
-				*Outcome.ReturnDialogueTreeID.ToString()));
+				bHasDirectDialogue ? *GetNameSafe(Outcome.ReturnDialogue) : *Outcome.ReturnDialogueTreeID.ToString()));
 	}
 
 	if (bHasScene)

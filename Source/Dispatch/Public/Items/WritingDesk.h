@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Interface/InteractInterface.h"
+#include "Writing/DailyWritingTypes.h"
 #include "WritingDesk.generated.h"
 
 class APlayerCharacter;
@@ -28,9 +29,6 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "WritingDesk|Inspect")
 	TObjectPtr<UCameraComponent> InspectCamera;
 
-	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "WritingDesk")
-	FName QuestID;
-
 	virtual FText GetInteractText_Implementation() const override;
 
 	UFUNCTION(BlueprintCallable, Category = "WritingDesk|Interaction")
@@ -43,6 +41,10 @@ public:
 	void OnWritingSessionEnded();
 
 	UFUNCTION(BlueprintCallable, Category = "WritingDesk")
+	bool SubmitDailyWriting(FSubmittedDailyRecord& OutRecord);
+
+	UFUNCTION(BlueprintCallable, Category = "WritingDesk",
+		meta = (DeprecatedFunction, DeprecationMessage = "Use SubmitDailyWriting. This function now forwards to the daily writing system."))
 	void SubmitWritingCompleteSignal();
 
 protected:

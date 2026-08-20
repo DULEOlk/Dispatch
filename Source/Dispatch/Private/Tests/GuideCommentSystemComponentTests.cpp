@@ -121,6 +121,9 @@ bool FGuideCommentSystemSelectionTest::RunTest(const FString& Parameters)
 	Conditional.Conditions.RequiredWorldTags.AddTag(RequiredTag);
 	Conditional.Conditions.BlockedWorldTags.AddTag(BlockedTag);
 	Table->AddRow(TEXT("Conditional"), Conditional);
+	TestTrue(TEXT("Required tag exists in the gameplay tag dictionary"), RequiredTag.IsValid());
+	TestEqual(TEXT("Conditional row stores one required tag"),
+		Conditional.Conditions.RequiredWorldTags.Num(), 1);
 
 	FGuideCommentRow DayOnly = Low;
 	DayOnly.SourceID = TEXT("DayOnly");
@@ -132,6 +135,7 @@ bool FGuideCommentSystemSelectionTest::RunTest(const FString& Parameters)
 	Component->GuideCommentTable = Table;
 	UGameInstance* GameInstance = NewObject<UGameInstance>();
 	UStoryWorldStateSubsystem* State = NewObject<UStoryWorldStateSubsystem>(GameInstance);
+	TestFalse(TEXT("Fresh world state does not contain the conditional tag"), State->HasTag(RequiredTag));
 
 	FName SelectedRow;
 	const FGuideCommentRow* Selected = Component->FindBestMatchingComment(

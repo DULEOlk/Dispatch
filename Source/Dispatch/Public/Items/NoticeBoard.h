@@ -7,6 +7,7 @@
 #include "NoticeBoard.generated.h"
 
 class APlayerCharacter;
+class UCommissionDefinition;
 class UBoxComponent;
 class UCameraComponent;
 class UNiagaraComponent;
@@ -32,6 +33,9 @@ struct FNoticeQuest
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	FName QuestID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission")
+	TObjectPtr<UCommissionDefinition> Commission = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
 	FText Title;
@@ -96,11 +100,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quest")
 	bool SetQuestSlotData(int32 SlotIndex, const FNoticeQuest& Quest);
 
-	UFUNCTION(BlueprintCallable, Category = "Quest")
+	UFUNCTION(BlueprintCallable, Category = "Quest", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy quest ID lookup. Use SetCommissionSlot with a UCommissionDefinition."))
 	bool SetQuestSlotByID(int32 SlotIndex, FName QuestID, EQuestState State);
+
+	UFUNCTION(BlueprintCallable, Category = "Commission")
+	bool SetCommissionSlot(int32 SlotIndex, UCommissionDefinition* Commission, EQuestState State);
 
 	UFUNCTION(BlueprintPure, Category = "Quest")
 	static FQuestInfo MakeQuestInfoFromNoticeQuest(const FNoticeQuest& Quest);
+
+	UFUNCTION(BlueprintPure, Category = "Commission")
+	static FNoticeQuest MakeNoticeQuestFromDefinition(const UCommissionDefinition* Commission, EQuestState State);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetQuestContentSubsystemForTesting(UQuestContentSubsystem* InContentSubsystem);

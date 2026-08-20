@@ -6,8 +6,31 @@
 #include "ClueSubsystem.generated.h"
 
 class UDataTable;
+class UCommissionDefinition;
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FCollectedClueRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") FName ClueID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") int32 AcquiredDay = INDEX_NONE;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") FName SourceID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") FName CommissionID = NAME_None;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FUnlockedLeadRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Lead") FName LeadID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Lead") int32 UnlockedDay = INDEX_NONE;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Lead") FName CommissionID = NAME_None;
+};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FClueCollectedSignature, FName, ClueID);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLeadUnlockedSignature, FName, LeadID);
 DECLARE_MULTICAST_DELEGATE_OneParam(FClueCollectedNativeSignature, FName);
 
 UCLASS(BlueprintType)
@@ -19,10 +42,16 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Clue")
 	FClueCollectedSignature OnClueCollected;
 
+	UPROPERTY(BlueprintAssignable, Category = "Clue|Lead")
+	FLeadUnlockedSignature OnLeadUnlocked;
+
 	FClueCollectedNativeSignature OnClueCollectedNative;
 
 	UFUNCTION(BlueprintCallable, Category = "Clue")
 	bool CollectClue(FName ClueID);
+
+	UFUNCTION(BlueprintCallable, Category = "Clue")
+	bool CollectClueWithContext(FName ClueID, int32 AcquiredDay, FName SourceID, FName CommissionID);
 
 	UFUNCTION(BlueprintPure, Category = "Clue")
 	bool HasClue(FName ClueID) const;
@@ -36,15 +65,44 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Clue")
 	TArray<FName> GetCollectedClueIDs() const;
 
+	UFUNCTION(BlueprintPure, Category = "Clue")
+	TArray<FCollectedClueRecord> GetCollectedClueRecords() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Lead")
+	bool UnlockLead(FName LeadID, int32 UnlockedDay, FName CommissionID);
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Lead")
+	bool HasLead(FName LeadID) const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Lead")
+	bool HasLeadForCommission(FName CommissionID, FName LeadID) const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Lead")
+	TArray<FName> GetUnlockedLeadIDs() const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Lead")
+	TArray<FName> GetUnlockedLeadIDsForCommission(FName CommissionID) const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Lead")
+	TArray<FUnlockedLeadRecord> GetUnlockedLeadRecords() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Lead")
+	bool TryUnlockLeadFromPair(const UCommissionDefinition* Commission, FName FirstClueID,
+		FName SecondClueID, int32 UnlockedDay, FName& OutLeadID);
+
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetClueTableForTesting(UDataTable* InClueTable);
 #endif
 
 private:
+	static FName MakeLeadKey(FName CommissionID, FName LeadID);
 	const UDataTable* ResolveClueTable() const;
 
 	UPROPERTY(Transient)
-	TSet<FName> CollectedClueIDs;
+	TMap<FName, FCollectedClueRecord> CollectedClues;
+
+	UPROPERTY(Transient)
+	TMap<FName, FUnlockedLeadRecord> UnlockedLeads;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDataTable> ClueTableForTesting;

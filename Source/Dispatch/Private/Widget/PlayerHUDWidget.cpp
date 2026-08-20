@@ -82,7 +82,7 @@ void UPlayerHUDWidget::UpdateStoryDayDisplay(
 {
 	const int32 Remaining =
 		FMath::Clamp(MaxDays - CurrentDay + 1, 0, FMath::Max(0, MaxDays));
-	const bool bShowPanel = MaxDays > 0;
+	const bool bShowPanel = CurrentDay > 0 && MaxDays > 0;
 	const bool bShowDayNumber = bDayCountdownRevealed && bShowPanel;
 	if (Text_Day)
 	{

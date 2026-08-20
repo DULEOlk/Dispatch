@@ -41,6 +41,7 @@ protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual bool IsReturnWidgetActive() const;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Letter|UI")
 	TObjectPtr<UTextBlock> Text_Name;

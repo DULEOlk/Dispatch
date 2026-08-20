@@ -8,6 +8,9 @@
 #include "Tests/DispatchTestUserWidget.h"
 #include "Widget/LetterWidgetBase.h"
 
+#include "Engine/World.h"
+#include "Tests/AutomationEditorCommon.h"
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FLetterWidgetBodyFormattingTest,
 	"Dispatch.UI.LetterWidget.BodyFormatting",
@@ -64,6 +67,51 @@ bool FLetterWidgetInitializationTest::RunTest(const FString& Parameters)
 		Widget->GetReturnWidget(), static_cast<UUserWidget*>(ReturnWidget));
 	TestTrue(TEXT("An inventory reader closes without mailbox collection"),
 		Widget->CloseLetter());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FLetterWidgetReturnToNotebookInputModeTest,
+	"Dispatch.UI.LetterWidget.ReturnToNotebookInputMode",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FLetterWidgetReturnToNotebookInputModeTest::RunTest(const FString& Parameters)
+{
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* TestWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	ADispatchTestPlayerController* Controller = TestWorld
+		? TestWorld->SpawnActor<ADispatchTestPlayerController>()
+		: nullptr;
+	UDispatchTestUserWidget* Notebook = NewObject<UDispatchTestUserWidget>();
+	UDispatchTestLetterWidget* LetterWidget =
+		NewObject<UDispatchTestLetterWidget>();
+	TestNotNull(TEXT("Test world exists"), TestWorld);
+	TestNotNull(TEXT("Recording player controller exists"), Controller);
+	TestNotNull(TEXT("Return notebook exists"), Notebook);
+	TestNotNull(TEXT("Letter widget exists"), LetterWidget);
+	if (!TestWorld || !Controller || !Notebook || !LetterWidget)
+	{
+		return false;
+	}
+
+	ULetterDefinition* Letter = NewObject<ULetterDefinition>(LetterWidget);
+	Letter->LetterID = TEXT("Letter.InputMode.Return");
+	Letter->Title = FText::FromString(TEXT("Input mode test"));
+	TestTrue(TEXT("Letter reader initializes"),
+		LetterWidget->InitializeLetter(Letter, nullptr, nullptr));
+	Notebook->SetIsFocusable(true);
+	LetterWidget->SetIsFocusable(true);
+	LetterWidget->SetReturnWidget(Notebook);
+	LetterWidget->SetPlayerControllerForTest(Controller);
+	LetterWidget->SetReturnWidgetActiveForTest(true);
+	LetterWidget->ActivateInputModeForTest();
+	TestTrue(TEXT("Letter reader closes back to its notebook"),
+		LetterWidget->CloseLetter());
+	TestEqual(
+		TEXT("Returning to the notebook keeps gameplay actions such as J enabled"),
+		Controller->GetLastInputModeDebugName(),
+		FString(TEXT("Game and UI")));
+
 	return true;
 }
 

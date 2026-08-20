@@ -4,8 +4,10 @@
 #include "Characters/PlayerCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/GameInstance.h"
 #include "Kismet/GameplayStatics.h"
 #include "Story/StoryDirector.h"
+#include "Writing/DailyWritingSubsystem.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWritingDesk, Log, All);
 
@@ -49,23 +51,44 @@ void AWritingDesk::Interact(AActor* Interactor)
 	PlayerCharacter->EnterWritingMode(this);
 }
 
-void AWritingDesk::SubmitWritingCompleteSignal()
+bool AWritingDesk::SubmitDailyWriting(FSubmittedDailyRecord& OutRecord)
 {
+	OutRecord = FSubmittedDailyRecord();
 	AStoryDirector* Director = Cast<AStoryDirector>(
 		UGameplayStatics::GetActorOfClass(GetWorld(), AStoryDirector::StaticClass()));
-	if (!Director)
+	const FGameplayTag SubmittedTag = FGameplayTag::RequestGameplayTag(
+		TEXT("Story.Trigger.DailyWritingSubmitted"), false);
+	if (!Director || !SubmittedTag.IsValid())
 	{
-		UE_LOG(LogWritingDesk, Warning, TEXT("Report sealed signal failed: StoryDirector not found."));
-		return;
+		UE_LOG(LogWritingDesk, Warning,
+			TEXT("Daily writing was not submitted: StoryDirector or DailyWritingSubmitted tag is unavailable."));
+		return false;
+	}
+
+	UGameInstance* GameInstance = GetGameInstance();
+	UDailyWritingSubsystem* Writing = GameInstance
+		? GameInstance->GetSubsystem<UDailyWritingSubsystem>()
+		: nullptr;
+	if (!Writing || !Writing->SubmitCurrentDay(OutRecord))
+	{
+		UE_LOG(LogWritingDesk, Warning, TEXT("Daily writing submit failed: the current record is incomplete or already submitted."));
+		return false;
 	}
 
 	FStorySignal Signal;
-	Signal.Trigger = FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.ReportSealed"), false);
+	Signal.Trigger = SubmittedTag;
 	Signal.SourceID = TEXT("WritingDesk");
-	Signal.ContextName = QuestID;
+	Signal.ContextName = FName(*FString::Printf(TEXT("Day.%d"), OutRecord.Day));
 	Director->SubmitStorySignal(Signal);
 
 	OnWritingSessionEnded();
+	return true;
+}
+
+void AWritingDesk::SubmitWritingCompleteSignal()
+{
+	FSubmittedDailyRecord Record;
+	SubmitDailyWriting(Record);
 }
 
 void AWritingDesk::OnInteractionBoxBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)

@@ -5,6 +5,8 @@
 #include "Story/Flow/StoryStateTreeNodes.h"
 #include "Story/Flow/StoryFlowBlueprintLibrary.h"
 #include "Quest/LetterDefinition.h"
+#include "Quest/DialogueDefinition.h"
+#include "Commission/CommissionDefinition.h"
 #include "Story/PrisonArrival/PrisonArrivalSequenceActor.h"
 #include "Components/StateTreeComponent.h"
 #include "UObject/UnrealType.h"
@@ -54,12 +56,31 @@ bool FStoryFlowStateTreeApiTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("Set-notice-quest task is available"), FStoryStateTreeSetNoticeQuestTask::StaticStruct());
 	TestNotNull(TEXT("Set-notice-quest task exposes slot index"),
 		FindFProperty<FIntProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("SlotIndex")));
-	TestNotNull(TEXT("Set-notice-quest task exposes QuestID"),
+	TestNull(TEXT("Set-notice-quest task no longer mixes a QuestID with the asset"),
 		FindFProperty<FNameProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("QuestID")));
+	const FObjectPropertyBase* CommissionProperty = FindFProperty<FObjectPropertyBase>(
+		FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("Commission"));
+	TestNotNull(TEXT("Set-notice-quest task exposes a direct commission asset"), CommissionProperty);
+	if (CommissionProperty)
+	{
+		TestEqual(TEXT("Set-notice-quest accepts commission definitions"),
+			CommissionProperty->PropertyClass.Get(), UCommissionDefinition::StaticClass());
+	}
 	TestNotNull(TEXT("Set-notice-quest task exposes State"),
 		FindFProperty<FEnumProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("State")));
 	TestNull(TEXT("Set-notice-quest task no longer exposes a raw FNoticeQuest"),
 		FindFProperty<FStructProperty>(FStoryStateTreeSetNoticeQuestTaskInstanceData::StaticStruct(), TEXT("Quest")));
+
+	const FObjectPropertyBase* DialogueProperty = FindFProperty<FObjectPropertyBase>(
+		FStoryStateTreeStartDialogueTaskInstanceData::StaticStruct(), TEXT("Dialogue"));
+	TestNotNull(TEXT("Start-dialogue task exposes a direct dialogue asset"), DialogueProperty);
+	if (DialogueProperty)
+	{
+		TestEqual(TEXT("Start-dialogue accepts dialogue definitions"),
+			DialogueProperty->PropertyClass.Get(), UDialogueDefinition::StaticClass());
+	}
+	TestNull(TEXT("Start-dialogue task no longer mixes DialogueTreeID with the asset"),
+		FindFProperty<FNameProperty>(FStoryStateTreeStartDialogueTaskInstanceData::StaticStruct(), TEXT("DialogueTreeID")));
 
 	const FStoryStateTreeDayCondition DayNode;
 	const FStoryStateTreeTagCondition TagNode;

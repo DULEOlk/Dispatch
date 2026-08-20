@@ -1,9 +1,19 @@
 #include "Quest/ClueSubsystem.h"
 
+#include "Commission/CommissionDefinition.h"
 #include "Engine/DataTable.h"
 #include "Quest/DispatchContentSettings.h"
 
 bool UClueSubsystem::CollectClue(const FName ClueID)
+{
+	return CollectClueWithContext(ClueID, INDEX_NONE, NAME_None, NAME_None);
+}
+
+bool UClueSubsystem::CollectClueWithContext(
+	const FName ClueID,
+	const int32 AcquiredDay,
+	const FName SourceID,
+	const FName CommissionID)
 {
 	if (ClueID.IsNone())
 	{
@@ -16,10 +26,20 @@ bool UClueSubsystem::CollectClue(const FName ClueID)
 		return false;
 	}
 
-	const bool bAlreadyCollected = CollectedClueIDs.Contains(ClueID);
-	CollectedClueIDs.Add(ClueID);
-	if (!bAlreadyCollected)
+	if (FCollectedClueRecord* Existing = CollectedClues.Find(ClueID))
 	{
+		if (Existing->AcquiredDay == INDEX_NONE && AcquiredDay != INDEX_NONE) Existing->AcquiredDay = AcquiredDay;
+		if (Existing->SourceID.IsNone() && !SourceID.IsNone()) Existing->SourceID = SourceID;
+		if (Existing->CommissionID.IsNone() && !CommissionID.IsNone()) Existing->CommissionID = CommissionID;
+	}
+	else
+	{
+		FCollectedClueRecord Record;
+		Record.ClueID = ClueID;
+		Record.AcquiredDay = AcquiredDay;
+		Record.SourceID = SourceID;
+		Record.CommissionID = CommissionID;
+		CollectedClues.Add(ClueID, Record);
 		OnClueCollected.Broadcast(ClueID);
 		OnClueCollectedNative.Broadcast(ClueID);
 	}
@@ -29,7 +49,7 @@ bool UClueSubsystem::CollectClue(const FName ClueID)
 
 bool UClueSubsystem::HasClue(const FName ClueID) const
 {
-	return !ClueID.IsNone() && CollectedClueIDs.Contains(ClueID);
+	return !ClueID.IsNone() && CollectedClues.Contains(ClueID);
 }
 
 bool UClueSubsystem::HasClueDefinition(const FName ClueID) const
@@ -69,7 +89,121 @@ bool UClueSubsystem::FindClueDefinition(const FName ClueID, FClueDefinitionRow& 
 
 TArray<FName> UClueSubsystem::GetCollectedClueIDs() const
 {
-	return CollectedClueIDs.Array();
+	TArray<FName> Result;
+	CollectedClues.GetKeys(Result);
+	return Result;
+}
+
+TArray<FCollectedClueRecord> UClueSubsystem::GetCollectedClueRecords() const
+{
+	TArray<FCollectedClueRecord> Result;
+	CollectedClues.GenerateValueArray(Result);
+	return Result;
+}
+
+bool UClueSubsystem::UnlockLead(
+	const FName LeadID,
+	const int32 UnlockedDay,
+	const FName CommissionID)
+{
+	if (LeadID.IsNone())
+	{
+		return false;
+	}
+	const FName LeadKey = MakeLeadKey(CommissionID, LeadID);
+	if (FUnlockedLeadRecord* Existing = UnlockedLeads.Find(LeadKey))
+	{
+		if (Existing->UnlockedDay == INDEX_NONE && UnlockedDay != INDEX_NONE) Existing->UnlockedDay = UnlockedDay;
+		return true;
+	}
+
+	FUnlockedLeadRecord Record;
+	Record.LeadID = LeadID;
+	Record.UnlockedDay = UnlockedDay;
+	Record.CommissionID = CommissionID;
+	UnlockedLeads.Add(LeadKey, Record);
+	OnLeadUnlocked.Broadcast(LeadID);
+	return true;
+}
+
+bool UClueSubsystem::HasLead(const FName LeadID) const
+{
+	if (LeadID.IsNone()) return false;
+	for (const TPair<FName, FUnlockedLeadRecord>& Pair : UnlockedLeads)
+	{
+		if (Pair.Value.LeadID == LeadID) return true;
+	}
+	return false;
+}
+
+bool UClueSubsystem::HasLeadForCommission(const FName CommissionID, const FName LeadID) const
+{
+	return !CommissionID.IsNone() && !LeadID.IsNone()
+		&& UnlockedLeads.Contains(MakeLeadKey(CommissionID, LeadID));
+}
+
+TArray<FName> UClueSubsystem::GetUnlockedLeadIDs() const
+{
+	TArray<FName> Result;
+	for (const TPair<FName, FUnlockedLeadRecord>& Pair : UnlockedLeads) Result.Add(Pair.Value.LeadID);
+	return Result;
+}
+
+TArray<FName> UClueSubsystem::GetUnlockedLeadIDsForCommission(const FName CommissionID) const
+{
+	TArray<FName> Result;
+	for (const TPair<FName, FUnlockedLeadRecord>& Pair : UnlockedLeads)
+	{
+		if (Pair.Value.CommissionID == CommissionID) Result.Add(Pair.Value.LeadID);
+	}
+	return Result;
+}
+
+TArray<FUnlockedLeadRecord> UClueSubsystem::GetUnlockedLeadRecords() const
+{
+	TArray<FUnlockedLeadRecord> Result;
+	UnlockedLeads.GenerateValueArray(Result);
+	return Result;
+}
+
+bool UClueSubsystem::TryUnlockLeadFromPair(
+	const UCommissionDefinition* Commission,
+	const FName FirstClueID,
+	const FName SecondClueID,
+	const int32 UnlockedDay,
+	FName& OutLeadID)
+{
+	OutLeadID = NAME_None;
+	if (!IsValid(Commission) || FirstClueID.IsNone() || SecondClueID.IsNone()
+		|| FirstClueID == SecondClueID || !HasClue(FirstClueID) || !HasClue(SecondClueID))
+	{
+		return false;
+	}
+
+	for (const FCommissionLeadDefinition& Lead : Commission->Leads)
+	{
+		const bool bMatches =
+			(Lead.FirstClueID == FirstClueID && Lead.SecondClueID == SecondClueID)
+			|| (Lead.FirstClueID == SecondClueID && Lead.SecondClueID == FirstClueID);
+		if (!bMatches)
+		{
+			continue;
+		}
+		if (!UnlockLead(Lead.LeadID, UnlockedDay, Commission->CommissionID))
+		{
+			return false;
+		}
+		OutLeadID = Lead.LeadID;
+		return true;
+	}
+	return false;
+}
+
+FName UClueSubsystem::MakeLeadKey(const FName CommissionID, const FName LeadID)
+{
+	return CommissionID.IsNone()
+		? LeadID
+		: FName(*FString::Printf(TEXT("%s::%s"), *CommissionID.ToString(), *LeadID.ToString()));
 }
 
 const UDataTable* UClueSubsystem::ResolveClueTable() const

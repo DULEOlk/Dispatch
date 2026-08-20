@@ -151,6 +151,11 @@ void ULetterWidgetBase::ActivateLetterInputMode()
 	bOwnsInputMode = true;
 }
 
+bool ULetterWidgetBase::IsReturnWidgetActive() const
+{
+	return IsValid(ReturnWidget) && ReturnWidget->IsInViewport();
+}
+
 void ULetterWidgetBase::RestoreGameInputMode()
 {
 	if (!bOwnsInputMode)
@@ -160,10 +165,12 @@ void ULetterWidgetBase::RestoreGameInputMode()
 
 	if (APlayerController* PlayerController = GetOwningPlayer())
 	{
-		if (IsValid(ReturnWidget) && ReturnWidget->IsInViewport())
+		if (IsReturnWidgetActive())
 		{
-			FInputModeUIOnly InputMode;
+			FInputModeGameAndUI InputMode;
 			InputMode.SetWidgetToFocus(ReturnWidget->TakeWidget());
+			InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+			InputMode.SetHideCursorDuringCapture(false);
 			PlayerController->SetInputMode(InputMode);
 			PlayerController->bShowMouseCursor = true;
 		}

@@ -9,6 +9,7 @@ class APlayerCharacter;
 class ANPCCharacter;
 class AStoryDirector;
 class UClueSubsystem;
+class UCommissionDefinition;
 class UDataTable;
 class UDialogueSubsystem;
 class UNPCSceneSubsystem;
@@ -23,20 +24,35 @@ class DISPATCH_API UCommissionSubsystem : public UGameInstanceSubsystem
 public:
 	virtual void Deinitialize() override;
 
-	UFUNCTION(BlueprintCallable, Category = "Commission")
+	UFUNCTION(BlueprintCallable, Category = "Commission", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy Commission DataTable lookup. Use SetPendingDispatchCommissionDefinition."))
 	bool SetPendingDispatchCommission(FName CommissionID);
+
+	UFUNCTION(BlueprintCallable, Category = "Commission")
+	bool SetPendingDispatchCommissionDefinition(UCommissionDefinition* Commission);
 
 	UFUNCTION(BlueprintPure, Category = "Commission")
 	FName GetPendingDispatchCommissionID() const { return PendingDispatchCommissionID; }
 
 	UFUNCTION(BlueprintPure, Category = "Commission")
+	UCommissionDefinition* GetPendingDispatchCommissionDefinition() const { return PendingDispatchCommissionDefinition; }
+
+	UFUNCTION(BlueprintPure, Category = "Commission", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy Commission DataTable lookup. Use ResolveCommissionDefinitionAsset."))
 	bool ResolveCommissionDefinition(FName CommissionID, FResolvedCommissionDefinition& OutDefinition) const;
+
+	UFUNCTION(BlueprintPure, Category = "Commission")
+	bool ResolveCommissionDefinitionAsset(const UCommissionDefinition* Commission, FResolvedCommissionDefinition& OutDefinition) const;
 
 	UFUNCTION(BlueprintPure, Category = "Commission")
 	bool CanOpenPendingCommissionForNPC(ANPCCharacter* TargetNPC) const;
 
-	UFUNCTION(BlueprintCallable, Category = "Commission|Draft")
+	UFUNCTION(BlueprintCallable, Category = "Commission|Draft", meta = (DeprecatedFunction,
+		DeprecationMessage = "Legacy Commission DataTable lookup. Use BeginDraftFromDefinition."))
 	bool BeginDraft(FName CommissionID, ANPCCharacter* TargetNPC);
+
+	UFUNCTION(BlueprintCallable, Category = "Commission|Draft")
+	bool BeginDraftFromDefinition(UCommissionDefinition* Commission, ANPCCharacter* TargetNPC);
 
 	UFUNCTION(BlueprintCallable, Category = "Commission|Draft")
 	bool SetPreparationSlot(int32 SlotIndex, const FCommissionPreparationRef& Preparation);
@@ -70,6 +86,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Commission|Instance")
 	TArray<FCommissionInstance> GetCommissionInstances() const;
 
+	UFUNCTION(BlueprintPure, Category = "Commission|Instance")
+	bool HasResolvedCommissionOutcome(FName CommissionID, FName OutcomeID = NAME_None) const;
+
 	UFUNCTION(BlueprintCallable, Category = "Commission|Instance")
 	bool MarkCommissionReady(FGuid InstanceID);
 
@@ -95,7 +114,10 @@ private:
 	bool ValidateExternalReferences(
 		FName CommissionID,
 		FName RuleSetID,
-		const FCommissionRuleSetRow& RuleSet) const;
+		const FCommissionRuleSetRow& RuleSet,
+		bool bDirectDefinition = false) const;
+	bool ResolveCurrentDraftDefinition(FResolvedCommissionDefinition& OutDefinition) const;
+	bool ResolveInstanceDefinition(const FCommissionInstance& Instance, FResolvedCommissionDefinition& OutDefinition) const;
 	bool BuildEvaluationContext(FCommissionEvaluationContext& OutContext) const;
 	bool IsPreparationAvailable(const FCommissionPreparationRef& Preparation, FString& OutDetail) const;
 	bool SetError(FName CommissionID, FName RuleSetID, FName NPCID, FGuid InstanceID,
@@ -118,6 +140,9 @@ private:
 
 	UPROPERTY(Transient)
 	FName PendingDispatchCommissionID = NAME_None;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCommissionDefinition> PendingDispatchCommissionDefinition = nullptr;
 
 	UPROPERTY(Transient)
 	FCommissionDraft CurrentDraft;

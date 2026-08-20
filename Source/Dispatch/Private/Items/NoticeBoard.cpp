@@ -2,6 +2,7 @@
 
 #include "Camera/CameraComponent.h"
 #include "Characters/PlayerCharacter.h"
+#include "Commission/CommissionDefinition.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "NiagaraComponent.h"
@@ -187,6 +188,51 @@ bool ANoticeBoard::SetQuestSlotByID(const int32 SlotIndex, const FName QuestID, 
 	Quest.State = State;
 
 	return SetQuestSlotData(SlotIndex, Quest);
+}
+
+bool ANoticeBoard::SetCommissionSlot(
+	const int32 SlotIndex,
+	UCommissionDefinition* Commission,
+	const EQuestState State)
+{
+	if (!IsValid(Commission))
+	{
+		return false;
+	}
+
+	FString ValidationError;
+	if (!Commission->ValidateDefinition(ValidationError))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("SetCommissionSlot: invalid commission '%s': %s"),
+			*GetNameSafe(Commission), *ValidationError);
+		return false;
+	}
+
+	return SetQuestSlotData(SlotIndex, MakeNoticeQuestFromDefinition(Commission, State));
+}
+
+FNoticeQuest ANoticeBoard::MakeNoticeQuestFromDefinition(
+	const UCommissionDefinition* Commission,
+	const EQuestState State)
+{
+	FNoticeQuest Result;
+	if (!IsValid(Commission))
+	{
+		return Result;
+	}
+
+	Result.QuestID = Commission->CommissionID;
+	Result.Commission = const_cast<UCommissionDefinition*>(Commission);
+	Result.Title = Commission->Display.QuestTitle;
+	Result.QuestSummary = Commission->Display.QuestSummary;
+	Result.Description = Commission->Display.QuestDescription;
+	Result.QuestMeta = Commission->Display.QuestMeta;
+	Result.QuestLocation = Commission->Display.QuestLocation;
+	Result.QuestListIcon = Commission->Display.QuestListIcon;
+	Result.QuestDetailImage = Commission->Display.QuestDetailImage;
+	Result.QuestMapImage = Commission->Display.QuestMapImage;
+	Result.State = State;
+	return Result;
 }
 
 FQuestInfo ANoticeBoard::MakeQuestInfoFromNoticeQuest(const FNoticeQuest& Quest)

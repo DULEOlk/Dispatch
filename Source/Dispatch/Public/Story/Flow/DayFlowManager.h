@@ -5,6 +5,8 @@
 #include "Story/Rules/StoryRuleTypes.h"
 #include "DayFlowManager.generated.h"
 
+class UDailyWritingSubsystem;
+
 UENUM(BlueprintType)
 enum class EStoryDayPhase : uint8 { NotStarted, StartingDay, PlayingDay, ResolvingDay, Transitioning, EndingGame };
 
@@ -30,8 +32,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Day") bool CompleteDayTransition();
 	UFUNCTION(BlueprintPure, Category = "Day") bool CanEndCurrentDay() const;
 	UFUNCTION(BlueprintPure, Category = "Day") UDayDefinition* GetCurrentDefinition() const;
+#if WITH_DEV_AUTOMATION_TESTS
+	void SetWritingSubsystemForTesting(UDailyWritingSubsystem* InWriting) { WritingForTesting = InWriting; }
+#endif
 private:
 	TSet<FName> CompletedWork;
+	UPROPERTY(Transient)
 	TObjectPtr<UDayDefinition> CurrentDefinition;
 	bool LoadDay(int32 Day);
+	bool ActivateDailyWriting() const;
+	UDailyWritingSubsystem* ResolveWritingSubsystem() const;
+	UPROPERTY(Transient) TObjectPtr<UDailyWritingSubsystem> WritingForTesting;
 };

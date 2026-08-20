@@ -9,6 +9,9 @@
 
 class ANPCCharacter;
 class UTexture2D;
+class UCommissionDefinition;
+class UDialogueDefinition;
+class ULetterDefinition;
 
 UENUM(BlueprintType)
 enum class ENPCCommissionState : uint8
@@ -45,6 +48,27 @@ enum class ECommissionInstanceState : uint8
 	ReadyToResolve,
 	Resolved,
 	Cancelled
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FCommissionLeadDefinition
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lead")
+	FName LeadID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lead")
+	FName FirstClueID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lead")
+	FName SecondClueID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lead", meta = (MultiLine = "true"))
+	FText MarginNote;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lead", meta = (MultiLine = "true"))
+	FText InvestigationText;
 };
 
 USTRUCT(BlueprintType)
@@ -125,6 +149,9 @@ struct DISPATCH_API FCommissionBranchConditions
 	TArray<FName> RequiredClueIDs;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Conditions|World")
+	TArray<FName> RequiredLeadIDs;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Conditions|World")
 	FGameplayTagContainer RequiredWorldTags;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Conditions|World")
@@ -161,9 +188,17 @@ struct DISPATCH_API FCommissionOutcome
 	FText ResultSummary;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation")
-	FName ReturnDialogueTreeID = NAME_None;
+	TObjectPtr<UDialogueDefinition> ReturnDialogue = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation")
+	TObjectPtr<ULetterDefinition> ResultLetter = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation",
+		meta = (DeprecatedProperty, DeprecationMessage = "Legacy dialogue DataTable ID. Use ReturnDialogue."))
+	FName ReturnDialogueTreeID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation",
+		meta = (DeprecatedProperty, DeprecationMessage = "Legacy letter ID. Use ResultLetter."))
 	FName ResultLetterID = NAME_None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation")
@@ -254,6 +289,9 @@ struct DISPATCH_API FResolvedCommissionDefinition
 	FName RuleSetID = NAME_None;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Commission")
+	TObjectPtr<UCommissionDefinition> Definition = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Commission")
 	FResolvedQuestContent QuestContent;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Commission")
@@ -272,6 +310,7 @@ struct DISPATCH_API FCommissionEvaluationContext
 	UPROPERTY(BlueprintReadWrite, Category = "Commission|Evaluation") ENPCBodyState BodyState = ENPCBodyState::Healthy;
 	UPROPERTY(BlueprintReadWrite, Category = "Commission|Evaluation") TArray<FCommissionPreparationRef> Preparations;
 	UPROPERTY(BlueprintReadWrite, Category = "Commission|Evaluation") TSet<FName> ClueIDs;
+	UPROPERTY(BlueprintReadWrite, Category = "Commission|Evaluation") TSet<FName> LeadIDs;
 	UPROPERTY(BlueprintReadWrite, Category = "Commission|Evaluation") FGameplayTagContainer WorldTags;
 };
 
@@ -315,6 +354,7 @@ struct DISPATCH_API FCommissionDraft
 	GENERATED_BODY()
 
 	UPROPERTY(BlueprintReadOnly, Category = "Commission|Draft") FName CommissionID = NAME_None;
+	UPROPERTY(BlueprintReadOnly, Category = "Commission|Draft") TObjectPtr<UCommissionDefinition> Definition = nullptr;
 	UPROPERTY(BlueprintReadOnly, Category = "Commission|Draft") FName NPCID = NAME_None;
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Commission|Draft") TWeakObjectPtr<ANPCCharacter> TargetNPC;
 	UPROPERTY(BlueprintReadOnly, Category = "Commission|Draft") TArray<FCommissionPreparationRef> Preparations;
@@ -327,6 +367,7 @@ struct DISPATCH_API FCommissionInstance
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FGuid InstanceID;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName CommissionID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") TObjectPtr<UCommissionDefinition> Definition = nullptr;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName NPCID = NAME_None;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") TArray<FCommissionPreparationRef> Preparations;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName ResolvedOutcomeID = NAME_None;

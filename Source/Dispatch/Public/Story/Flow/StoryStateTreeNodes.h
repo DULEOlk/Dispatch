@@ -10,6 +10,9 @@
 #include "StoryStateTreeNodes.generated.h"
 
 class AActor;
+class UCommissionDefinition;
+class UDialogueDefinition;
+class UDayDefinition;
 class USoundBase;
 class ULetterDefinition;
 class UStoryObjectiveDefinition;
@@ -417,7 +420,7 @@ struct DISPATCH_API FStoryStateTreeSetNoticeQuestTaskInstanceData
 	int32 SlotIndex = 0;
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
-	FName QuestID = NAME_None;
+	TObjectPtr<UCommissionDefinition> Commission = nullptr;
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
 	EQuestState State = EQuestState::Available;
@@ -439,10 +442,10 @@ struct DISPATCH_API FStoryStateTreePublishWritingTaskInstanceData
 	GENERATED_BODY()
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
-	FName QuestID = NAME_None;
+	TObjectPtr<UDayDefinition> DayDefinition = nullptr;
 };
 
-USTRUCT(DisplayName = "Story: Publish Writing Quest")
+USTRUCT(DisplayName = "Story: Begin Daily Writing")
 struct DISPATCH_API FStoryStateTreePublishWritingTask : public FStateTreeTaskCommonBase
 {
 	GENERATED_BODY()
@@ -461,7 +464,7 @@ struct DISPATCH_API FStoryStateTreeStartDialogueTaskInstanceData
 	TObjectPtr<AActor> TargetNPC = nullptr;
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
-	FName DialogueTreeID = NAME_None;
+	TObjectPtr<UDialogueDefinition> Dialogue = nullptr;
 };
 
 USTRUCT(DisplayName = "Story: Start Dialogue")

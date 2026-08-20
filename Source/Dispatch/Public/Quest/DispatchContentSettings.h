@@ -14,7 +14,8 @@ class DISPATCH_API UDispatchContentSettings : public UDeveloperSettings
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only legacy quest table. Use CommissionDefinition and UDayDefinition assets."))
 	TSoftObjectPtr<UDataTable> QuestTable;
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content")
@@ -23,19 +24,24 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content")
 	TSoftObjectPtr<UDataTable> ClueTable;
 
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only. Put daily writing sections directly on UDayDefinition."))
 	TSoftObjectPtr<UDataTable> ReportTemplateTable;
 
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only. Put daily writing sections directly on UDayDefinition."))
 	TSoftObjectPtr<UDataTable> ReportSectionTable;
 
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only. Put daily writing options directly on UDayDefinition."))
 	TSoftObjectPtr<UDataTable> ReportOptionTable;
 
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Report", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only. Use UDailyWritingSubsystem with UDayDefinition::DailyWriting."))
 	TSoftObjectPtr<UDataTable> WritingDefinitionTable;
 
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Dialogue")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Dialogue", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only. Create one UDialogueDefinition asset per conversation session."))
 	TSoftObjectPtr<UDataTable> DialogueTable;
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|NPC Scene")
@@ -47,7 +53,8 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|NPC Interaction")
 	TSoftClassPtr<UDialogueScreenWidget> DialogueWidgetClass;
 
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Commission")
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Commission", meta = (DeprecatedProperty,
+		DeprecationMessage = "Migration-only. Create one UCommissionDefinition asset per commission."))
 	TSoftObjectPtr<UDataTable> CommissionRulesTable;
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Content|Commission")

@@ -1,6 +1,7 @@
 #include "Story/Flow/StoryStateTreeNodes.h"
 
 #include "Component/StoryHUDMessageComponent.h"
+#include "Commission/CommissionDefinition.h"
 #include "Controller/DispatchPlayerController.h"
 #include "DayNight/ADayNightManager.h"
 #include "Engine/GameInstance.h"
@@ -11,15 +12,16 @@
 #include "Items/NoticeBoard.h"
 #include "Characters/NPCCharacter.h"
 #include "Component/NPCRoutineComponent.h"
+#include "Quest/DialogueDefinition.h"
 #include "Quest/DialogueSubsystem.h"
 #include "NPC/NPCSceneSubsystem.h"
-#include "Quest/QuestSubsystem.h"
 #include "Quest/LetterDefinition.h"
 #include "Sound/SoundBase.h"
 #include "StateTreeExecutionContext.h"
 #include "Story/Flow/StoryObjectiveDefinition.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryDirector.h"
+#include "Writing/DailyWritingSubsystem.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogStoryStateTreeNodes, Log, All);
 
@@ -475,7 +477,7 @@ EStateTreeRunStatus FStoryStateTreeSetNoticeQuestTask::EnterState(
 		return EStateTreeRunStatus::Failed;
 	}
 
-	return NoticeBoard->SetQuestSlotByID(Data.SlotIndex, Data.QuestID, Data.State)
+	return NoticeBoard->SetCommissionSlot(Data.SlotIndex, Data.Commission, Data.State)
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
 }
@@ -486,22 +488,22 @@ EStateTreeRunStatus FStoryStateTreePublishWritingTask::EnterState(
 {
 	AStoryDirector* Director = GetDirector(Context);
 	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
-	if (Data.QuestID.IsNone())
+	if (!Data.DayDefinition)
 	{
-		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("PublishWriting task failed: QuestID is None."));
+		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("BeginDailyWriting task failed: DayDefinition is null."));
 		return EStateTreeRunStatus::Failed;
 	}
 
 	UWorld* World = Director ? Director->GetWorld() : nullptr;
 	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
-	UQuestSubsystem* QuestSubsystem = GameInstance ? GameInstance->GetSubsystem<UQuestSubsystem>() : nullptr;
-	if (!QuestSubsystem)
+	UDailyWritingSubsystem* Writing = GameInstance ? GameInstance->GetSubsystem<UDailyWritingSubsystem>() : nullptr;
+	if (!Writing)
 	{
-		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("PublishWriting task failed: UQuestSubsystem not available."));
+		UE_LOG(LogStoryStateTreeNodes, Warning, TEXT("BeginDailyWriting task failed: UDailyWritingSubsystem not available."));
 		return EStateTreeRunStatus::Failed;
 	}
 
-	return QuestSubsystem->PublishQuestByID(Data.QuestID)
+	return Writing->BeginDay(Data.DayDefinition)
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;
 }
@@ -512,7 +514,7 @@ EStateTreeRunStatus FStoryStateTreeStartDialogueTask::EnterState(
 {
 	AStoryDirector* Director = GetDirector(Context);
 	const FInstanceDataType& Data = Context.GetInstanceData<FInstanceDataType>(*this);
-	if (!Director || Data.DialogueTreeID.IsNone())
+	if (!Director || !Data.Dialogue)
 	{
 		return EStateTreeRunStatus::Failed;
 	}
@@ -527,8 +529,8 @@ EStateTreeRunStatus FStoryStateTreeStartDialogueTask::EnterState(
 
 	ANPCCharacter* NPC = Cast<ANPCCharacter>(Data.TargetNPC);
 	const bool bStarted = NPC
-		? DialogueSubsystem->StartStoryDialogueForNPC(NPC, Data.DialogueTreeID)
-		: DialogueSubsystem->StartDialogue(Data.DialogueTreeID);
+		? DialogueSubsystem->StartDialogueDefinitionForNPC(NPC, Data.Dialogue)
+		: DialogueSubsystem->StartDialogueDefinition(Data.Dialogue);
 	return bStarted
 		? EStateTreeRunStatus::Succeeded
 		: EStateTreeRunStatus::Failed;

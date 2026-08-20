@@ -107,7 +107,7 @@ bool FCommissionRuleEvaluator::ValidateRuleSet(
 
 		const FCommissionBranchConditions& Conditions = Branch.Conditions;
 		if (!ValidateNames(Conditions.AllowedNPCIDs) || !ValidateNames(Conditions.ForbiddenNPCIDs)
-			|| !ValidateNames(Conditions.RequiredClueIDs))
+			|| !ValidateNames(Conditions.RequiredClueIDs) || !ValidateNames(Conditions.RequiredLeadIDs))
 		{
 			return SetValidationError(OutError, CommissionID, RuleSetID,
 				FString::Printf(TEXT("OutcomeID '%s' contains an empty NPC or clue reference."), *Branch.OutcomeID.ToString()));
@@ -160,6 +160,7 @@ bool FCommissionRuleEvaluator::HasAnyConditions(const FCommissionBranchCondition
 		|| !Conditions.RequiredNPCTags.IsEmpty() || !Conditions.ForbiddenNPCTags.IsEmpty()
 		|| !Conditions.RequiredPreparations.IsEmpty() || !Conditions.AnyPreparations.IsEmpty()
 		|| !Conditions.ForbiddenPreparations.IsEmpty() || !Conditions.RequiredClueIDs.IsEmpty()
+		|| !Conditions.RequiredLeadIDs.IsEmpty()
 		|| !Conditions.RequiredWorldTags.IsEmpty() || !Conditions.ForbiddenWorldTags.IsEmpty()
 		|| Conditions.bUseMinimumTrustLevel || Conditions.bUseRequiredBodyState;
 }
@@ -302,6 +303,13 @@ bool FCommissionRuleEvaluator::Matches(
 	for (const FName RequiredClueID : Conditions.RequiredClueIDs)
 	{
 		if (!Context.ClueIDs.Contains(RequiredClueID))
+		{
+			return false;
+		}
+	}
+	for (const FName RequiredLeadID : Conditions.RequiredLeadIDs)
+	{
+		if (!Context.LeadIDs.Contains(RequiredLeadID))
 		{
 			return false;
 		}

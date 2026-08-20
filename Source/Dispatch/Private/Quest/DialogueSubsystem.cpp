@@ -1,6 +1,7 @@
 #include "Quest/DialogueSubsystem.h"
 
 #include "Characters/NPCCharacter.h"
+#include "Commission/CommissionDefinition.h"
 #include "Commission/CommissionSubsystem.h"
 #include "Component/NPCCommissionComponent.h"
 #include "Component/NPCDialogueComponent.h"
@@ -9,17 +10,25 @@
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "GameplayTagContainer.h"
+#include "Kismet/GameplayStatics.h"
 #include "NPC/NPCInteractionTypes.h"
 #include "Quest/ClueSubsystem.h"
+#include "Quest/DialogueDefinition.h"
 #include "Quest/DispatchContentSettings.h"
 #include "Quest/DispatchDialogueTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
+#include "Story/StoryDirector.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDialogueSubsystem, Log, All);
 
 bool UDialogueSubsystem::StartDialogue(const FName DialogueTreeID)
 {
 	return StartDialogueInternal(DialogueTreeID, nullptr, EDialogueSessionMode::Story, false);
+}
+
+bool UDialogueSubsystem::StartDialogueDefinition(UDialogueDefinition* Dialogue)
+{
+	return StartDialogueDefinitionInternal(Dialogue, nullptr);
 }
 
 bool UDialogueSubsystem::StartDialogueForNPC(ANPCCharacter* TargetNPC, const FName DialogueTreeID)
@@ -31,6 +40,92 @@ bool UDialogueSubsystem::StartDialogueForNPC(ANPCCharacter* TargetNPC, const FNa
 	}
 
 	return StartDialogueInternal(DialogueTreeID, TargetNPC, EDialogueSessionMode::Story, false);
+}
+
+bool UDialogueSubsystem::StartDialogueDefinitionForNPC(
+	ANPCCharacter* TargetNPC,
+	UDialogueDefinition* Dialogue)
+{
+	if (!IsValid(TargetNPC))
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("StartDialogueDefinitionForNPC: Target NPC is invalid."));
+		return false;
+	}
+	return StartDialogueDefinitionInternal(Dialogue, TargetNPC);
+}
+
+bool UDialogueSubsystem::StartDialogueDefinitionInternal(
+	UDialogueDefinition* Dialogue,
+	ANPCCharacter* TargetNPC)
+{
+	if (!IsValid(Dialogue))
+	{
+		return false;
+	}
+	FString ValidationError;
+	if (!Dialogue->ValidateDefinition(ValidationError))
+	{
+		UE_LOG(LogDialogueSubsystem, Warning, TEXT("Cannot start dialogue asset '%s': %s"),
+			*GetNameSafe(Dialogue), *ValidationError);
+		return false;
+	}
+
+	if (bSessionActive)
+	{
+		EndDialogue();
+		if (bSessionActive)
+		{
+			return false;
+		}
+	}
+
+	++DialogueGeneration;
+	CurrentDialogueNPC = TargetNPC;
+	bHasNPCStateSnapshot = IsValid(TargetNPC);
+	if (bHasNPCStateSnapshot)
+	{
+		PreviousNPCBehaviorMode = TargetNPC->BehaviorMode;
+		PreviousNPCRoutineState = TargetNPC->NPCRoutineComponent
+			? TargetNPC->NPCRoutineComponent->GetRoutineState()
+			: ENPCRoutineState::Idle;
+		TargetNPC->SetBehaviorMode(ENPCBehaviorMode::InConversation);
+		if (TargetNPC->NPCRoutineComponent)
+		{
+			TargetNPC->NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Talking);
+		}
+	}
+
+	SessionMode = EDialogueSessionMode::Story;
+	bSessionActive = true;
+	bReturnToMenu = false;
+	ActiveDialogueDefinition = Dialogue;
+	ActiveDialogueID = Dialogue->DialogueID;
+	CurrentNodeID = Dialogue->StartNodeID;
+	OnDialogueModeChanged.Broadcast(SessionMode);
+	OnDialogueStartedForNPCNative.Broadcast(ActiveDialogueID, TargetNPC);
+
+	const FDialogueNodeRow* StartNode = GetCurrentNode();
+	if (!StartNode)
+	{
+		AbortDialogueSession();
+		return false;
+	}
+	const EDialogueEffectApplyResult EffectResult = ApplyCurrentNodeEffects();
+	if (EffectResult == EDialogueEffectApplyResult::Failed)
+	{
+		return false;
+	}
+	if (EffectResult == EDialogueEffectApplyResult::Finished)
+	{
+		return true;
+	}
+	OnDialogueNodeStarted.Broadcast(CurrentNodeID, *StartNode);
+	OnDialogueNodeStartedNative.Broadcast(CurrentNodeID, *StartNode);
+	if (StartNode->NodeType == EDialogueNodeType::ExitNode)
+	{
+		CloseDialogueSession();
+	}
+	return true;
 }
 
 bool UDialogueSubsystem::StartStoryDialogueForNPC(ANPCCharacter* TargetNPC, const FName DialogueTreeID)
@@ -201,6 +296,7 @@ bool UDialogueSubsystem::StartDialogueInternal(
 
 	ActiveDialogueID = DialogueTreeID;
 	CurrentNodeID = DialogueTreeID;
+	ActiveDialogueDefinition = nullptr;
 
 	// FIXED: Do NOT auto-advance past the root LineNode.
 	// The UI must wait for ContinueDialogue() before moving to the next node.
@@ -256,6 +352,15 @@ bool UDialogueSubsystem::ContinueDialogue()
 	}
 
 	CurrentNodeID = NextNodeID;
+	const EDialogueEffectApplyResult EffectResult = ApplyCurrentNodeEffects();
+	if (EffectResult == EDialogueEffectApplyResult::Failed)
+	{
+		return false;
+	}
+	if (EffectResult == EDialogueEffectApplyResult::Finished)
+	{
+		return true;
+	}
 
 	if (NextNode->NodeType == EDialogueNodeType::ExitNode)
 	{
@@ -331,6 +436,15 @@ bool UDialogueSubsystem::SelectDialogueChoice(const FName ChoiceID)
 	}
 
 	CurrentNodeID = SelectedChoice->NextNodeID;
+	const EDialogueEffectApplyResult EffectResult = ApplyCurrentNodeEffects();
+	if (EffectResult == EDialogueEffectApplyResult::Failed)
+	{
+		return false;
+	}
+	if (EffectResult == EDialogueEffectApplyResult::Finished)
+	{
+		return true;
+	}
 
 	if (NextNode->NodeType == EDialogueNodeType::ExitNode)
 	{
@@ -481,6 +595,15 @@ bool UDialogueSubsystem::AdvanceDialogue(const int32 ChoiceIndex)
 					return false;
 				}
 				CurrentNodeID = FallbackNext;
+				const EDialogueEffectApplyResult EffectResult = ApplyCurrentNodeEffects();
+				if (EffectResult == EDialogueEffectApplyResult::Failed)
+				{
+					return false;
+				}
+				if (EffectResult == EDialogueEffectApplyResult::Finished)
+				{
+					return true;
+				}
 				if (NextNode->NodeType == EDialogueNodeType::ExitNode)
 				{
 					OnDialogueNodeStarted.Broadcast(CurrentNodeID, *NextNode);
@@ -540,6 +663,7 @@ void UDialogueSubsystem::CloseDialogueSession()
 			const FName EndedID = ActiveDialogueID;
 			ActiveDialogueID = NAME_None;
 			CurrentNodeID = NAME_None;
+			ActiveDialogueDefinition = nullptr;
 			OnDialogueEnded.Broadcast(EndedID);
 			OnDialogueEndedWithIDNative.Broadcast(EndedID);
 			OnDialogueEndedNative.Broadcast();
@@ -556,6 +680,16 @@ void UDialogueSubsystem::CloseDialogueSession()
 
 void UDialogueSubsystem::EndDialogue()
 {
+	EndDialogueInternal(true);
+}
+
+void UDialogueSubsystem::AbortDialogueSession()
+{
+	EndDialogueInternal(false);
+}
+
+void UDialogueSubsystem::EndDialogueInternal(const bool bBroadcastCompletion)
+{
 	if (!bSessionActive && !IsDialogueActive())
 	{
 		return;
@@ -567,6 +701,7 @@ void UDialogueSubsystem::EndDialogue()
 	const FName EndedID = ActiveDialogueID;
 	ActiveDialogueID = NAME_None;
 	CurrentNodeID = NAME_None;
+	ActiveDialogueDefinition = nullptr;
 	CurrentInteractionSetID = NAME_None;
 	SessionMode = EDialogueSessionMode::Story;
 	bReturnToMenu = true;
@@ -583,10 +718,13 @@ void UDialogueSubsystem::EndDialogue()
 	CurrentDialogueNPC.Reset();
 	bHasNPCStateSnapshot = false;
 
-	OnDialogueEnded.Broadcast(EndedID);
-	OnDialogueEndedWithIDNative.Broadcast(EndedID);
-	OnDialogueEndedNative.Broadcast();
-	OnDialogueEndedForNPCNative.Broadcast(EndedID, EndedNPC);
+	if (bBroadcastCompletion)
+	{
+		OnDialogueEnded.Broadcast(EndedID);
+		OnDialogueEndedWithIDNative.Broadcast(EndedID);
+		OnDialogueEndedNative.Broadcast();
+		OnDialogueEndedForNPCNative.Broadcast(EndedID, EndedNPC);
+	}
 	if (EndingMode == EDialogueSessionMode::PlayerInteraction)
 	{
 		OnInteractionMenuChanged.Broadcast();
@@ -680,6 +818,10 @@ bool UDialogueSubsystem::EvaluateConditionsForNPC(const TArray<FDialogueConditio
 		{
 		case EConditionType::HasClue:
 			bMet = Clue && Clue->HasClue(Condition.TargetID);
+			break;
+
+		case EConditionType::HasLead:
+			bMet = Clue && Clue->HasLeadForCommission(Condition.CommissionID, Condition.TargetID);
 			break;
 
 		case EConditionType::HasWorldTag:
@@ -781,8 +923,22 @@ UStoryWorldStateSubsystem* UDialogueSubsystem::ResolveWorldState() const
 	return GI ? GI->GetSubsystem<UStoryWorldStateSubsystem>() : nullptr;
 }
 
+int32 UDialogueSubsystem::ResolveCurrentStoryDay() const
+{
+	if (!GetWorld()) return INDEX_NONE;
+	const AStoryDirector* Director = Cast<AStoryDirector>(
+		UGameplayStatics::GetActorOfClass(GetWorld(), AStoryDirector::StaticClass()));
+	return Director ? Director->GetCurrentStoryDay() : INDEX_NONE;
+}
+
 const FDialogueNodeRow* UDialogueSubsystem::FindNodeRow(const FName NodeID) const
 {
+	if (ActiveDialogueDefinition)
+	{
+		const FDialogueNodeDefinition* Definition = ActiveDialogueDefinition->FindNode(NodeID);
+		return Definition ? &Definition->Node : nullptr;
+	}
+
 	const UDataTable* Table = ResolveDialogueTable();
 	if (!Table)
 	{
@@ -790,6 +946,77 @@ const FDialogueNodeRow* UDialogueSubsystem::FindNodeRow(const FName NodeID) cons
 	}
 
 	return Table->FindRow<FDialogueNodeRow>(NodeID, TEXT("FindDialogueNode"), false);
+}
+
+EDialogueEffectApplyResult UDialogueSubsystem::ApplyCurrentNodeEffects()
+{
+	if (!ActiveDialogueDefinition)
+	{
+		return EDialogueEffectApplyResult::Succeeded;
+	}
+	const FDialogueNodeDefinition* Node = ActiveDialogueDefinition->FindNode(CurrentNodeID);
+	if (!Node)
+	{
+		AbortDialogueSession();
+		return EDialogueEffectApplyResult::Failed;
+	}
+
+	for (const FDialogueEffect& Effect : Node->Effects)
+	{
+		switch (Effect.Type)
+		{
+		case EDialogueEffectType::GrantClue:
+			if (!ResolveClueSubsystem() || !ResolveClueSubsystem()->CollectClueWithContext(
+				Effect.TargetID, ResolveCurrentStoryDay(), ActiveDialogueID, Effect.CommissionID))
+			{
+				UE_LOG(LogDialogueSubsystem, Warning, TEXT("Dialogue effect could not grant clue '%s'."), *Effect.TargetID.ToString());
+				AbortDialogueSession();
+				return EDialogueEffectApplyResult::Failed;
+			}
+			break;
+		case EDialogueEffectType::UnlockLead:
+			if (Effect.CommissionID.IsNone() || !ResolveClueSubsystem()
+				|| !ResolveClueSubsystem()->UnlockLead(
+					Effect.TargetID, ResolveCurrentStoryDay(), Effect.CommissionID))
+			{
+				UE_LOG(LogDialogueSubsystem, Warning, TEXT("Dialogue effect could not unlock lead '%s'."), *Effect.TargetID.ToString());
+				AbortDialogueSession();
+				return EDialogueEffectApplyResult::Failed;
+			}
+			break;
+		case EDialogueEffectType::SetStoryTag:
+			if (!Effect.StoryTag.IsValid() || !ResolveWorldState())
+			{
+				AbortDialogueSession();
+				return EDialogueEffectApplyResult::Failed;
+			}
+			ResolveWorldState()->AddTag(Effect.StoryTag);
+			break;
+		case EDialogueEffectType::SetNamedResult:
+			if (Effect.TargetID.IsNone() || Effect.ValueID.IsNone() || !ResolveWorldState())
+			{
+				AbortDialogueSession();
+				return EDialogueEffectApplyResult::Failed;
+			}
+			ResolveWorldState()->SetNamedResult(Effect.TargetID, Effect.ValueID);
+			break;
+		case EDialogueEffectType::OpenCommission:
+			if (!Effect.Commission || !ResolveCommissionSubsystem()
+				|| !ResolveCommissionSubsystem()->SetPendingDispatchCommissionDefinition(Effect.Commission))
+			{
+				AbortDialogueSession();
+				return EDialogueEffectApplyResult::Failed;
+			}
+			break;
+		case EDialogueEffectType::FinishDialogue:
+			CloseDialogueSession();
+			return EDialogueEffectApplyResult::Finished;
+		default:
+			AbortDialogueSession();
+			return EDialogueEffectApplyResult::Failed;
+		}
+	}
+	return EDialogueEffectApplyResult::Succeeded;
 }
 
 TArray<FNPCInteractionOption> UDialogueSubsystem::EvaluateInteractionOptions(ANPCCharacter* NPC, FName InteractionSetID) const
