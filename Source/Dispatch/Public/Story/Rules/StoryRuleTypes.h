@@ -7,6 +7,8 @@
 #include "StoryRuleTypes.generated.h"
 
 class AStoryEventBase;
+class UCommissionDefinition;
+class UTexture2D;
 
 UCLASS(Abstract, Blueprintable, EditInlineNew, DefaultToInstanced)
 class DISPATCH_API UStoryConditionBase : public UObject
@@ -61,6 +63,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") FText DayTitle;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") int32 RequiredWorkCount = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day") TArray<TSoftObjectPtr<UStoryEventRuleAsset>> AvailableEvents;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") FText NotebookLocation;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") TObjectPtr<UTexture2D> NotebookImage = nullptr;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook", meta = (MultiLine = "true")) FText NotebookMarginNote;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") TArray<TObjectPtr<UCommissionDefinition>> NotebookCommissions;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing") FDailyWritingTemplate DailyWriting;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing|Migration",
 		meta = (DeprecatedProperty, DeprecationMessage = "Temporary migration escape hatch. Configure exactly three writing sections, then disable this."))

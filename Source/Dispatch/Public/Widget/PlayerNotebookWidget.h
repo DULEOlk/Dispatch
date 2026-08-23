@@ -3,12 +3,18 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Items/Item.h"
+#include "Quest/ClueSubsystem.h"
 #include "Quest/QuestTypes.h"
+#include "TimerManager.h"
 #include "PlayerNotebookWidget.generated.h"
 
 class ADispatchPlayerController;
 class UBackgroundBlur;
 class UButton;
+class UClueRecordItemWidget;
+class UClueSubsystem;
+class UDailyWritingSubsystem;
+class UDayDefinition;
 class UImage;
 class UInventorySlotWidget;
 class ULetterDefinition;
@@ -20,6 +26,15 @@ class UScrollBox;
 class UTextBlock;
 class UTexture2D;
 class UWrapBox;
+
+UENUM(BlueprintType)
+enum class EClueComparisonState : uint8
+{
+	None,
+	AwaitingSecondClue,
+	Failed,
+	Succeeded
+};
 
 enum class EInventoryItemAction : uint8
 {
@@ -66,6 +81,57 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
 	void ClearQuestSelection();
 
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	bool BuildCluePage(int32 Day);
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	void BuildClueRecordList();
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	bool SelectClue(FName ClueID);
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	bool CompareSelectedClues();
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	bool IsCluePageInteractive() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	void ClearClueSelection();
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	void RefreshClueComparisonResult();
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
+	void ShowClueInferenceResult();
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	FName GetFirstSelectedClueID() const { return FirstSelectedClueID; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	EClueComparisonState GetClueComparisonState() const { return ClueComparisonState; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	FText GetClueComparisonMessage() const { return ClueComparisonResultText; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	FText GetClueComparisonPairText() const { return ClueComparisonPairText; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	FText GetClueComparisonResultText() const { return ClueComparisonResultText; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	bool IsShowingClueInferenceResult() const { return bShowingClueInferenceResult; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	FText GetClueInferenceText() const { return ClueInferenceText; }
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
+	FText GetClueInvestigationDirection() const { return ClueInvestigationDirection; }
+
+	const TArray<FCollectedClueRecord>& GetDisplayedClueRecords() const { return DisplayedClueRecords; }
+	UDayDefinition* GetDisplayedClueDayDefinition() const { return DisplayedClueDayDefinition; }
+
 	UFUNCTION(BlueprintPure, Category = "Quest|Notebook")
 	UQuestListItemWidget* GetSelectedQuestItem() const { return SelectedQuestItem; }
 
@@ -86,6 +152,19 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Letter")
 	TSubclassOf<ULetterWidgetBase> LetterWidgetClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook")
+	TSubclassOf<UClueRecordItemWidget> ClueRecordItemClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook")
+	TArray<TObjectPtr<UDayDefinition>> NotebookDayDefinitions;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook", meta = (ClampMin = "0.0"))
+	float ClueSuccessFeedbackDuration = 1.5f;
+
+#if WITH_DEV_AUTOMATION_TESTS
+	void SetCluePageDependenciesForTesting(UClueSubsystem* InClues, UDailyWritingSubsystem* InWriting);
+#endif
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -134,6 +213,41 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Inventory|Action")
 	TObjectPtr<UTextBlock> Text_ItemAction;
 
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UScrollBox> ScrollBox_ClueRecords;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueDay;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueLocation;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UImage> Image_ClueDay;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueMarginNote;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UPanelWidget> Panel_ClueComparePrompt;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueComparePrompt;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueComparePair;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueCompareResult;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UPanelWidget> Panel_ClueInference;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueInference;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Clue|Notebook")
+	TObjectPtr<UTextBlock> Text_ClueInvestigationDirection;
 
 private:
 	UFUNCTION()
@@ -152,6 +266,14 @@ private:
 		const TCHAR* FieldName) const;
 	void HandleInventorySlotSelected(UInventorySlotWidget* InventorySlot);
 	void ReleaseGeneratedInventorySlots();
+	void ReleaseGeneratedClueItems();
+	UClueSubsystem* ResolveClueSubsystem() const;
+	UDailyWritingSubsystem* ResolveDailyWritingSubsystem() const;
+	const FCollectedClueRecord* FindDisplayedClueRecord(FName ClueID) const;
+	void SetGeneratedClueSelection(FName SelectedClueID);
+	FText ResolveDisplayedClueTitle(FName ClueID) const;
+	void ScheduleClueInferenceResult();
+	void ClearClueInferenceTimer();
 
 	UFUNCTION()
 	void HandleItemActionClicked();
@@ -179,6 +301,31 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ULetterWidgetBase> ActiveLetterWidget;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UClueRecordItemWidget>> GeneratedClueItems;
+
+	UPROPERTY(Transient)
+	TArray<FCollectedClueRecord> DisplayedClueRecords;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDayDefinition> DisplayedClueDayDefinition;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UClueSubsystem> ClueSubsystemForTesting;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDailyWritingSubsystem> DailyWritingSubsystemForTesting;
+
+	FName FirstSelectedClueID = NAME_None;
+	FName SecondSelectedClueID = NAME_None;
+	EClueComparisonState ClueComparisonState = EClueComparisonState::None;
+	FText ClueComparisonPairText;
+	FText ClueComparisonResultText;
+	FText ClueInferenceText;
+	FText ClueInvestigationDirection;
+	FTimerHandle ClueInferenceTimerHandle;
+	bool bShowingClueInferenceResult = false;
 
 	EInventoryItemAction CurrentInventoryItemAction = EInventoryItemAction::None;
 
