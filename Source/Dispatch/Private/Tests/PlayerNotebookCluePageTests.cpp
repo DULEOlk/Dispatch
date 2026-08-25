@@ -3,14 +3,25 @@
 #include "Misc/AutomationTest.h"
 
 #include "Commission/CommissionDefinition.h"
+#include "Components/ScrollBox.h"
+#include "Components/TextBlock.h"
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "Input/Events.h"
+#include "InputCoreTypes.h"
+#include "Layout/ArrangedChildren.h"
+#include "Layout/Geometry.h"
+#include "Layout/WidgetPath.h"
 #include "Quest/ClueSubsystem.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
+#include "Tests/AutomationEditorCommon.h"
+#include "TimerManager.h"
 #include "Widget/ClueRecordItemWidget.h"
 #include "Widget/PlayerNotebookWidget.h"
 #include "Writing/DailyWritingSubsystem.h"
+#include "UObject/UnrealType.h"
 
 namespace Dispatch::PlayerNotebookCluePageTests
 {
@@ -114,6 +125,58 @@ struct FFixture
 		return Writing->SubmitCurrentDay(Record);
 	}
 };
+
+struct FSimpleClueFixture
+{
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UDailyWritingSubsystem* Writing = NewObject<UDailyWritingSubsystem>(GameInstance);
+	UPlayerNotebookWidget* Notebook = NewObject<UPlayerNotebookWidget>();
+
+	FSimpleClueFixture()
+	{
+		Notebook->SetCluePageDependenciesForTesting(nullptr, Writing);
+	}
+};
+
+struct FWorldSimpleClueFixture
+{
+	UWorld* World = nullptr;
+	UPlayerNotebookWidget* Notebook = nullptr;
+
+	FWorldSimpleClueFixture()
+	{
+		FAutomationEditorCommonUtils::CreateNewMap();
+		World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+		Notebook = World
+			? CreateWidget<UPlayerNotebookWidget>(World, UPlayerNotebookWidget::StaticClass())
+			: nullptr;
+		if (World)
+		{
+			++GFrameCounter;
+			World->GetTimerManager().Tick(0.0f);
+		}
+	}
+
+	void TickTimer(const float DeltaSeconds) const
+	{
+		if (World)
+		{
+			++GFrameCounter;
+			World->GetTimerManager().Tick(DeltaSeconds);
+		}
+	}
+};
+
+bool SetObjectBinding(UObject* Owner, const FName PropertyName, UObject* Value)
+{
+	FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(Owner->GetClass(), PropertyName);
+	if (!Property)
+	{
+		return false;
+	}
+	Property->SetObjectPropertyValue_InContainer(Owner, Value);
+	return true;
+}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -273,6 +336,314 @@ bool FPlayerNotebookCluePairSuccessTest::RunTest(const FString& Parameters)
 		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
 	const TArray<FUnlockedLeadRecord> Leads = Fixture.Clues->GetUnlockedLeadRecords();
 	TestEqual(TEXT("Repeating a successful pair creates no duplicate lead record"), Leads.Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookSimpleClueTestSeedTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.SimpleTest.Seed",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookSimpleClueTestSeedTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FSimpleClueFixture Fixture;
+
+	TestTrue(TEXT("The simple clue test starts without story setup"),
+		Fixture.Notebook->StartSimpleClueTest());
+	const TArray<FCollectedClueRecord>& Records = Fixture.Notebook->GetDisplayedClueRecords();
+	TestEqual(TEXT("The simple clue test initially shows A, B, and D"), Records.Num(), 3);
+	for (const FName ExpectedID : {
+		FName(TEXT("Clue.NotebookTest.A")),
+		FName(TEXT("Clue.NotebookTest.B")),
+		FName(TEXT("Clue.NotebookTest.D"))})
+	{
+		TestTrue(*FString::Printf(TEXT("The initial test page contains %s"), *ExpectedID.ToString()),
+			Records.ContainsByPredicate([ExpectedID](const FCollectedClueRecord& Record)
+			{
+				return Record.ClueID == ExpectedID;
+			}));
+	}
+	TestFalse(TEXT("Generated clue C is hidden before comparing A and B"),
+		Records.ContainsByPredicate([](const FCollectedClueRecord& Record)
+		{
+			return Record.ClueID == FName(TEXT("Clue.NotebookTest.C"));
+		}));
+	TestTrue(TEXT("The simple clue test page is immediately interactive"),
+		Fixture.Notebook->IsCluePageInteractive());
+	TestEqual(TEXT("The visual test does not start a daily writing session"),
+		Fixture.Writing->GetCurrentDay(), INDEX_NONE);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookSimpleClueTestCombinationTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.SimpleTest.Combination",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookSimpleClueTestCombinationTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FSimpleClueFixture Fixture;
+	Fixture.Notebook->StartSimpleClueTest();
+
+	TestTrue(TEXT("Test clue A can be selected"),
+		Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A")));
+	TestTrue(TEXT("Test clue B completes the test combination"),
+		Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.B")));
+	TestEqual(TEXT("A and B report a successful comparison"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
+	TestEqual(TEXT("A and B insert generated clue C into the visible list"),
+		Fixture.Notebook->GetDisplayedClueRecords().Num(), 4);
+	TestTrue(TEXT("Generated clue C is visible after the successful comparison"),
+		Fixture.Notebook->GetDisplayedClueRecords().ContainsByPredicate([](const FCollectedClueRecord& Record)
+		{
+			return Record.ClueID == FName(TEXT("Clue.NotebookTest.C"));
+		}));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.B"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	TestEqual(TEXT("Repeating A and B does not duplicate generated clue C"),
+		Fixture.Notebook->GetDisplayedClueRecords().Num(), 4);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookSimpleClueTestIndependentClueTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.SimpleTest.IndependentClue",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookSimpleClueTestIndependentClueTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FSimpleClueFixture Fixture;
+	Fixture.Notebook->StartSimpleClueTest();
+
+	TestTrue(TEXT("Independent test clue D can be selected"),
+		Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.D")));
+	TestTrue(TEXT("D and A complete a failed comparison"),
+		Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A")));
+	TestEqual(TEXT("D has no valid combination"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Failed);
+	TestEqual(TEXT("A failed D combination does not generate clue C"),
+		Fixture.Notebook->GetDisplayedClueRecords().Num(), 3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookSplitFeedbackBindingsTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.Feedback.SplitBindings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookSplitFeedbackBindingsTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FSimpleClueFixture Fixture;
+	UTextBlock* LegacyPairText = NewObject<UTextBlock>(Fixture.Notebook);
+	UTextBlock* ResultText = NewObject<UTextBlock>(Fixture.Notebook);
+	TestTrue(TEXT("The legacy prompt binding can be attached for the compatibility layout"),
+		SetObjectBinding(Fixture.Notebook, TEXT("Text_ClueComparePrompt"), LegacyPairText));
+	TestTrue(TEXT("The dedicated result binding can be attached for the compatibility layout"),
+		SetObjectBinding(Fixture.Notebook, TEXT("Text_ClueCompareResult"), ResultText));
+
+	Fixture.Notebook->StartSimpleClueTest();
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.D"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+
+	TestEqual(TEXT("The compatibility prompt displays the clue pair only"),
+		LegacyPairText->GetText().ToString(), FString(TEXT("【测试线索 D】 × 【测试线索 A】")));
+	TestEqual(TEXT("The dedicated result displays the failure only once"),
+		ResultText->GetText().ToString(), FString(TEXT("暂时看不出它们之间有什么联系")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookFailureFeedbackDismissTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.Feedback.FailureDismiss",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookFailureFeedbackDismissTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FSimpleClueFixture Fixture;
+	Fixture.Notebook->ClueFailureFeedbackDuration = 0.0f;
+	Fixture.Notebook->StartSimpleClueTest();
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.D"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+
+	TestEqual(TEXT("A zero failure duration closes the failed comparison feedback"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::None);
+	TestTrue(TEXT("Closing failed feedback clears its pair text"),
+		Fixture.Notebook->GetClueComparisonPairText().IsEmpty());
+	TestTrue(TEXT("Closing failed feedback clears its result text"),
+		Fixture.Notebook->GetClueComparisonResultText().IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookInferenceFeedbackDismissTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.Feedback.InferenceDismiss",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookInferenceFeedbackDismissTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FSimpleClueFixture Fixture;
+	Fixture.Notebook->ClueSuccessFeedbackDuration = 0.0f;
+	Fixture.Notebook->ClueInferenceFeedbackDuration = 0.0f;
+	Fixture.Notebook->StartSimpleClueTest();
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.B"));
+
+	TestEqual(TEXT("Zero transition and inference durations close the final feedback"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::None);
+	TestFalse(TEXT("Closing final feedback leaves the inference panel inactive"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
+	TestTrue(TEXT("Closing the visual feedback does not remove generated clue C"),
+		Fixture.Notebook->GetDisplayedClueRecords().ContainsByPredicate([](const FCollectedClueRecord& Record)
+		{
+			return Record.ClueID == FName(TEXT("Clue.NotebookTest.C"));
+		}));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookTimedFeedbackLifecycleTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.Feedback.TimedLifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookTimedFeedbackLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FWorldSimpleClueFixture Fixture;
+	TestNotNull(TEXT("A world-backed notebook can be created for timer verification"), Fixture.Notebook);
+	if (!Fixture.Notebook)
+	{
+		return false;
+	}
+	TestEqual(TEXT("The notebook resolves the test world used by its timer manager"),
+		Fixture.Notebook->GetWorld(), Fixture.World);
+
+	Fixture.Notebook->ClueSuccessFeedbackDuration = 0.2f;
+	Fixture.Notebook->ClueFailureFeedbackDuration = 0.2f;
+	Fixture.Notebook->ClueInferenceFeedbackDuration = 0.3f;
+	Fixture.Notebook->StartSimpleClueTest();
+
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.D"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	TestEqual(TEXT("Failure is visible before its positive timeout"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Failed);
+	Fixture.TickTimer(0.19f);
+	TestEqual(TEXT("Failure remains visible just before its timeout"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Failed);
+	Fixture.TickTimer(0.02f);
+	TestEqual(TEXT("Failure closes after its positive timeout"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::None);
+
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	Fixture.TickTimer(1.0f);
+	TestEqual(TEXT("Awaiting a second clue does not start an auto-close timer"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::AwaitingSecondClue);
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.B"));
+	TestFalse(TEXT("Success begins with the short comparison feedback"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
+	Fixture.TickTimer(0.19f);
+	TestFalse(TEXT("Success comparison remains visible just before transition"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
+	Fixture.TickTimer(0.02f);
+	TestTrue(TEXT("Success transitions to inference after its positive timeout"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
+	Fixture.TickTimer(0.29f);
+	TestTrue(TEXT("Inference remains visible just before its timeout"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
+	Fixture.TickTimer(0.02f);
+	TestEqual(TEXT("Inference closes after its positive timeout"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::None);
+
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.D"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.B"));
+	Fixture.TickTimer(0.3f);
+	TestEqual(TEXT("Starting a new selection cancels stale failure dismissal"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::AwaitingSecondClue);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookBackgroundClickCancellationTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.Selection.BackgroundClickCancellation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookBackgroundClickCancellationTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FWorldSimpleClueFixture Fixture;
+	TestNotNull(TEXT("A world-backed notebook is available for routed clue input"), Fixture.Notebook);
+	if (!Fixture.Notebook)
+	{
+		return false;
+	}
+	UScrollBox* ClueList = NewObject<UScrollBox>(Fixture.Notebook);
+	TestTrue(TEXT("The clue list binding can be attached for input routing"),
+		SetObjectBinding(Fixture.Notebook, TEXT("ScrollBox_ClueRecords"), ClueList));
+	Fixture.Notebook->ClueRecordItemClass = UClueRecordItemWidget::StaticClass();
+	Fixture.Notebook->StartSimpleClueTest();
+	TestEqual(TEXT("The routed fixture creates the three initial clue items"),
+		ClueList->GetChildrenCount(), 3);
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	const TSet<FKey> PressedButtons{EKeys::LeftMouseButton};
+	FPointerEvent BackgroundClick(
+		0,
+		FVector2D(100.0, 100.0),
+		FVector2D(100.0, 100.0),
+		PressedButtons,
+		EKeys::LeftMouseButton,
+		0.0f,
+		FModifierKeysState());
+	if (UClueRecordItemWidget* SecondClueItem = Cast<UClueRecordItemWidget>(ClueList->GetChildAt(1)))
+	{
+		FArrangedChildren CluePathWidgets(EVisibility::All);
+		CluePathWidgets.AddWidget(FArrangedWidget(SecondClueItem->TakeWidget(), FGeometry()));
+		const FWidgetPath ClueEventPath(nullptr, CluePathWidgets);
+		FPointerEvent ClueClick = BackgroundClick;
+		ClueClick.SetEventPath(ClueEventPath);
+		Fixture.Notebook->NativeOnPreviewMouseButtonDown(FGeometry(), ClueClick);
+		TestEqual(TEXT("A routed click on a clue item preserves the first selection for the child click"),
+			Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::AwaitingSecondClue);
+	}
+	else
+	{
+		AddError(TEXT("The generated second clue item is unavailable for routed input verification."));
+	}
+	if (Fixture.Notebook->GetClueComparisonState() != EClueComparisonState::AwaitingSecondClue)
+	{
+		Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	}
+
+	const FReply AwaitingReply = Fixture.Notebook->NativeOnPreviewMouseButtonDown(FGeometry(), BackgroundClick);
+	TestFalse(TEXT("A non-clue click remains available to other notebook controls"),
+		AwaitingReply.IsEventHandled());
+	TestEqual(TEXT("A non-clue click closes only the awaiting-second-clue state"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::None);
+	TestTrue(TEXT("A non-clue click clears the selected clue"),
+		Fixture.Notebook->GetFirstSelectedClueID().IsNone());
+	TestTrue(TEXT("A non-clue click clears the comparison prompt"),
+		Fixture.Notebook->GetClueComparisonPairText().IsEmpty());
+
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.D"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	Fixture.Notebook->NativeOnPreviewMouseButtonDown(FGeometry(), BackgroundClick);
+	TestEqual(TEXT("A background click does not interrupt feedback that already auto-closes"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Failed);
+
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.A"));
+	Fixture.Notebook->SelectClue(TEXT("Clue.NotebookTest.B"));
+	Fixture.Notebook->NativeOnPreviewMouseButtonDown(FGeometry(), BackgroundClick);
+	TestEqual(TEXT("A background click does not interrupt successful short feedback"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
+	Fixture.Notebook->ShowClueInferenceResult();
+	Fixture.Notebook->NativeOnPreviewMouseButtonDown(FGeometry(), BackgroundClick);
+	TestTrue(TEXT("A background click does not interrupt inference feedback"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
 	return true;
 }
 

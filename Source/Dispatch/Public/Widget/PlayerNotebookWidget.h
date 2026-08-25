@@ -105,6 +105,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
 	void ShowClueInferenceResult();
 
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook|Debug", meta = (DevelopmentOnly))
+	bool StartSimpleClueTest();
+
+	virtual FReply NativeOnPreviewMouseButtonDown(
+		const FGeometry& InGeometry,
+		const FPointerEvent& InMouseEvent) override;
+
 	UFUNCTION(BlueprintPure, Category = "Clue|Notebook")
 	FName GetFirstSelectedClueID() const { return FirstSelectedClueID; }
 
@@ -159,8 +166,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook")
 	TArray<TObjectPtr<UDayDefinition>> NotebookDayDefinitions;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook", meta = (ClampMin = "0.0"))
-	float ClueSuccessFeedbackDuration = 1.5f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Feedback", meta = (ClampMin = "0.0"))
+	float ClueSuccessFeedbackDuration = 3.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Feedback", meta = (ClampMin = "0.0"))
+	float ClueFailureFeedbackDuration = 3.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Feedback", meta = (ClampMin = "0.0"))
+	float ClueInferenceFeedbackDuration = 5.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Debug", meta = (DevelopmentOnly))
+	bool bEnableSimpleClueTestOnConstruct = false;
 
 #if WITH_DEV_AUTOMATION_TESTS
 	void SetCluePageDependenciesForTesting(UClueSubsystem* InClues, UDailyWritingSubsystem* InWriting);
@@ -270,9 +286,14 @@ private:
 	UClueSubsystem* ResolveClueSubsystem() const;
 	UDailyWritingSubsystem* ResolveDailyWritingSubsystem() const;
 	const FCollectedClueRecord* FindDisplayedClueRecord(FName ClueID) const;
+	bool FindDisplayedClueDefinition(FName ClueID, FClueDefinitionRow& OutDefinition) const;
 	void SetGeneratedClueSelection(FName SelectedClueID);
 	FText ResolveDisplayedClueTitle(FName ClueID) const;
+	void AddSimpleClueTestRecord(FName ClueID);
+	bool TryCompleteSimpleClueTestPair();
 	void ScheduleClueInferenceResult();
+	void ScheduleClueFeedbackDismissal(float Duration);
+	void DismissClueFeedback();
 	void ClearClueInferenceTimer();
 
 	UFUNCTION()
@@ -317,6 +338,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDailyWritingSubsystem> DailyWritingSubsystemForTesting;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UDayDefinition> SimpleClueTestDayDefinition;
+
+	UPROPERTY(Transient)
+	TMap<FName, FClueDefinitionRow> SimpleClueTestDefinitions;
+
 	FName FirstSelectedClueID = NAME_None;
 	FName SecondSelectedClueID = NAME_None;
 	EClueComparisonState ClueComparisonState = EClueComparisonState::None;
@@ -326,6 +353,8 @@ private:
 	FText ClueInvestigationDirection;
 	FTimerHandle ClueInferenceTimerHandle;
 	bool bShowingClueInferenceResult = false;
+	bool bSimpleClueTestActive = false;
+	bool bSimpleClueTestGeneratedC = false;
 
 	EInventoryItemAction CurrentInventoryItemAction = EInventoryItemAction::None;
 

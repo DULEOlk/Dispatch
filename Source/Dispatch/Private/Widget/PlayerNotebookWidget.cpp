@@ -21,6 +21,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Layout/WidgetPath.h"
 #include "Quest/ClueSubsystem.h"
 #include "Quest/LetterDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
@@ -31,6 +32,15 @@
 #include "Writing/DailyWritingSubsystem.h"
 
 #define LOCTEXT_NAMESPACE "PlayerNotebookWidget"
+
+namespace
+{
+constexpr int32 SimpleClueTestDay = 9999;
+const FName SimpleClueTestA(TEXT("Clue.NotebookTest.A"));
+const FName SimpleClueTestB(TEXT("Clue.NotebookTest.B"));
+const FName SimpleClueTestC(TEXT("Clue.NotebookTest.C"));
+const FName SimpleClueTestD(TEXT("Clue.NotebookTest.D"));
+}
 
 bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
 {
@@ -52,9 +62,14 @@ bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
 		return false;
 	}
 
+	if (bSimpleClueTestActive && IsValid(SimpleClueTestDayDefinition)
+		&& SimpleClueTestDayDefinition->DayNumber == Day)
+	{
+		DisplayedClueDayDefinition = SimpleClueTestDayDefinition;
+	}
 	for (UDayDefinition* Definition : NotebookDayDefinitions)
 	{
-		if (IsValid(Definition) && Definition->DayNumber == Day)
+		if (!DisplayedClueDayDefinition && IsValid(Definition) && Definition->DayNumber == Day)
 		{
 			DisplayedClueDayDefinition = Definition;
 			break;
@@ -66,7 +81,17 @@ bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
 		return false;
 	}
 
-	if (UClueSubsystem* Clues = ResolveClueSubsystem())
+	if (bSimpleClueTestActive && Day == SimpleClueTestDay)
+	{
+		AddSimpleClueTestRecord(SimpleClueTestA);
+		AddSimpleClueTestRecord(SimpleClueTestB);
+		AddSimpleClueTestRecord(SimpleClueTestD);
+		if (bSimpleClueTestGeneratedC)
+		{
+			AddSimpleClueTestRecord(SimpleClueTestC);
+		}
+	}
+	else if (UClueSubsystem* Clues = ResolveClueSubsystem())
 	{
 		for (const FCollectedClueRecord& Record : Clues->GetCollectedClueRecords())
 		{
@@ -121,15 +146,10 @@ void UPlayerNotebookWidget::BuildClueRecordList()
 		return;
 	}
 
-	UClueSubsystem* Clues = ResolveClueSubsystem();
-	if (!Clues)
-	{
-		return;
-	}
 	for (const FCollectedClueRecord& Record : DisplayedClueRecords)
 	{
 		FClueDefinitionRow Definition;
-		if (!Clues->FindClueDefinition(Record.ClueID, Definition))
+		if (!FindDisplayedClueDefinition(Record.ClueID, Definition))
 		{
 			continue;
 		}
@@ -188,16 +208,32 @@ bool UPlayerNotebookWidget::CompareSelectedClues()
 		return false;
 	}
 
-	UClueSubsystem* Clues = ResolveClueSubsystem();
-	if (!Clues)
-	{
-		return false;
-	}
 	ClueComparisonPairText = FText::Format(
 		LOCTEXT("ComparedCluePair", "【{0}】 × 【{1}】"),
 		ResolveDisplayedClueTitle(FirstSelectedClueID),
 		ResolveDisplayedClueTitle(SecondSelectedClueID));
 	bShowingClueInferenceResult = false;
+	if (TryCompleteSimpleClueTestPair())
+	{
+		return true;
+	}
+	if (bSimpleClueTestActive && DisplayedClueDayDefinition == SimpleClueTestDayDefinition)
+	{
+		ClueComparisonState = EClueComparisonState::Failed;
+		ClueComparisonResultText = LOCTEXT("NoSimpleClueConnection", "暂时看不出它们之间有什么联系");
+		ClueInferenceText = FText::GetEmpty();
+		ClueInvestigationDirection = FText::GetEmpty();
+		ClearClueSelection();
+		RefreshClueComparisonResult();
+		ScheduleClueFeedbackDismissal(ClueFailureFeedbackDuration);
+		return true;
+	}
+
+	UClueSubsystem* Clues = ResolveClueSubsystem();
+	if (!Clues)
+	{
+		return false;
+	}
 	for (UCommissionDefinition* Commission : DisplayedClueDayDefinition->NotebookCommissions)
 	{
 		if (!IsValid(Commission))
@@ -240,11 +276,16 @@ bool UPlayerNotebookWidget::CompareSelectedClues()
 	ClueInvestigationDirection = FText::GetEmpty();
 	ClearClueSelection();
 	RefreshClueComparisonResult();
+	ScheduleClueFeedbackDismissal(ClueFailureFeedbackDuration);
 	return true;
 }
 
 bool UPlayerNotebookWidget::IsCluePageInteractive() const
 {
+	if (bSimpleClueTestActive && DisplayedClueDayDefinition == SimpleClueTestDayDefinition)
+	{
+		return true;
+	}
 	const UDailyWritingSubsystem* Writing = ResolveDailyWritingSubsystem();
 	return DisplayedClueDayDefinition && Writing
 		&& Writing->GetCurrentDay() == DisplayedClueDayDefinition->DayNumber
@@ -256,6 +297,31 @@ void UPlayerNotebookWidget::ClearClueSelection()
 	FirstSelectedClueID = NAME_None;
 	SecondSelectedClueID = NAME_None;
 	SetGeneratedClueSelection(NAME_None);
+}
+
+FReply UPlayerNotebookWidget::NativeOnPreviewMouseButtonDown(
+	const FGeometry& InGeometry,
+	const FPointerEvent& InMouseEvent)
+{
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton
+		&& ClueComparisonState == EClueComparisonState::AwaitingSecondClue)
+	{
+		const FWidgetPath* EventPath = InMouseEvent.GetEventPath();
+		const bool bClickedClueItem = EventPath && GeneratedClueItems.ContainsByPredicate(
+			[EventPath](const UClueRecordItemWidget* Item)
+			{
+				const TSharedPtr<SWidget> CachedWidget = IsValid(Item)
+					? Item->GetCachedWidget()
+					: nullptr;
+				return CachedWidget.IsValid() && EventPath->ContainsWidget(CachedWidget.Get());
+			});
+		if (!bClickedClueItem)
+		{
+			DismissClueFeedback();
+		}
+	}
+
+	return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
 }
 
 void UPlayerNotebookWidget::RefreshClueComparisonResult()
@@ -272,13 +338,26 @@ void UPlayerNotebookWidget::RefreshClueComparisonResult()
 	}
 	if (Text_ClueComparePrompt)
 	{
-		const FText LegacyPromptText = ClueComparisonResultText.IsEmpty()
-			? ClueComparisonPairText
-			: FText::Format(
-				LOCTEXT("LegacyClueComparisonFeedback", "{0}\n{1}"),
-				ClueComparisonPairText,
-				ClueComparisonResultText);
-		Text_ClueComparePrompt->SetText(LegacyPromptText);
+		if (Text_ClueComparePair && Text_ClueCompareResult)
+		{
+			Text_ClueComparePrompt->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		else
+		{
+			const FText CompatibilityText = Text_ClueComparePair
+				? ClueComparisonResultText
+				: Text_ClueCompareResult || ClueComparisonResultText.IsEmpty()
+					? ClueComparisonPairText
+					: FText::Format(
+						LOCTEXT("LegacyClueComparisonFeedback", "{0}\n{1}"),
+						ClueComparisonPairText,
+						ClueComparisonResultText);
+			Text_ClueComparePrompt->SetText(CompatibilityText);
+			Text_ClueComparePrompt->SetVisibility(
+				CompatibilityText.IsEmpty()
+					? ESlateVisibility::Collapsed
+					: ESlateVisibility::HitTestInvisible);
+		}
 	}
 	if (Text_ClueComparePair)
 	{
@@ -319,6 +398,91 @@ void UPlayerNotebookWidget::ShowClueInferenceResult()
 	ClearClueInferenceTimer();
 	bShowingClueInferenceResult = true;
 	RefreshClueComparisonResult();
+	ScheduleClueFeedbackDismissal(ClueInferenceFeedbackDuration);
+}
+
+bool UPlayerNotebookWidget::StartSimpleClueTest()
+{
+#if UE_BUILD_SHIPPING
+	return false;
+#else
+	SimpleClueTestDefinitions.Reset();
+	auto AddDefinition = [this](const FName ClueID, const FText& Title, const FText& Description)
+	{
+		FClueDefinitionRow Definition;
+		Definition.Title = Title;
+		Definition.Description = Description;
+		SimpleClueTestDefinitions.Add(ClueID, MoveTemp(Definition));
+	};
+	AddDefinition(SimpleClueTestA,
+		LOCTEXT("SimpleClueTestATitle", "测试线索 A"),
+		LOCTEXT("SimpleClueTestADescription", "它可以与测试线索 B 组成新的线索。"));
+	AddDefinition(SimpleClueTestB,
+		LOCTEXT("SimpleClueTestBTitle", "测试线索 B"),
+		LOCTEXT("SimpleClueTestBDescription", "它可以与测试线索 A 组成新的线索。"));
+	AddDefinition(SimpleClueTestC,
+		LOCTEXT("SimpleClueTestCTitle", "测试线索 C"),
+		LOCTEXT("SimpleClueTestCDescription", "这是由测试线索 A 与 B 成功组合后生成的记录。"));
+	AddDefinition(SimpleClueTestD,
+		LOCTEXT("SimpleClueTestDTitle", "测试线索 D"),
+		LOCTEXT("SimpleClueTestDDescription", "这是一条独立线索，没有有效组合。"));
+
+	SimpleClueTestDayDefinition = NewObject<UDayDefinition>(this);
+	SimpleClueTestDayDefinition->DayNumber = SimpleClueTestDay;
+	SimpleClueTestDayDefinition->DayTitle = LOCTEXT("SimpleClueTestDayTitle", "线索组合测试");
+	SimpleClueTestDayDefinition->NotebookLocation = LOCTEXT("SimpleClueTestLocation", "独立功能测试");
+	SimpleClueTestDayDefinition->NotebookMarginNote =
+		LOCTEXT("SimpleClueTestMarginNote", "A 与 B 可以生成 C；D 没有组合。测试数据不会进入正式剧情。");
+
+	bSimpleClueTestActive = true;
+	bSimpleClueTestGeneratedC = false;
+	return BuildCluePage(SimpleClueTestDay);
+#endif
+}
+
+void UPlayerNotebookWidget::AddSimpleClueTestRecord(const FName ClueID)
+{
+	if (ClueID.IsNone() || FindDisplayedClueRecord(ClueID))
+	{
+		return;
+	}
+	FCollectedClueRecord Record;
+	Record.ClueID = ClueID;
+	Record.AcquiredDay = SimpleClueTestDay;
+	Record.SourceID = TEXT("Debug.SimpleClueTest");
+	DisplayedClueRecords.Add(Record);
+	DisplayedClueRecords.Sort([](const FCollectedClueRecord& A, const FCollectedClueRecord& B)
+	{
+		return A.ClueID.LexicalLess(B.ClueID);
+	});
+}
+
+bool UPlayerNotebookWidget::TryCompleteSimpleClueTestPair()
+{
+	if (!bSimpleClueTestActive || DisplayedClueDayDefinition != SimpleClueTestDayDefinition)
+	{
+		return false;
+	}
+	const bool bMatches =
+		(FirstSelectedClueID == SimpleClueTestA && SecondSelectedClueID == SimpleClueTestB)
+		|| (FirstSelectedClueID == SimpleClueTestB && SecondSelectedClueID == SimpleClueTestA);
+	if (!bMatches)
+	{
+		return false;
+	}
+
+	ClueComparisonState = EClueComparisonState::Succeeded;
+	ClueComparisonResultText = LOCTEXT("SimpleClueTestSuccess", "A 与 B 存在关联，已生成测试线索 C。");
+	ClueInferenceText = ClueComparisonResultText;
+	ClueInvestigationDirection =
+		LOCTEXT("SimpleClueTestDirection", "测试完成；不会解锁每日撰写选项或其他剧情内容。");
+	bSimpleClueTestGeneratedC = true;
+	AddSimpleClueTestRecord(SimpleClueTestC);
+	ClearClueSelection();
+	BuildClueRecordList();
+	RefreshClueComparisonResult();
+	ScheduleClueInferenceResult();
+	return true;
 }
 
 void UPlayerNotebookWidget::ScheduleClueInferenceResult()
@@ -340,6 +504,38 @@ void UPlayerNotebookWidget::ScheduleClueInferenceResult()
 	}
 }
 
+void UPlayerNotebookWidget::ScheduleClueFeedbackDismissal(const float Duration)
+{
+	ClearClueInferenceTimer();
+	if (Duration <= 0.0f)
+	{
+		DismissClueFeedback();
+		return;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(
+			ClueInferenceTimerHandle,
+			this,
+			&ThisClass::DismissClueFeedback,
+			Duration,
+			false);
+	}
+}
+
+void UPlayerNotebookWidget::DismissClueFeedback()
+{
+	ClearClueInferenceTimer();
+	ClueComparisonState = EClueComparisonState::None;
+	ClueComparisonPairText = FText::GetEmpty();
+	ClueComparisonResultText = FText::GetEmpty();
+	ClueInferenceText = FText::GetEmpty();
+	ClueInvestigationDirection = FText::GetEmpty();
+	bShowingClueInferenceResult = false;
+	ClearClueSelection();
+	RefreshClueComparisonResult();
+}
+
 void UPlayerNotebookWidget::ClearClueInferenceTimer()
 {
 	if (UWorld* World = GetWorld())
@@ -352,12 +548,30 @@ void UPlayerNotebookWidget::ClearClueInferenceTimer()
 FText UPlayerNotebookWidget::ResolveDisplayedClueTitle(const FName ClueID) const
 {
 	FClueDefinitionRow Definition;
-	if (UClueSubsystem* Clues = ResolveClueSubsystem();
-		Clues && Clues->FindClueDefinition(ClueID, Definition))
+	if (FindDisplayedClueDefinition(ClueID, Definition))
 	{
 		return Definition.Title;
 	}
 	return FText::FromName(ClueID);
+}
+
+bool UPlayerNotebookWidget::FindDisplayedClueDefinition(
+	const FName ClueID,
+	FClueDefinitionRow& OutDefinition) const
+{
+	if (bSimpleClueTestActive && DisplayedClueDayDefinition == SimpleClueTestDayDefinition)
+	{
+		if (const FClueDefinitionRow* Definition = SimpleClueTestDefinitions.Find(ClueID))
+		{
+			OutDefinition = *Definition;
+			return true;
+		}
+	}
+	if (UClueSubsystem* Clues = ResolveClueSubsystem())
+	{
+		return Clues->FindClueDefinition(ClueID, OutDefinition);
+	}
+	return false;
 }
 
 void UPlayerNotebookWidget::NativeOnInitialized()
@@ -437,6 +651,13 @@ void UPlayerNotebookWidget::NativeConstruct()
 	Super::NativeConstruct();
 	BindInventoryItemAction();
 	RebuildInventoryGrid();
+	#if !UE_BUILD_SHIPPING
+	if (bEnableSimpleClueTestOnConstruct)
+	{
+		StartSimpleClueTest();
+		return;
+	}
+	#endif
 	if (const UDailyWritingSubsystem* Writing = ResolveDailyWritingSubsystem();
 		Writing && Writing->GetCurrentDay() > 0)
 	{
