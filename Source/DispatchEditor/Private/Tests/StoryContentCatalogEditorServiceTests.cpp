@@ -58,6 +58,16 @@ bool ContainsMessage(
 		return Message.Severity == Severity && Message.Message.ToString().Contains(Needle);
 	});
 }
+
+const FStoryContentValidationMessage* FindMessage(
+	const TArray<FStoryContentValidationMessage>& Messages,
+	const FString& Needle)
+{
+	return Messages.FindByPredicate([&Needle](const FStoryContentValidationMessage& Message)
+	{
+		return Message.Message.ToString().Contains(Needle);
+	});
+}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -83,15 +93,20 @@ bool FStoryContentServiceMutationAndQueryTest::RunTest(const FString& Parameters
 
 	FStoryContentCatalogEditorService Service;
 	FText Error;
+	Catalog->GetPackage()->SetDirtyFlag(false);
 	TestTrue(TEXT("Add accepts matching clue"),
 		Service.AddExisting(Catalog, EStoryContentCategory::Clue, ClueZ, Error));
+	TestTrue(TEXT("Successful add dirties the Catalog package"), Catalog->GetPackage()->IsDirty());
+	Catalog->GetPackage()->SetDirtyFlag(false);
 	TestFalse(TEXT("Add rejects duplicate path"),
 		Service.AddExisting(Catalog, EStoryContentCategory::Clue, ClueZ, Error));
+	TestFalse(TEXT("Rejected duplicate does not dirty the Catalog package"), Catalog->GetPackage()->IsDirty());
 	TestFalse(TEXT("Add rejects wrong category"),
 		Service.AddExisting(Catalog, EStoryContentCategory::Dialogue, ClueA, Error));
+	TestFalse(TEXT("Rejected category mismatch does not dirty the Catalog package"), Catalog->GetPackage()->IsDirty());
 	TestTrue(TEXT("Second matching clue can be added"),
 		Service.AddExisting(Catalog, EStoryContentCategory::Clue, ClueA, Error));
-	TestTrue(TEXT("Catalog package is dirty after mutation"), Catalog->GetPackage()->IsDirty());
+	TestTrue(TEXT("Second successful add dirties the Catalog package"), Catalog->GetPackage()->IsDirty());
 
 	TestEqual(TEXT("Search filters display name case-insensitively"),
 		Service.GetItems(Catalog, EStoryContentCategory::Clue, TEXT("CATALOG A")).Num(), 1);
@@ -109,10 +124,14 @@ bool FStoryContentServiceMutationAndQueryTest::RunTest(const FString& Parameters
 		TestEqual(TEXT("Second sorted ID is stable"), Items[1].ContentID, FName(TEXT("Clue.Z")));
 	}
 
+	Catalog->GetPackage()->SetDirtyFlag(false);
 	TestTrue(TEXT("Remove only removes reference"), Service.RemoveReference(Catalog, ClueZ, Error));
+	TestTrue(TEXT("Successful remove dirties the Catalog package"), Catalog->GetPackage()->IsDirty());
 	TestFalse(TEXT("Removed path is absent from catalog"), Catalog->ContainsContent(ClueZ));
 	TestFalse(TEXT("Remove does not destroy asset"), ClueZ->IsUnreachable());
+	Catalog->GetPackage()->SetDirtyFlag(false);
 	TestFalse(TEXT("Removing an absent reference fails"), Service.RemoveReference(Catalog, ClueZ, Error));
+	TestFalse(TEXT("Rejected remove does not dirty the Catalog package"), Catalog->GetPackage()->IsDirty());
 
 	CleanupFixtureAsset(ClueA);
 	CleanupFixtureAsset(ClueZ);
@@ -266,6 +285,191 @@ bool FStoryContentServiceCreationAndValidationTest::RunTest(const FString& Param
 	CleanupFixtureAsset(InvalidClue);
 	CleanupFixtureAsset(CreatedAsset);
 	CleanupFixtureAsset(Catalog);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentServiceCreationStaleCatalogPreflightTest,
+	"Dispatch.Editor.StoryWorkspace.ContentService.CreationStaleCatalogPreflight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentServiceCreationStaleCatalogPreflightTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::Tests;
+
+	const FString FixtureRoot = MakeFixtureRoot(TEXT("StaleCreate"));
+	const FString PackagePath = FixtureRoot / TEXT("Destination");
+	const FString AssetName = TEXT("StaleClue");
+	const FString LongPackageName = PackagePath / AssetName;
+	const FSoftObjectPath DestinationPath(FString::Printf(
+		TEXT("%s.%s"), *LongPackageName, *AssetName));
+	UStoryContentCatalog* Catalog = NewObject<UStoryContentCatalog>();
+	Catalog->Clues.Add(TSoftObjectPtr<UClueDefinition>(DestinationPath));
+
+	FStoryContentCatalogEditorService Service;
+	FText Error;
+	UObject* CreatedAsset = nullptr;
+	TestFalse(TEXT("Create rejects a destination already present as a stale Catalog path"),
+		Service.CreateAndRegister(
+			Catalog,
+			EStoryContentCategory::Clue,
+			PackagePath,
+			AssetName,
+			CreatedAsset,
+			Error));
+	TestNull(TEXT("Rejected stale Catalog destination leaves OutAsset null"), CreatedAsset);
+	TestTrue(TEXT("Rejected stale Catalog destination reports the conflict"),
+		Error.ToString().Contains(TEXT("already registered")));
+	TestFalse(TEXT("Rejected stale Catalog destination is absent from the Asset Registry"),
+		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(DestinationPath).IsValid());
+	TestNull(TEXT("Rejected stale Catalog destination creates no object"),
+		StaticFindObject(UObject::StaticClass(), nullptr, *DestinationPath.ToString()));
+	TestNull(TEXT("Rejected stale Catalog destination creates no package"),
+		FindPackage(nullptr, *LongPackageName));
+
+	UObject* UnexpectedCreatedAsset = CreatedAsset;
+	if (UnexpectedCreatedAsset == nullptr)
+	{
+		UnexpectedCreatedAsset = StaticFindObject(UObject::StaticClass(), nullptr, *DestinationPath.ToString());
+	}
+	CleanupFixtureAsset(UnexpectedCreatedAsset);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentServiceCreationExistingDestinationPreflightTest,
+	"Dispatch.Editor.StoryWorkspace.ContentService.CreationExistingDestinationPreflight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentServiceCreationExistingDestinationPreflightTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::Tests;
+
+	const FString FixtureRoot = MakeFixtureRoot(TEXT("ExistingCreate"));
+	const FString PackagePath = FixtureRoot / TEXT("Destination");
+	const FString AssetName = TEXT("ExistingClue");
+	const FString LongPackageName = PackagePath / AssetName;
+	UClueDefinition* Existing = CreateFixtureAsset<UClueDefinition>(LongPackageName, *AssetName);
+	const FSoftObjectPath DestinationPath(Existing);
+	UStoryContentCatalog* Catalog = NewObject<UStoryContentCatalog>();
+
+	FStoryContentCatalogEditorService Service;
+	FText Error;
+	UObject* CreatedAsset = nullptr;
+	TestFalse(TEXT("Create rejects an existing destination before creation"),
+		Service.CreateAndRegister(
+			Catalog,
+			EStoryContentCategory::Clue,
+			PackagePath,
+			AssetName,
+			CreatedAsset,
+			Error));
+	TestNull(TEXT("Existing destination rejection leaves OutAsset null"), CreatedAsset);
+	TestTrue(TEXT("Existing destination rejection reports the conflict"),
+		Error.ToString().Contains(TEXT("already exists")));
+	TestEqual(TEXT("Existing destination remains registered as the original object"),
+		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(DestinationPath).GetAsset(),
+		static_cast<UObject*>(Existing));
+	TestFalse(TEXT("Existing destination is not added to the Catalog"), Catalog->ContainsContent(Existing));
+
+	CleanupFixtureAsset(Existing);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentServiceCreationInputValidationTest,
+	"Dispatch.Editor.StoryWorkspace.ContentService.CreationInputValidation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentServiceCreationInputValidationTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::Tests;
+
+	FStoryContentCatalogEditorService Service;
+	UStoryContentCatalog* Catalog = NewObject<UStoryContentCatalog>();
+	FText Error;
+	UObject* CreatedAsset = nullptr;
+	TestFalse(TEXT("Create explicitly rejects an invalid object name"),
+		Service.CreateAndRegister(
+			Catalog,
+			EStoryContentCategory::Clue,
+			MakeFixtureRoot(TEXT("InvalidName")),
+			TEXT("Invalid/Clue"),
+			CreatedAsset,
+			Error));
+	TestNull(TEXT("Invalid object name leaves OutAsset null"), CreatedAsset);
+	TestTrue(TEXT("Invalid object name reports an asset-name error"),
+		Error.ToString().Contains(TEXT("asset name")));
+
+	const FString RootAssetName = FString::Printf(
+		TEXT("StoryWorkspaceRoot_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	Error = FText::GetEmpty();
+	TestTrue(TEXT("Create accepts Game as the content-root package path"),
+		Service.CreateAndRegister(
+			Catalog,
+			EStoryContentCategory::Clue,
+			TEXT("/Game"),
+			RootAssetName,
+			CreatedAsset,
+			Error));
+	TestNotNull(TEXT("Root-package create returns its exact asset"), CreatedAsset);
+	if (CreatedAsset != nullptr)
+	{
+		TestEqual(TEXT("Root-package create uses the requested destination"),
+			CreatedAsset->GetPathName(),
+			FString::Printf(TEXT("/Game/%s.%s"), *RootAssetName, *RootAssetName));
+	}
+
+	CleanupFixtureAsset(CreatedAsset);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentServiceValidationAttributionTest,
+	"Dispatch.Editor.StoryWorkspace.ContentService.ValidationAttribution",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentServiceValidationAttributionTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::Tests;
+
+	FStoryContentCatalogEditorService Service;
+	const TArray<FStoryContentValidationMessage> NullCampaignMessages = Service.ValidateWorkspace(nullptr);
+	TestEqual(TEXT("Null Campaign validation emits one message"), NullCampaignMessages.Num(), 1);
+	if (NullCampaignMessages.Num() == 1)
+	{
+		TestEqual(TEXT("Null Campaign validation is an editor warning"),
+			NullCampaignMessages[0].Severity,
+			EStoryContentValidationSeverity::Warning);
+	}
+
+	const FString FixtureRoot = MakeFixtureRoot(TEXT("ValidationPath"));
+	UClueDefinition* Original = CreateFixtureAsset<UClueDefinition>(
+		FixtureRoot / TEXT("Original"), TEXT("Original"));
+	Original->ClueID = TEXT("Clue.Duplicate");
+	Original->Title = FText::FromString(TEXT("Original"));
+	UClueDefinition* Duplicate = CreateFixtureAsset<UClueDefinition>(
+		FixtureRoot / TEXT("Duplicate"), TEXT("Duplicate"));
+	Duplicate->ClueID = TEXT("Clue.Duplicate");
+	Duplicate->Title = FText::FromString(TEXT("Duplicate"));
+	UStoryContentCatalog* Catalog = NewObject<UStoryContentCatalog>();
+	Catalog->Clues = {Original, Duplicate};
+	UStoryCampaignDefinition* Campaign = NewObject<UStoryCampaignDefinition>();
+	Campaign->ContentCatalog = Catalog;
+
+	const TArray<FStoryContentValidationMessage> Messages = Service.ValidateWorkspace(Campaign);
+	const FStoryContentValidationMessage* DuplicateMessage = FindMessage(
+		Messages, TEXT("duplicates content ID"));
+	TestNotNull(TEXT("Duplicate ID emits a validation message"), DuplicateMessage);
+	if (DuplicateMessage != nullptr)
+	{
+		TestEqual(TEXT("Duplicate ID message identifies the offending later asset"),
+			DuplicateMessage->AssetPath,
+			FSoftObjectPath(Duplicate));
+	}
+
+	CleanupFixtureAsset(Duplicate);
+	CleanupFixtureAsset(Original);
 	return true;
 }
 

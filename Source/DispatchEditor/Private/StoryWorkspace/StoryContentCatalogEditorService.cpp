@@ -17,6 +17,8 @@
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
 
 #define LOCTEXT_NAMESPACE "StoryContentCatalogEditorService"
 
@@ -261,6 +263,8 @@ FSoftObjectPath FindBestValidationPath(
 	const FString& ErrorText,
 	const UStoryContentCatalog& Catalog)
 {
+	FSoftObjectPath BestPath;
+	int32 BestMatchIndex = MAX_int32;
 	for (const FStoryContentCategoryDescriptor& Descriptor : GetCategoryDescriptors())
 	{
 		if (!Descriptor.IsAvailable())
@@ -272,13 +276,44 @@ FSoftObjectPath FindBestValidationPath(
 		Descriptor.Enumerate(Catalog, CategoryPaths);
 		for (const FSoftObjectPath& Path : CategoryPaths)
 		{
-			if (Path.IsValid() && ErrorText.Contains(Path.ToString()))
+			if (!Path.IsValid())
 			{
-				return Path;
+				continue;
+			}
+
+			const int32 MatchIndex = ErrorText.Find(Path.ToString(), ESearchCase::CaseSensitive);
+			if (MatchIndex != INDEX_NONE
+				&& (MatchIndex < BestMatchIndex
+					|| (MatchIndex == BestMatchIndex && Path.ToString() < BestPath.ToString())))
+			{
+				BestMatchIndex = MatchIndex;
+				BestPath = Path;
 			}
 		}
 	}
-	return FSoftObjectPath(&Catalog);
+	return BestPath.IsValid() ? BestPath : FSoftObjectPath(&Catalog);
+}
+
+void RollBackCreatedAsset(UObject* CreatedAsset)
+{
+	if (CreatedAsset == nullptr)
+	{
+		return;
+	}
+
+	UPackage* CreatedPackage = CreatedAsset->GetPackage();
+	FAssetRegistryModule::AssetDeleted(CreatedAsset);
+	CreatedAsset->ClearFlags(RF_Public | RF_Standalone | RF_Transactional);
+	CreatedAsset->Rename(
+		nullptr,
+		GetTransientPackage(),
+		REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty);
+	CreatedAsset->MarkAsGarbage();
+	if (CreatedPackage != nullptr && CreatedPackage != GetTransientPackage())
+	{
+		CreatedPackage->SetDirtyFlag(false);
+		CreatedPackage->MarkAsGarbage();
+	}
 }
 }
 
@@ -522,10 +557,18 @@ bool FStoryContentCatalogEditorService::CreateAndRegister(
 		OutError = LOCTEXT("CreateEmptyName", "An asset name is required.");
 		return false;
 	}
+	FText AssetNameReason;
+	if (!FName::IsValidXName(AssetName, INVALID_OBJECTNAME_CHARACTERS, &AssetNameReason))
+	{
+		OutError = FText::Format(
+			LOCTEXT("CreateInvalidAssetName", "The requested asset name is invalid: {0}"),
+			AssetNameReason);
+		return false;
+	}
 
 	const FString LongPackageName = PackagePath / AssetName;
 	FText PathReason;
-	if (!PackagePath.StartsWith(TEXT("/Game/"))
+	if (!(PackagePath == TEXT("/Game") || PackagePath.StartsWith(TEXT("/Game/")))
 		|| !FPackageName::IsValidLongPackageName(LongPackageName, false, &PathReason))
 	{
 		OutError = FText::Format(
@@ -534,18 +577,46 @@ bool FStoryContentCatalogEditorService::CreateAndRegister(
 		return false;
 	}
 
+	const FSoftObjectPath RequestedAssetPath(FString::Printf(
+		TEXT("%s.%s"), *LongPackageName, *AssetName));
+	TSet<FSoftObjectPath> RegisteredPaths;
+	CollectRegisteredPaths(*Catalog, RegisteredPaths);
+	if (RegisteredPaths.Contains(RequestedAssetPath))
+	{
+		OutError = LOCTEXT("CreateAlreadyRegistered", "The requested asset path is already registered in this Catalog.");
+		return false;
+	}
+
+	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+	if (AssetRegistry.GetAssetByObjectPath(RequestedAssetPath).IsValid()
+		|| StaticFindObject(UObject::StaticClass(), nullptr, *RequestedAssetPath.ToString()) != nullptr
+		|| FindPackage(nullptr, *LongPackageName) != nullptr
+		|| FPackageName::DoesPackageExist(LongPackageName))
+	{
+		OutError = LOCTEXT("CreateDestinationExists", "An asset or package already exists at the requested destination.");
+		return false;
+	}
+
 	UDataAssetFactory* Factory = NewObject<UDataAssetFactory>();
 	Factory->DataAssetClass = Descriptor->GetExpectedClass();
-	OutAsset = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools"))
+	UObject* CreatedAsset = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools"))
 		.Get()
 		.CreateAsset(AssetName, PackagePath, Descriptor->GetExpectedClass(), Factory);
-	if (OutAsset == nullptr)
+	if (CreatedAsset == nullptr)
 	{
 		OutError = LOCTEXT("CreateFailed", "Asset creation failed.");
 		return false;
 	}
 
-	return AddExisting(Catalog, Category, OutAsset, OutError);
+	if (!AddExisting(Catalog, Category, CreatedAsset, OutError))
+	{
+		RollBackCreatedAsset(CreatedAsset);
+		OutAsset = nullptr;
+		return false;
+	}
+
+	OutAsset = CreatedAsset;
+	return true;
 }
 
 TArray<FStoryContentValidationMessage> FStoryContentCatalogEditorService::ValidateWorkspace(
@@ -556,7 +627,7 @@ TArray<FStoryContentValidationMessage> FStoryContentCatalogEditorService::Valida
 	if (Campaign == nullptr)
 	{
 		Messages.Add({
-			EStoryContentValidationSeverity::Error,
+			EStoryContentValidationSeverity::Warning,
 			LOCTEXT("ValidateNullCampaign", "A Story Campaign is required."),
 			{}});
 		return Messages;
