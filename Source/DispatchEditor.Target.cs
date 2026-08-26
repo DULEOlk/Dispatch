@@ -10,6 +10,6 @@ public class DispatchEditorTarget : TargetRules
 		Type = TargetType.Editor;
 		DefaultBuildSettings = BuildSettingsVersion.V5;
 
-		ExtraModuleNames.AddRange( new string[] { "Dispatch" } );
+		ExtraModuleNames.AddRange(new string[] { "Dispatch", "DispatchEditor" });
 	}
 }
