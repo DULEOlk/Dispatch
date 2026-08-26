@@ -1,5 +1,6 @@
 #include "Story/Narrative/StoryCampaignDefinition.h"
 
+#include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
 
 #if WITH_EDITOR
@@ -59,6 +60,18 @@ bool UStoryCampaignDefinition::ValidateDefinition(TArray<FText>& OutErrors) cons
 	{
 		OutErrors.Add(FText::FromString(FString::Printf(TEXT("%s: %s"), *AssetDescription, *Message)));
 	};
+
+	if (ContentCatalog != nullptr)
+	{
+		TArray<FText> CatalogErrors;
+		if (!ContentCatalog->ValidateDefinition(CatalogErrors))
+		{
+			for (const FText& CatalogError : CatalogErrors)
+			{
+				AddError(FString::Printf(TEXT("ContentCatalog is invalid: %s"), *CatalogError.ToString()));
+			}
+		}
+	}
 
 	if (StartingEpisode == nullptr)
 	{

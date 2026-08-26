@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
 
@@ -361,6 +362,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FNarrativeCampaignReferenceValidationTest::RunTest(const FString& Parameters)
 {
 	using namespace Dispatch::NarrativeDefinitionTests;
+
+	UStoryCampaignDefinition* MissingCatalog = ValidCampaign();
+	TArray<FText> Errors;
+	TestTrue(TEXT("Legacy campaign without a catalog remains runtime-compatible"), MissingCatalog->ValidateDefinition(Errors));
+
+	UStoryContentCatalog* EmptyCatalog = NewObject<UStoryContentCatalog>();
+	UStoryCampaignDefinition* ValidCampaignWithCatalog = ValidCampaign();
+	ValidCampaignWithCatalog->ContentCatalog = EmptyCatalog;
+	TestTrue(TEXT("A campaign with a valid empty catalog validates"), ValidCampaignWithCatalog->ValidateDefinition(Errors));
+
+	UStoryContentCatalog* InvalidCatalog = NewObject<UStoryContentCatalog>();
+	InvalidCatalog->Letters.Add(nullptr);
+	UStoryCampaignDefinition* InvalidCatalogCampaign = ValidCampaign();
+	InvalidCatalogCampaign->ContentCatalog = InvalidCatalog;
+	TestFalse(TEXT("Campaign with an invalid catalog is invalid"), InvalidCatalogCampaign->ValidateDefinition(Errors));
+
+	UStoryCampaignDefinition* ValidCampaignWithOptionalRoot = ValidCampaignWithCatalog;
+	ValidCampaignWithOptionalRoot->RootStateTree = nullptr;
+	TestTrue(TEXT("Root StateTree is optional during the editor-foundation phase"), ValidCampaignWithOptionalRoot->ValidateDefinition(Errors));
 
 	UStoryCampaignDefinition* Campaign = ValidCampaign();
 	Campaign->StartingEpisode = nullptr;

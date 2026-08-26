@@ -6,6 +6,8 @@
 #include "StoryCampaignDefinition.generated.h"
 
 class UStoryEpisodeDefinition;
+class UStoryContentCatalog;
+class UStateTree;
 
 UCLASS(BlueprintType)
 class DISPATCH_API UStoryCampaignDefinition : public UPrimaryDataAsset
@@ -15,6 +17,12 @@ class DISPATCH_API UStoryCampaignDefinition : public UPrimaryDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative")
 	FName CampaignID = NAME_None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative|Content")
+	TObjectPtr<UStoryContentCatalog> ContentCatalog = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative|Flow")
+	TSoftObjectPtr<UStateTree> RootStateTree;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative")
 	TObjectPtr<UStoryEpisodeDefinition> StartingEpisode = nullptr;
