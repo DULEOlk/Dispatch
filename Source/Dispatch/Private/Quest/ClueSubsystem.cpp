@@ -2,7 +2,15 @@
 
 #include "Commission/CommissionDefinition.h"
 #include "Engine/DataTable.h"
+#include "Quest/ClueDefinition.h"
 #include "Quest/DispatchContentSettings.h"
+#include "Quest/InferenceDefinition.h"
+#include "Story/Content/StoryContentCatalog.h"
+
+void UClueSubsystem::SetContentCatalog(UStoryContentCatalog* InContentCatalog)
+{
+	ContentCatalog = InContentCatalog;
+}
 
 bool UClueSubsystem::CollectClue(const FName ClueID)
 {
@@ -66,6 +74,12 @@ bool UClueSubsystem::FindClueDefinition(const FName ClueID, FClueDefinitionRow& 
 		return false;
 	}
 
+	if (const UClueDefinition* DefinitionAsset = FindClueDefinitionAsset(ClueID))
+	{
+		OutDefinition = DefinitionAsset->MakeLegacyRow();
+		return true;
+	}
+
 	const UDataTable* ClueTable = ResolveClueTable();
 	if (!ClueTable)
 	{
@@ -87,6 +101,16 @@ bool UClueSubsystem::FindClueDefinition(const FName ClueID, FClueDefinitionRow& 
 	return true;
 }
 
+UClueDefinition* UClueSubsystem::FindClueDefinitionAsset(const FName ClueID) const
+{
+	if (ClueID.IsNone() || !ContentCatalog)
+	{
+		return nullptr;
+	}
+
+	return Cast<UClueDefinition>(ContentCatalog->FindContentByID(ClueID));
+}
+
 TArray<FName> UClueSubsystem::GetCollectedClueIDs() const
 {
 	TArray<FName> Result;
@@ -98,6 +122,71 @@ TArray<FCollectedClueRecord> UClueSubsystem::GetCollectedClueRecords() const
 {
 	TArray<FCollectedClueRecord> Result;
 	CollectedClues.GenerateValueArray(Result);
+	return Result;
+}
+
+UInferenceDefinition* UClueSubsystem::FindInferenceForPair(
+	const FName FirstClueID,
+	const FName SecondClueID) const
+{
+	if (FirstClueID.IsNone() || SecondClueID.IsNone() || FirstClueID == SecondClueID || !ContentCatalog)
+	{
+		return nullptr;
+	}
+
+	for (const TSoftObjectPtr<UInferenceDefinition>& InferenceReference : ContentCatalog->Inferences)
+	{
+		UInferenceDefinition* Inference = InferenceReference.LoadSynchronous();
+		if (Inference && Inference->MatchesClues(FirstClueID, SecondClueID))
+		{
+			return Inference;
+		}
+	}
+	return nullptr;
+}
+
+bool UClueSubsystem::TryUnlockInferenceFromPair(
+	const FName FirstClueID,
+	const FName SecondClueID,
+	const int32 UnlockedDay,
+	UInferenceDefinition*& OutInference)
+{
+	OutInference = nullptr;
+	if (FirstClueID.IsNone() || SecondClueID.IsNone() || FirstClueID == SecondClueID
+		|| !HasClue(FirstClueID) || !HasClue(SecondClueID))
+	{
+		return false;
+	}
+
+	UInferenceDefinition* Inference = FindInferenceForPair(FirstClueID, SecondClueID);
+	if (!Inference || Inference->InferenceID.IsNone())
+	{
+		return false;
+	}
+
+	OutInference = Inference;
+	if (UnlockedInferences.Contains(Inference->InferenceID))
+	{
+		return true;
+	}
+
+	FUnlockedInferenceRecord Record;
+	Record.InferenceID = Inference->InferenceID;
+	Record.UnlockedDay = UnlockedDay;
+	Record.ProducedFact = Inference->MakeProducedFactRecord(UnlockedDay);
+	UnlockedInferences.Add(Record.InferenceID, Record);
+	return true;
+}
+
+bool UClueSubsystem::HasInference(const FName InferenceID) const
+{
+	return !InferenceID.IsNone() && UnlockedInferences.Contains(InferenceID);
+}
+
+TArray<FName> UClueSubsystem::GetUnlockedInferenceIDs() const
+{
+	TArray<FName> Result;
+	UnlockedInferences.GetKeys(Result);
 	return Result;
 }
 

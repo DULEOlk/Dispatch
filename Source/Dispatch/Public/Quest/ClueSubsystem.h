@@ -2,11 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "Quest/ReadableContentTypes.h"
+#include "Story/Narrative/NarrativeTypes.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "ClueSubsystem.generated.h"
 
 class UDataTable;
 class UCommissionDefinition;
+class UClueDefinition;
+class UInferenceDefinition;
+class UStoryContentCatalog;
 
 USTRUCT(BlueprintType)
 struct DISPATCH_API FCollectedClueRecord
@@ -27,6 +31,16 @@ struct DISPATCH_API FUnlockedLeadRecord
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Lead") FName LeadID = NAME_None;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Lead") int32 UnlockedDay = INDEX_NONE;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Lead") FName CommissionID = NAME_None;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FUnlockedInferenceRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Inference") FName InferenceID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Inference") int32 UnlockedDay = INDEX_NONE;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue|Inference") FStoryFactRecord ProducedFact;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FClueCollectedSignature, FName, ClueID);
@@ -51,6 +65,9 @@ public:
 	bool CollectClue(FName ClueID);
 
 	UFUNCTION(BlueprintCallable, Category = "Clue")
+	void SetContentCatalog(UStoryContentCatalog* InContentCatalog);
+
+	UFUNCTION(BlueprintCallable, Category = "Clue")
 	bool CollectClueWithContext(FName ClueID, int32 AcquiredDay, FName SourceID, FName CommissionID);
 
 	UFUNCTION(BlueprintPure, Category = "Clue")
@@ -63,10 +80,26 @@ public:
 	bool FindClueDefinition(FName ClueID, FClueDefinitionRow& OutDefinition) const;
 
 	UFUNCTION(BlueprintPure, Category = "Clue")
+	UClueDefinition* FindClueDefinitionAsset(FName ClueID) const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue")
 	TArray<FName> GetCollectedClueIDs() const;
 
 	UFUNCTION(BlueprintPure, Category = "Clue")
 	TArray<FCollectedClueRecord> GetCollectedClueRecords() const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Inference")
+	UInferenceDefinition* FindInferenceForPair(FName FirstClueID, FName SecondClueID) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Clue|Inference")
+	bool TryUnlockInferenceFromPair(FName FirstClueID, FName SecondClueID, int32 UnlockedDay,
+		UInferenceDefinition*& OutInference);
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Inference")
+	bool HasInference(FName InferenceID) const;
+
+	UFUNCTION(BlueprintPure, Category = "Clue|Inference")
+	TArray<FName> GetUnlockedInferenceIDs() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Clue|Lead")
 	bool UnlockLead(FName LeadID, int32 UnlockedDay, FName CommissionID);
@@ -103,6 +136,12 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<FName, FUnlockedLeadRecord> UnlockedLeads;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStoryContentCatalog> ContentCatalog;
+
+	UPROPERTY(Transient)
+	TMap<FName, FUnlockedInferenceRecord> UnlockedInferences;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDataTable> ClueTableForTesting;

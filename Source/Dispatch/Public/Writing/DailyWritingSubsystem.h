@@ -32,6 +32,9 @@ public:
 	int32 GetCurrentDay() const;
 
 	UFUNCTION(BlueprintPure, Category = "Writing")
+	UDayDefinition* GetActiveDayDefinition() const { return ActiveDayDefinition; }
+
+	UFUNCTION(BlueprintPure, Category = "Writing")
 	TArray<FDailyWritingOption> GetAvailableOptions(FName SectionID) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Writing")
