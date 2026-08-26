@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Quest/DispatchDialogueTypes.h"
+#include "Story/Content/StoryContentDefinition.h"
 #include "DialogueDefinition.generated.h"
 
 USTRUCT(BlueprintType)
@@ -21,7 +22,7 @@ struct DISPATCH_API FDialogueNodeDefinition
 };
 
 UCLASS(BlueprintType)
-class DISPATCH_API UDialogueDefinition : public UPrimaryDataAsset
+class DISPATCH_API UDialogueDefinition : public UPrimaryDataAsset, public IStoryContentDefinition
 {
 	GENERATED_BODY()
 
@@ -39,6 +40,11 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Dialogue|Validation")
 	bool ValidateDefinition(FString& OutError) const;
+
+	virtual FName GetStoryContentID() const override;
+	virtual FText GetStoryContentDisplayName() const override;
+	virtual EStoryContentType GetStoryContentType() const override;
+	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;

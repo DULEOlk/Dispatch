@@ -4,10 +4,11 @@
 #include "Commission/CommissionTypes.h"
 #include "Engine/DataAsset.h"
 #include "Quest/QuestTypes.h"
+#include "Story/Content/StoryContentDefinition.h"
 #include "CommissionDefinition.generated.h"
 
 UCLASS(BlueprintType)
-class DISPATCH_API UCommissionDefinition : public UPrimaryDataAsset
+class DISPATCH_API UCommissionDefinition : public UPrimaryDataAsset, public IStoryContentDefinition
 {
 	GENERATED_BODY()
 
@@ -38,6 +39,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Commission|Validation")
 	bool ValidateDefinition(FString& OutError) const;
+
+	virtual FName GetStoryContentID() const override;
+	virtual FText GetStoryContentDisplayName() const override;
+	virtual EStoryContentType GetStoryContentType() const override;
+	virtual TSoftObjectPtr<UTexture2D> GetStoryContentIcon() const override;
+	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const override;
+	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 
 	FCommissionRuleSetRow BuildRuleSet() const;
 

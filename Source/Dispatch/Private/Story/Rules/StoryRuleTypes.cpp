@@ -1,5 +1,6 @@
 #include "Story/Rules/StoryRuleTypes.h"
 
+#include "Commission/CommissionDefinition.h"
 #include "Writing/DailyWritingSubsystem.h"
 
 #if WITH_EDITOR
@@ -24,6 +25,66 @@ bool UStoryEventRuleAsset::Matches(const FStoryEvaluationContext& Context) const
 		&& (SourceID.IsNone() || SourceID == Context.Signal.SourceID) && Conditions.Matches(Context);
 }
 
+FName UDayDefinition::GetStoryContentID() const
+{
+	return FName(*FString::Printf(TEXT("Day.%d"), DayNumber));
+}
+
+FText UDayDefinition::GetStoryContentDisplayName() const
+{
+	return DayTitle;
+}
+
+EStoryContentType UDayDefinition::GetStoryContentType() const
+{
+	return EStoryContentType::Day;
+}
+
+TSoftObjectPtr<UTexture2D> UDayDefinition::GetStoryContentIcon() const
+{
+	return NotebookImage;
+}
+
+void UDayDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (UCommissionDefinition* Commission : NotebookCommissions)
+	{
+		if (Commission)
+		{
+			OutReferences.Add(TSoftObjectPtr<UObject>(Commission));
+		}
+	}
+}
+
+bool UDayDefinition::ValidateDefinition(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+	if (DailyWriting.Sections.IsEmpty())
+	{
+		if (bAllowLegacyDayWithoutWriting)
+		{
+			return true;
+		}
+		OutErrors.Add(FText::FromString(TEXT(
+			"Daily writing is required. Configure exactly three sections or enable the legacy migration switch.")));
+		return false;
+	}
+
+	FString Error;
+	if (!UDailyWritingSubsystem::ValidateTemplate(DailyWriting, Error))
+	{
+		OutErrors.Add(FText::FromString(Error));
+		return false;
+	}
+	return true;
+}
+
+bool UDayDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
+{
+	return ValidateDefinition(OutErrors);
+}
+
 #if WITH_EDITOR
 EDataValidationResult UDayDefinition::IsDataValid(FDataValidationContext& Context) const
 {
@@ -41,10 +102,13 @@ EDataValidationResult UDayDefinition::IsDataValid(FDataValidationContext& Contex
 		return EDataValidationResult::Invalid;
 	}
 
-	FString Error;
-	if (!UDailyWritingSubsystem::ValidateTemplate(DailyWriting, Error))
+	TArray<FText> Errors;
+	if (!ValidateDefinition(Errors))
 	{
-		Context.AddError(FText::FromString(Error));
+		for (const FText& Error : Errors)
+		{
+			Context.AddError(Error);
+		}
 		return EDataValidationResult::Invalid;
 	}
 	return ParentResult;

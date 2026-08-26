@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Items/Item.h"
+#include "Story/Content/StoryContentDefinition.h"
 #include "LetterDefinition.generated.h"
 
 class UTexture2D;
@@ -29,7 +30,7 @@ struct DISPATCH_API FLetterContentSegment
 };
 
 UCLASS(BlueprintType)
-class DISPATCH_API ULetterDefinition : public UPrimaryDataAsset
+class DISPATCH_API ULetterDefinition : public UPrimaryDataAsset, public IStoryContentDefinition
 {
 	GENERATED_BODY()
 
@@ -57,6 +58,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Letter")
 	bool IsDefinitionValid() const;
+
+	virtual FName GetStoryContentID() const override;
+	virtual FText GetStoryContentDisplayName() const override;
+	virtual EStoryContentType GetStoryContentType() const override;
+	virtual TSoftObjectPtr<UTexture2D> GetStoryContentIcon() const override;
+	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 
 	UFUNCTION(BlueprintPure, Category = "Letter|Inventory")
 	FDispatchItemInfo MakeInventoryItemInfo() const;

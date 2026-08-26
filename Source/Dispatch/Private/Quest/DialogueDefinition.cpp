@@ -6,6 +6,34 @@
 #include "Misc/DataValidation.h"
 #endif
 
+FName UDialogueDefinition::GetStoryContentID() const
+{
+	return DialogueID;
+}
+
+FText UDialogueDefinition::GetStoryContentDisplayName() const
+{
+	return FText::FromName(DialogueID);
+}
+
+EStoryContentType UDialogueDefinition::GetStoryContentType() const
+{
+	return EStoryContentType::Dialogue;
+}
+
+bool UDialogueDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+	FString Error;
+	if (ValidateDefinition(Error))
+	{
+		return true;
+	}
+
+	OutErrors.Add(FText::FromString(Error));
+	return false;
+}
+
 const FDialogueNodeDefinition* UDialogueDefinition::FindNode(const FName NodeID) const
 {
 	return Nodes.FindByPredicate([NodeID](const FDialogueNodeDefinition& Node)

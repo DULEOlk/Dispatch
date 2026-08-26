@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "Story/Content/StoryContentDefinition.h"
 #include "Story/State/StoryStateTypes.h"
 #include "Writing/DailyWritingTypes.h"
 #include "StoryRuleTypes.generated.h"
@@ -55,7 +56,7 @@ public:
 };
 
 UCLASS(BlueprintType)
-class DISPATCH_API UDayDefinition : public UDataAsset
+class DISPATCH_API UDayDefinition : public UDataAsset, public IStoryContentDefinition
 {
 	GENERATED_BODY()
 public:
@@ -71,6 +72,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing|Migration",
 		meta = (DeprecatedProperty, DeprecationMessage = "Temporary migration escape hatch. Configure exactly three writing sections, then disable this."))
 	bool bAllowLegacyDayWithoutWriting = true;
+	bool ValidateDefinition(TArray<FText>& OutErrors) const;
+	virtual FName GetStoryContentID() const override;
+	virtual FText GetStoryContentDisplayName() const override;
+	virtual EStoryContentType GetStoryContentType() const override;
+	virtual TSoftObjectPtr<UTexture2D> GetStoryContentIcon() const override;
+	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const override;
+	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;
 #endif

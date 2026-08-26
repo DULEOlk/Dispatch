@@ -7,6 +7,56 @@
 #include "Misc/DataValidation.h"
 #endif
 
+FName UCommissionDefinition::GetStoryContentID() const
+{
+	return CommissionID;
+}
+
+FText UCommissionDefinition::GetStoryContentDisplayName() const
+{
+	return Display.QuestTitle.IsEmpty() ? FText::FromName(CommissionID) : Display.QuestTitle;
+}
+
+EStoryContentType UCommissionDefinition::GetStoryContentType() const
+{
+	return EStoryContentType::Commission;
+}
+
+TSoftObjectPtr<UTexture2D> UCommissionDefinition::GetStoryContentIcon() const
+{
+	return Display.QuestListIcon;
+}
+
+void UCommissionDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (const FCommissionBranchRule& Branch : Branches)
+	{
+		const FCommissionOutcome& Outcome = Branch.Outcome;
+		if (Outcome.ReturnDialogue)
+		{
+			OutReferences.Add(TSoftObjectPtr<UObject>(Outcome.ReturnDialogue.Get()));
+		}
+		if (Outcome.ResultLetter)
+		{
+			OutReferences.Add(TSoftObjectPtr<UObject>(Outcome.ResultLetter.Get()));
+		}
+	}
+}
+
+bool UCommissionDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+	FString Error;
+	if (ValidateDefinition(Error))
+	{
+		return true;
+	}
+
+	OutErrors.Add(FText::FromString(Error));
+	return false;
+}
+
 FCommissionRuleSetRow UCommissionDefinition::BuildRuleSet() const
 {
 	FCommissionRuleSetRow Result;

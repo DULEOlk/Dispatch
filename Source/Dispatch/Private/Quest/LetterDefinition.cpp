@@ -1,5 +1,37 @@
 #include "Quest/LetterDefinition.h"
 
+FName ULetterDefinition::GetStoryContentID() const
+{
+	return LetterID;
+}
+
+FText ULetterDefinition::GetStoryContentDisplayName() const
+{
+	return Title;
+}
+
+EStoryContentType ULetterDefinition::GetStoryContentType() const
+{
+	return EStoryContentType::Letter;
+}
+
+TSoftObjectPtr<UTexture2D> ULetterDefinition::GetStoryContentIcon() const
+{
+	return InventoryIcon;
+}
+
+bool ULetterDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+	if (IsDefinitionValid())
+	{
+		return true;
+	}
+
+	OutErrors.Add(FText::FromString(TEXT("LetterID and Title are required.")));
+	return false;
+}
+
 bool ULetterDefinition::IsDefinitionValid() const
 {
 	return !LetterID.IsNone() && !Title.IsEmpty();
