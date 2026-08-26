@@ -89,17 +89,11 @@ bool UDayDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
 EDataValidationResult UDayDefinition::IsDataValid(FDataValidationContext& Context) const
 {
 	const EDataValidationResult ParentResult = Super::IsDataValid(Context);
-	if (DailyWriting.Sections.IsEmpty())
+	if (DailyWriting.Sections.IsEmpty() && bAllowLegacyDayWithoutWriting)
 	{
-		if (bAllowLegacyDayWithoutWriting)
-		{
-			Context.AddWarning(FText::FromString(TEXT(
-				"Daily writing is empty. This day is allowed only by the legacy migration switch.")));
-			return ParentResult;
-		}
-		Context.AddError(FText::FromString(TEXT(
-			"Daily writing is required. Configure exactly three sections or enable the legacy migration switch.")));
-		return EDataValidationResult::Invalid;
+		Context.AddWarning(FText::FromString(TEXT(
+			"Daily writing is empty. This day is allowed only by the legacy migration switch.")));
+		return ParentResult;
 	}
 
 	TArray<FText> Errors;

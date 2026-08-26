@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Commission/CommissionDefinition.h"
+#include "Misc/DataValidation.h"
 #include "Misc/AutomationTest.h"
 #include "Quest/DialogueDefinition.h"
 #include "Quest/LetterDefinition.h"
@@ -62,6 +63,34 @@ bool FStoryContentDefinitionContractTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Day display"), DayContent->GetStoryContentDisplayName().ToString(), FString(TEXT("Second day")));
 		TestEqual(TEXT("Day type"), DayContent->GetStoryContentType(), EStoryContentType::Day);
 	}
+
+	UDayDefinition* StrictEmptyWritingDay = NewObject<UDayDefinition>();
+	StrictEmptyWritingDay->bAllowLegacyDayWithoutWriting = false;
+	TArray<FText> StrictEmptyWritingErrors;
+	TestFalse(TEXT("Shared day validation rejects empty writing when legacy mode is disabled"),
+		StrictEmptyWritingDay->ValidateStoryContent(StrictEmptyWritingErrors));
+	TestEqual(TEXT("Shared strict empty-writing validation reports one error"), StrictEmptyWritingErrors.Num(), 1);
+	if (!StrictEmptyWritingErrors.IsEmpty())
+	{
+		TestEqual(TEXT("Shared strict empty-writing validation reports the canonical error"),
+			StrictEmptyWritingErrors[0].ToString(),
+			FString(TEXT("Daily writing is required. Configure exactly three sections or enable the legacy migration switch.")));
+	}
+	FDataValidationContext StrictEmptyWritingContext;
+	TestEqual(TEXT("Editor validation rejects strict empty writing"),
+		StrictEmptyWritingDay->IsDataValid(StrictEmptyWritingContext), EDataValidationResult::Invalid);
+	TestEqual(TEXT("Editor validation reports one strict empty-writing error"), StrictEmptyWritingContext.GetNumErrors(), uint32(1));
+
+	UDayDefinition* LegacyEmptyWritingDay = NewObject<UDayDefinition>();
+	TArray<FText> LegacyEmptyWritingErrors;
+	TestTrue(TEXT("Shared day validation allows empty writing in legacy mode"),
+		LegacyEmptyWritingDay->ValidateStoryContent(LegacyEmptyWritingErrors));
+	TestTrue(TEXT("Shared legacy empty-writing validation emits no errors"), LegacyEmptyWritingErrors.IsEmpty());
+	FDataValidationContext LegacyEmptyWritingContext;
+	TestNotEqual(TEXT("Editor validation allows legacy empty writing"),
+		LegacyEmptyWritingDay->IsDataValid(LegacyEmptyWritingContext), EDataValidationResult::Invalid);
+	TestEqual(TEXT("Editor validation warns for legacy empty writing"), LegacyEmptyWritingContext.GetNumWarnings(), uint32(1));
+	TestEqual(TEXT("Editor validation adds no legacy empty-writing errors"), LegacyEmptyWritingContext.GetNumErrors(), uint32(0));
 
 	return true;
 }
