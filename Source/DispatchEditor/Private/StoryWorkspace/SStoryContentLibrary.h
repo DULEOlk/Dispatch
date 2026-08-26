@@ -6,6 +6,7 @@
 
 class IDetailsView;
 class SSearchBox;
+class SWindow;
 class UStoryCampaignDefinition;
 
 template <typename ItemType>
@@ -31,6 +32,7 @@ public:
 	virtual ~SStoryContentLibrary() override;
 
 	UObject* GetSelectedAsset() const;
+	const FSoftObjectPath& GetSelectedAssetPath() const { return SelectedAssetPath; }
 
 	EStoryContentCategory GetSelectedCategory() const { return SelectedCategory; }
 	int32 GetDisplayedItemCount() const { return DisplayedItems.Num(); }
@@ -41,7 +43,12 @@ public:
 	void SetSelectedCategoryForTesting(EStoryContentCategory Category);
 	void RefreshForTesting();
 	bool SelectAssetForTesting(const FSoftObjectPath& AssetPath);
-	UObject* GetDetailsObjectForTesting() const { return DetailsObject.Get(); }
+	void SetSearchTextForTesting(const FString& InSearchText);
+	bool IsRemoveEnabledForTesting() const { return HasSelectedPath(); }
+	bool IsLocateEnabledForTesting() const { return HasLoadedSelection(); }
+	bool RemoveSelectedReferenceForTesting();
+	UObject* GetDetailsObjectForTesting() const;
+	TSharedPtr<SWindow> GetDialogParentWindowForTesting() const;
 #endif
 
 private:
@@ -68,17 +75,20 @@ private:
 	void RefreshValidation();
 	void SetSelectedContent(TSharedPtr<FStoryContentListItem> Item, bool bNotify);
 	void ShowError(const FText& Error) const;
+	TSharedPtr<SWindow> ResolveDialogParentWindow() const;
+	bool RemoveSelectedReference(FText& OutError);
 
 	FReply HandleNew();
 	FReply HandleAddExisting();
 	FReply HandleScan();
 	FReply HandleRemove();
 	FReply HandleLocate();
-	bool HasSelection() const;
+	bool HasSelectedPath() const;
+	bool HasLoadedSelection() const;
 
 	TWeakObjectPtr<UStoryCampaignDefinition> Campaign;
 	TWeakObjectPtr<UObject> SelectedAsset;
-	TWeakObjectPtr<UObject> DetailsObject;
+	FSoftObjectPath SelectedAssetPath;
 	FStoryContentCatalogEditorService Service;
 	FOnStoryContentSelectionChanged OnSelectionChanged;
 	EStoryContentCategory SelectedCategory = EStoryContentCategory::Letter;

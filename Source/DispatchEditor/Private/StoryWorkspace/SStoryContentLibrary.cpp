@@ -7,6 +7,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "IDetailsView.h"
 #include "IContentBrowserSingleton.h"
+#include "Interfaces/IMainFrameModule.h"
 #include "Misc/MessageDialog.h"
 #include "Misc/PackageName.h"
 #include "Modules/ModuleManager.h"
@@ -175,13 +176,13 @@ void SStoryContentLibrary::Construct(const FArguments& InArgs)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 3.0f, 0.0f)
 						[
 							SNew(SButton).Text(LOCTEXT("Remove", "移出目录"))
-							.IsEnabled(this, &SStoryContentLibrary::HasSelection)
+							.IsEnabled(this, &SStoryContentLibrary::HasSelectedPath)
 							.OnClicked(this, &SStoryContentLibrary::HandleRemove)
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
 							SNew(SButton).Text(LOCTEXT("Locate", "定位"))
-							.IsEnabled(this, &SStoryContentLibrary::HasSelection)
+							.IsEnabled(this, &SStoryContentLibrary::HasLoadedSelection)
 							.OnClicked(this, &SStoryContentLibrary::HandleLocate)
 						]
 					]
@@ -276,7 +277,12 @@ bool SStoryContentLibrary::AreContentActionsEnabled() const
 		&& GetCategoryClass(SelectedCategory) != nullptr;
 }
 
-bool SStoryContentLibrary::HasSelection() const
+bool SStoryContentLibrary::HasSelectedPath() const
+{
+	return SelectedAssetPath.IsValid();
+}
+
+bool SStoryContentLibrary::HasLoadedSelection() const
 {
 	return GetSelectedAsset() != nullptr;
 }
@@ -379,7 +385,7 @@ void SStoryContentLibrary::HandleContentSelectionChanged(
 void SStoryContentLibrary::HandleSearchChanged(const FText& InSearchText)
 {
 	SearchText = InSearchText.ToString();
-	RefreshContent(GetSelectedAsset() != nullptr ? FSoftObjectPath(GetSelectedAsset()) : FSoftObjectPath());
+	RefreshContent(SelectedAssetPath);
 }
 
 void SStoryContentLibrary::HandleObjectPropertyChanged(
@@ -393,10 +399,7 @@ void SStoryContentLibrary::HandleObjectPropertyChanged(
 	}
 	if (Object == SelectedAsset.Get() || Object == ValidCampaign || Object == ValidCampaign->ContentCatalog)
 	{
-		const FSoftObjectPath PreviousSelection = SelectedAsset.IsValid()
-			? FSoftObjectPath(SelectedAsset.Get())
-			: FSoftObjectPath();
-		RefreshContent(PreviousSelection);
+		RefreshContent(SelectedAssetPath);
 		RefreshValidation();
 	}
 }
@@ -439,7 +442,7 @@ void SStoryContentLibrary::RefreshContent(const FSoftObjectPath& PreferredSelect
 		{
 			ContentListView->ClearSelection();
 		}
-		SetSelectedContent(nullptr, false);
+		SetSelectedContent(nullptr, true);
 	}
 }
 
@@ -466,25 +469,48 @@ void SStoryContentLibrary::SetSelectedContent(
 	TSharedPtr<FStoryContentListItem> Item,
 	const bool bNotify)
 {
+	const FSoftObjectPath PreviousPath = SelectedAssetPath;
+	const FSoftObjectPath NewPath = Item.IsValid() ? Item->AssetPath : FSoftObjectPath();
 	UObject* Asset = nullptr;
-	if (Item.IsValid())
+	if (NewPath.IsValid())
 	{
-		Asset = Item->AssetPath.ResolveObject();
+		Asset = NewPath.ResolveObject();
 		if (Asset == nullptr)
 		{
-			Asset = Item->AssetPath.TryLoad();
+			Asset = NewPath.TryLoad();
 		}
 	}
+	SelectedAssetPath = NewPath;
 	SelectedAsset = Asset;
-	DetailsObject = Asset;
 	if (DetailsView.IsValid())
 	{
 		DetailsView->SetObject(Asset);
 	}
-	if (bNotify)
+	if (bNotify && NewPath != PreviousPath)
 	{
 		OnSelectionChanged.ExecuteIfBound(Asset);
 	}
+}
+
+TSharedPtr<SWindow> SStoryContentLibrary::ResolveDialogParentWindow() const
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		return nullptr;
+	}
+	if (const TSharedPtr<SWindow> WidgetWindow =
+		FSlateApplication::Get().FindWidgetWindow(AsShared()))
+	{
+		return WidgetWindow;
+	}
+	if (FModuleManager::Get().IsModuleLoaded(TEXT("MainFrame")))
+	{
+		if (const TSharedPtr<SWindow> MainFrameWindow = IMainFrameModule::Get().GetParentWindow())
+		{
+			return MainFrameWindow;
+		}
+	}
+	return FSlateApplication::Get().GetActiveTopLevelWindow();
 }
 
 void SStoryContentLibrary::ShowError(const FText& Error) const
@@ -507,6 +533,7 @@ FReply SStoryContentLibrary::HandleNew()
 	DialogConfig.DefaultPath = GetDefault<UStoryWorkspaceEditorSettings>()->ContentScanRoot.Path;
 	DialogConfig.DefaultAssetName = TEXT("DA_StoryContent_New");
 	DialogConfig.AssetClassNames.Add(GetCategoryClass(SelectedCategory)->GetClassPathName());
+	DialogConfig.WindowOverride = ResolveDialogParentWindow();
 	const FString ObjectPath = FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"))
 		.Get()
 		.CreateModalSaveAssetDialog(DialogConfig);
@@ -548,6 +575,7 @@ FReply SStoryContentLibrary::HandleAddExisting()
 	DialogConfig.DefaultPath = GetDefault<UStoryWorkspaceEditorSettings>()->ContentScanRoot.Path;
 	DialogConfig.AssetClassNames.Add(GetCategoryClass(SelectedCategory)->GetClassPathName());
 	DialogConfig.bAllowMultipleSelection = false;
+	DialogConfig.WindowOverride = ResolveDialogParentWindow();
 	const TArray<FAssetData> SelectedAssets =
 		FModuleManager::LoadModuleChecked<FContentBrowserModule>(TEXT("ContentBrowser"))
 		.Get()
@@ -674,7 +702,7 @@ FReply SStoryContentLibrary::HandleScan()
 				})
 			]
 		]);
-	FSlateApplication::Get().AddModalWindow(Window, FSlateApplication::Get().GetActiveTopLevelWindow());
+	FSlateApplication::Get().AddModalWindow(Window, ResolveDialogParentWindow());
 	if (!bConfirmed)
 	{
 		return FReply::Handled();
@@ -708,8 +736,7 @@ FReply SStoryContentLibrary::HandleScan()
 FReply SStoryContentLibrary::HandleRemove()
 {
 	UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
-	UObject* Asset = GetSelectedAsset();
-	if (ValidCampaign == nullptr || ValidCampaign->ContentCatalog == nullptr || Asset == nullptr)
+	if (ValidCampaign == nullptr || ValidCampaign->ContentCatalog == nullptr || !HasSelectedPath())
 	{
 		return FReply::Handled();
 	}
@@ -721,14 +748,33 @@ FReply SStoryContentLibrary::HandleRemove()
 	}
 
 	FText Error;
-	if (!Service.RemoveReference(ValidCampaign->ContentCatalog, Asset, Error))
+	if (!RemoveSelectedReference(Error))
 	{
 		ShowError(Error);
-		return FReply::Handled();
+	}
+	return FReply::Handled();
+}
+
+bool SStoryContentLibrary::RemoveSelectedReference(FText& OutError)
+{
+	UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
+	if (ValidCampaign == nullptr || ValidCampaign->ContentCatalog == nullptr)
+	{
+		OutError = LOCTEXT("RemoveMissingCatalog", "A content Catalog is required.");
+		return false;
+	}
+	if (!SelectedAssetPath.IsValid())
+	{
+		OutError = LOCTEXT("RemoveMissingSelection", "A selected content path is required.");
+		return false;
+	}
+	if (!Service.RemoveReference(ValidCampaign->ContentCatalog, SelectedAssetPath, OutError))
+	{
+		return false;
 	}
 	RefreshContent();
 	RefreshValidation();
-	return FReply::Handled();
+	return true;
 }
 
 FReply SStoryContentLibrary::HandleLocate()
@@ -757,10 +803,7 @@ void SStoryContentLibrary::SetSelectedCategoryForTesting(const EStoryContentCate
 
 void SStoryContentLibrary::RefreshForTesting()
 {
-	const FSoftObjectPath PreviousSelection = SelectedAsset.IsValid()
-		? FSoftObjectPath(SelectedAsset.Get())
-		: FSoftObjectPath();
-	RefreshContent(PreviousSelection);
+	RefreshContent(SelectedAssetPath);
 	RefreshValidation();
 }
 
@@ -776,7 +819,33 @@ bool SStoryContentLibrary::SelectAssetForTesting(const FSoftObjectPath& AssetPat
 		return false;
 	}
 	ContentListView->SetSelection(*Item, ESelectInfo::Direct);
-	return GetSelectedAsset() != nullptr;
+	return SelectedAssetPath == AssetPath;
+}
+
+void SStoryContentLibrary::SetSearchTextForTesting(const FString& InSearchText)
+{
+	HandleSearchChanged(FText::FromString(InSearchText));
+}
+
+bool SStoryContentLibrary::RemoveSelectedReferenceForTesting()
+{
+	FText Error;
+	return RemoveSelectedReference(Error);
+}
+
+UObject* SStoryContentLibrary::GetDetailsObjectForTesting() const
+{
+	if (!DetailsView.IsValid())
+	{
+		return nullptr;
+	}
+	const TArray<TWeakObjectPtr<UObject>>& SelectedObjects = DetailsView->GetSelectedObjects();
+	return SelectedObjects.Num() == 1 ? SelectedObjects[0].Get() : nullptr;
+}
+
+TSharedPtr<SWindow> SStoryContentLibrary::GetDialogParentWindowForTesting() const
+{
+	return ResolveDialogParentWindow();
 }
 #endif
 

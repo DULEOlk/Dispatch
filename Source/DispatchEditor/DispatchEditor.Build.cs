@@ -10,7 +10,7 @@ public class DispatchEditor : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new[] {
 			"ApplicationCore", "AssetRegistry", "AssetTools", "ContentBrowser",
-			"DeveloperSettings", "EditorFramework", "EditorSubsystem", "InputCore", "PropertyEditor",
+			"DeveloperSettings", "EditorFramework", "EditorSubsystem", "InputCore", "MainFrame", "PropertyEditor",
 			"Slate", "SlateCore", "ToolMenus", "UnrealEd"
 		});
 	}

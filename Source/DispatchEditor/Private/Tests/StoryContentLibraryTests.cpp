@@ -2,6 +2,8 @@
 
 #include "Misc/AutomationTest.h"
 
+#include "Framework/Application/SlateApplication.h"
+#include "Interfaces/IMainFrameModule.h"
 #include "Quest/LetterDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
@@ -35,6 +37,12 @@ bool FStoryContentLibrarySlateTest::RunTest(const FString& Parameters)
 			}));
 
 	TestTrue(TEXT("Content Library constructs without a map"), Widget.IsValid());
+	TestTrue(TEXT("Unhosted widget resolves the MainFrame window as dialog fallback"),
+		Widget->GetDialogParentWindowForTesting()
+			== IMainFrameModule::Get().GetParentWindow());
+	const void* WidgetDelegateIdentity = Widget.Get();
+	TestTrue(TEXT("Live widget is subscribed to property changes"),
+		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(WidgetDelegateIdentity));
 	TestEqual(TEXT("Initial category is Letter"),
 		Widget->GetSelectedCategory(), EStoryContentCategory::Letter);
 	TestEqual(TEXT("Empty initial list has no rows"), Widget->GetDisplayedItemCount(), 0);
@@ -64,16 +72,51 @@ bool FStoryContentLibrarySlateTest::RunTest(const FString& Parameters)
 		Widget->SelectAssetForTesting(FSoftObjectPath(Letter.Get())));
 	TestEqual(TEXT("Selection loads the exact object"),
 		Widget->GetSelectedAsset(), static_cast<UObject*>(Letter.Get()));
+	TestEqual(TEXT("Selection retains the exact object path"),
+		Widget->GetSelectedAssetPath(), FSoftObjectPath(Letter.Get()));
 	TestEqual(TEXT("Details View targets the exact selected object"),
 		Widget->GetDetailsObjectForTesting(), static_cast<UObject*>(Letter.Get()));
 	TestEqual(TEXT("Selection delegate receives the exact selected object"),
 		LastSelectedAsset, static_cast<UObject*>(Letter.Get()));
 	TestEqual(TEXT("Selection delegate fires once"), SelectionChangeCount, 1);
 
+	Widget->SetSearchTextForTesting(TEXT("Library Letter"));
+	TestEqual(TEXT("Search restoration retains the selected path"),
+		Widget->GetSelectedAssetPath(), FSoftObjectPath(Letter.Get()));
+	TestEqual(TEXT("Search restoration does not re-fire selection"), SelectionChangeCount, 1);
+	Widget->SetSearchTextForTesting(FString());
+	TestEqual(TEXT("Clearing a matching search does not re-fire selection"), SelectionChangeCount, 1);
+	Widget->RefreshForTesting();
+	TestEqual(TEXT("Programmatic refresh restoration does not re-fire selection"),
+		SelectionChangeCount, 1);
+	FPropertyChangedEvent SelectedChangeEvent(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Letter.Get(), SelectedChangeEvent);
+	TestEqual(TEXT("Selected-object property refresh does not re-fire selection"),
+		SelectionChangeCount, 1);
+
+	TStrongObjectPtr<ULetterDefinition> SecondLetter(NewObject<ULetterDefinition>(
+		GetTransientPackage(), TEXT("StoryContentLibrarySecondLetter")));
+	SecondLetter->LetterID = TEXT("Letter.Second");
+	SecondLetter->Title = FText::FromString(TEXT("Second Letter"));
+	TestTrue(TEXT("Second fixture letter is inserted through the service"),
+		Service.AddExisting(Catalog.Get(), EStoryContentCategory::Letter, SecondLetter.Get(), Error));
+	Widget->RefreshForTesting();
+	TestEqual(TEXT("Catalog refresh preserving path does not re-fire selection"),
+		SelectionChangeCount, 1);
+	TestTrue(TEXT("User selection changes to the second row"),
+		Widget->SelectAssetForTesting(FSoftObjectPath(SecondLetter.Get())));
+	TestEqual(TEXT("True user selection change fires exactly once"), SelectionChangeCount, 2);
+	Widget->SetSearchTextForTesting(TEXT("no matching story content"));
+	TestFalse(TEXT("Filtering out selection clears its path"), Widget->GetSelectedAssetPath().IsValid());
+	TestEqual(TEXT("Filtering out selection fires exactly one clear event"), SelectionChangeCount, 3);
+	Widget->SetSearchTextForTesting(FString());
+	TestEqual(TEXT("Clearing filter without a selection does not fire"), SelectionChangeCount, 3);
+
 	Widget.Reset();
+	TestFalse(TEXT("Destroyed widget is unsubscribed from property changes"),
+		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(WidgetDelegateIdentity));
 	FPropertyChangedEvent ChangeEvent(nullptr);
 	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Letter.Get(), ChangeEvent);
-	TestTrue(TEXT("Destroying the widget safely unsubscribes from property changes"), true);
 	return true;
 }
 
@@ -91,6 +134,59 @@ bool FStoryContentLibraryMissingCatalogTest::RunTest(const FString& Parameters)
 		Widget->GetSelectedCategory(), EStoryContentCategory::Letter);
 	TestEqual(TEXT("Missing Catalog has no rows"), Widget->GetDisplayedItemCount(), 0);
 	TestFalse(TEXT("Missing Catalog disables content actions"), Widget->AreContentActionsEnabled());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentLibraryStaleReferenceTest,
+	"Dispatch.Editor.StoryWorkspace.ContentLibrary.StaleReference",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentLibraryStaleReferenceTest::RunTest(const FString& Parameters)
+{
+	TStrongObjectPtr<UStoryCampaignDefinition> Campaign(NewObject<UStoryCampaignDefinition>());
+	TStrongObjectPtr<UStoryContentCatalog> Catalog(NewObject<UStoryContentCatalog>());
+	Campaign->ContentCatalog = Catalog.Get();
+	const FSoftObjectPath StalePath(
+		TEXT("/Game/Developers/StoryWorkspaceTests/StaleLetter.StaleLetter"));
+	Catalog->Letters.Add(TSoftObjectPtr<ULetterDefinition>(StalePath));
+	AddExpectedError(
+		TEXT("SkipPackage: /Game/Developers/StoryWorkspaceTests/StaleLetter"),
+		EAutomationExpectedErrorFlags::Contains,
+		1);
+	AddExpectedError(
+		TEXT("StaleLetter.StaleLetter"),
+		EAutomationExpectedErrorFlags::Contains,
+		1);
+
+	int32 SelectionChangeCount = 0;
+	TSharedRef<SStoryContentLibrary> Widget = SNew(SStoryContentLibrary)
+		.Campaign(Campaign.Get())
+		.OnSelectionChanged(FOnStoryContentSelectionChanged::CreateLambda(
+			[&SelectionChangeCount](UObject*)
+			{
+				++SelectionChangeCount;
+			}));
+
+	TestEqual(TEXT("Stale Catalog path is still displayed"), Widget->GetDisplayedItemCount(), 1);
+	TestTrue(TEXT("Stale row is selectable by path"), Widget->SelectAssetForTesting(StalePath));
+	TestEqual(TEXT("Stale row retains its selected path"), Widget->GetSelectedAssetPath(), StalePath);
+	TestNull(TEXT("Stale row has no loaded selection"), Widget->GetSelectedAsset());
+	TestTrue(TEXT("Remove is enabled for a valid stale selected path"),
+		Widget->IsRemoveEnabledForTesting());
+	TestFalse(TEXT("Locate remains disabled without a loaded object"),
+		Widget->IsLocateEnabledForTesting());
+	TestNull(TEXT("Details View has no object for a stale path"),
+		Widget->GetDetailsObjectForTesting());
+	TestEqual(TEXT("Selecting stale row fires one user selection event"), SelectionChangeCount, 1);
+
+	TestTrue(TEXT("Stale reference is removable through the widget service path"),
+		Widget->RemoveSelectedReferenceForTesting());
+	TestFalse(TEXT("Removal clears only the Catalog reference"), Catalog->ContainsContent(StalePath));
+	TestNull(TEXT("Removal does not create or delete an asset object"), StalePath.ResolveObject());
+	TestEqual(TEXT("Removal refresh clears the displayed row"), Widget->GetDisplayedItemCount(), 0);
+	TestFalse(TEXT("Removal clears selected path"), Widget->GetSelectedAssetPath().IsValid());
+	TestEqual(TEXT("Removal emits exactly one selection-clear event"), SelectionChangeCount, 2);
 	return true;
 }
 
