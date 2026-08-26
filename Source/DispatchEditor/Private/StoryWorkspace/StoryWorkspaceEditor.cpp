@@ -21,6 +21,28 @@ const FName FStoryWorkspaceEditor::ValidationPreviewTabId(
 namespace
 {
 const FName StoryWorkspaceAppIdentifier(TEXT("DispatchStoryWorkspaceApp"));
+
+TSharedRef<FTabManager::FLayout> CreateStoryWorkspaceDefaultLayout()
+{
+	return FTabManager::NewLayout(TEXT("DispatchStoryWorkspaceLayout_v1"))
+		->AddArea(
+			FTabManager::NewPrimaryArea()
+			->SetOrientation(Orient_Horizontal)
+			->Split(
+				FTabManager::NewStack()
+					->SetSizeCoefficient(0.65f)
+					->AddTab(FStoryWorkspaceEditor::ContentTabId, ETabState::OpenedTab)
+					->SetHideTabWell(true))
+			->Split(
+				FTabManager::NewStack()
+					->SetSizeCoefficient(0.35f)
+					->AddTab(FStoryWorkspaceEditor::NarrativeTabId, ETabState::OpenedTab)
+					->AddTab(FStoryWorkspaceEditor::FlowTabId, ETabState::OpenedTab)
+					->AddTab(
+						FStoryWorkspaceEditor::ValidationPreviewTabId,
+						ETabState::OpenedTab)
+					->SetForegroundTab(FStoryWorkspaceEditor::NarrativeTabId)));
+}
 }
 
 bool FStoryWorkspaceEditor::OpenEditor(
@@ -66,22 +88,7 @@ bool FStoryWorkspaceEditor::Initialize(
 	SetCampaign(InCampaign);
 
 	const TSharedRef<FTabManager::FLayout> Layout =
-		FTabManager::NewLayout(TEXT("DispatchStoryWorkspaceLayout_v1"))
-		->AddArea(
-			FTabManager::NewPrimaryArea()
-			->SetOrientation(Orient_Horizontal)
-			->Split(
-				FTabManager::NewStack()
-				->SetSizeCoefficient(0.65f)
-				->AddTab(ContentTabId, ETabState::OpenedTab)
-				->SetHideTabWell(true))
-			->Split(
-				FTabManager::NewStack()
-				->SetSizeCoefficient(0.35f)
-				->AddTab(NarrativeTabId, ETabState::OpenedTab)
-				->AddTab(FlowTabId, ETabState::OpenedTab)
-				->AddTab(ValidationPreviewTabId, ETabState::OpenedTab)
-				->SetForegroundTab(NarrativeTabId)));
+		CreateStoryWorkspaceDefaultLayout();
 
 	const EToolkitMode::Type Mode = InToolkitHost.IsValid()
 		? EToolkitMode::WorldCentric
@@ -163,17 +170,6 @@ FString FStoryWorkspaceEditor::GetWorldCentricTabPrefix() const
 FLinearColor FStoryWorkspaceEditor::GetWorldCentricTabColorScale() const
 {
 	return FLinearColor(0.24f, 0.10f, 0.45f, 0.5f);
-}
-
-bool FStoryWorkspaceEditor::IncludeAssetInRestoreOpenAssetsPrompt(UObject* Asset) const
-{
-#if WITH_DEV_AUTOMATION_TESTS
-	if (bNonWindowTestToolkit)
-	{
-		return false;
-	}
-#endif
-	return FAssetEditorToolkit::IncludeAssetInRestoreOpenAssetsPrompt(Asset);
 }
 
 void FStoryWorkspaceEditor::AddReferencedObjects(FReferenceCollector& Collector)
@@ -268,38 +264,17 @@ TSharedRef<SDockTab> FStoryWorkspaceEditor::SpawnValidationPreviewTab(
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
-TSharedPtr<FStoryWorkspaceEditor> FStoryWorkspaceEditor::CreateForTesting(
-	UStoryCampaignDefinition* InCampaign)
-{
-	if (InCampaign == nullptr)
-	{
-		return nullptr;
-	}
-	TSharedPtr<FStoryWorkspaceEditor> Editor = MakeShared<FStoryWorkspaceEditor>();
-	Editor->SetCampaign(InCampaign);
-	Editor->bNonWindowTestToolkit = true;
-	if (GEditor == nullptr)
-	{
-		return nullptr;
-	}
-	UAssetEditorSubsystem* AssetEditorSubsystem =
-		GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-	if (AssetEditorSubsystem == nullptr)
-	{
-		return nullptr;
-	}
-	AssetEditorSubsystem->NotifyAssetOpened(InCampaign, Editor.Get());
-	return Editor;
-}
-
 UStoryContentCatalog* FStoryWorkspaceEditor::GetContentCatalogForTesting() const
 {
 	return Campaign != nullptr ? Campaign->ContentCatalog.Get() : nullptr;
 }
 
-TSharedPtr<SStoryContentLibrary> FStoryWorkspaceEditor::CreateContentWidgetForTesting()
+TSharedPtr<SWidget> FStoryWorkspaceEditor::RestoreDefaultLayoutForTesting(
+	const TSharedRef<FTabManager>& InTabManager)
 {
-	return GetOrCreateContentWidget();
+	return InTabManager->RestoreFrom(
+		CreateStoryWorkspaceDefaultLayout(),
+		nullptr);
 }
 #endif
 

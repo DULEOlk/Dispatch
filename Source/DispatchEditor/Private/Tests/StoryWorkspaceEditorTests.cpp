@@ -3,11 +3,16 @@
 #include "Misc/AutomationTest.h"
 
 #include "AssetTypeActions/AssetTypeActions_StoryCampaign.h"
+#include "AssetTypeActions/StoryCampaignAssetActionRegistration.h"
 #include "DispatchEditorModule.h"
 #include "EdGraph/EdGraph.h"
 #include "Editor.h"
+#include "EditorModeManager.h"
+#include "Engine/DataAsset.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Framework/Docking/TabManager.h"
 #include "IAssetTools.h"
+#include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
 #include "Quest/LetterDefinition.h"
 #include "StateTree.h"
@@ -20,10 +25,139 @@
 #include "StoryWorkspace/StoryContentCatalogEditorService.h"
 #include "StoryWorkspace/StoryWorkspaceEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Toolkits/IToolkit.h"
+#include "Toolkits/IToolkitHost.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectHash.h"
 #include "Widgets/Docking/SDockTab.h"
+
+namespace
+{
+class FInheritedDataAssetActions final : public FAssetTypeActions_Base
+{
+public:
+	virtual FText GetName() const override
+	{
+		return FText::FromString(TEXT("Data Asset"));
+	}
+
+	virtual FColor GetTypeColor() const override
+	{
+		return FColor::White;
+	}
+
+	virtual UClass* GetSupportedClass() const override
+	{
+		return UDataAsset::StaticClass();
+	}
+
+	virtual uint32 GetCategories() override
+	{
+		return EAssetTypeCategories::Misc;
+	}
+};
+
+struct FFakeCampaignAssetActionRegistry
+{
+	FStoryCampaignAssetActionRegistryAccess MakeAccess()
+	{
+		return {
+			[this](UClass*) { return Current; },
+			[this](const TSharedRef<IAssetTypeActions>& Action)
+			{
+				Current = Action;
+				++RegisterCount;
+			},
+			[this](const TSharedRef<IAssetTypeActions>&)
+			{
+				// AssetTools unregisters by supported class, not by pointer identity.
+				Current.Reset();
+				++UnregisterCount;
+			}};
+	}
+
+	TSharedPtr<IAssetTypeActions> Current;
+	int32 RegisterCount = 0;
+	int32 UnregisterCount = 0;
+};
+
+class FHeadlessStoryWorkspaceToolkitHost final : public IToolkitHost
+{
+public:
+	FHeadlessStoryWorkspaceToolkitHost()
+	{
+		OwnerTab = SNew(SDockTab).TabRole(ETabRole::MajorTab);
+		TabManager = FGlobalTabmanager::Get()->NewTabManager(OwnerTab.ToSharedRef());
+	}
+
+	virtual TSharedRef<SWidget> GetParentWidget() override
+	{
+		return OwnerTab.ToSharedRef();
+	}
+
+	virtual void BringToFront() override
+	{
+	}
+
+	virtual TSharedPtr<FTabManager> GetTabManager() const override
+	{
+		return TabManager;
+	}
+
+	virtual void OnToolkitHostingStarted(const TSharedRef<IToolkit>& Toolkit) override
+	{
+		HostedToolkit = Toolkit;
+		Toolkit->RegisterTabSpawners(TabManager.ToSharedRef());
+	}
+
+	virtual void OnToolkitHostingFinished(const TSharedRef<IToolkit>& Toolkit) override
+	{
+		Toolkit->UnregisterTabSpawners(TabManager.ToSharedRef());
+		if (HostedToolkit == Toolkit)
+		{
+			HostedToolkit.Reset();
+		}
+	}
+
+	virtual UWorld* GetWorld() const override
+	{
+		return nullptr;
+	}
+
+	virtual FEditorModeTools& GetEditorModeManager() const override
+	{
+		return ModeTools;
+	}
+
+	virtual UTypedElementCommonActions* GetCommonActions() const override
+	{
+		return nullptr;
+	}
+
+	virtual FName GetStatusBarName() const override
+	{
+		return NAME_None;
+	}
+
+	virtual FOnActiveViewportChanged& OnActiveViewportChanged() override
+	{
+		return ActiveViewportChanged;
+	}
+
+	bool IsHostingToolkit() const
+	{
+		return HostedToolkit.IsValid();
+	}
+
+private:
+	TSharedPtr<SDockTab> OwnerTab;
+	TSharedPtr<FTabManager> TabManager;
+	TSharedPtr<IToolkit> HostedToolkit;
+	mutable FEditorModeTools ModeTools;
+	FOnActiveViewportChanged ActiveViewportChanged;
+};
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FStoryCampaignAssetActionTest,
@@ -50,6 +184,68 @@ bool FStoryCampaignAssetActionTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryCampaignAssetActionOwnershipTest,
+	"Dispatch.Editor.StoryWorkspace.Editor.AssetActionOwnership",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryCampaignAssetActionOwnershipTest::RunTest(const FString& Parameters)
+{
+	const TSharedRef<IAssetTypeActions> OldCampaignAction =
+		MakeShared<FAssetTypeActions_StoryCampaign>();
+	const TSharedRef<IAssetTypeActions> OwnedCampaignAction =
+		MakeShared<FAssetTypeActions_StoryCampaign>();
+	const TSharedRef<IAssetTypeActions> NewerCampaignAction =
+		MakeShared<FAssetTypeActions_StoryCampaign>();
+
+	FFakeCampaignAssetActionRegistry ExistingExactRegistry;
+	ExistingExactRegistry.Current = OldCampaignAction;
+	FStoryCampaignAssetActionRegistration::Reconcile(
+		UStoryCampaignDefinition::StaticClass(),
+		OwnedCampaignAction,
+		ExistingExactRegistry.MakeAccess());
+	TestEqual(TEXT("Startup unregisters one previously registered exact Campaign action"),
+		ExistingExactRegistry.UnregisterCount, 1);
+	TestEqual(TEXT("Startup registers this module instance after reconciliation"),
+		ExistingExactRegistry.RegisterCount, 1);
+	TestEqual(TEXT("Reconciliation leaves this module's exact action current"),
+		ExistingExactRegistry.Current, TSharedPtr<IAssetTypeActions>(OwnedCampaignAction));
+
+	FFakeCampaignAssetActionRegistry InheritedRegistry;
+	const TSharedRef<IAssetTypeActions> InheritedAction =
+		MakeShared<FInheritedDataAssetActions>();
+	InheritedRegistry.Current = InheritedAction;
+	FStoryCampaignAssetActionRegistration::Reconcile(
+		UStoryCampaignDefinition::StaticClass(),
+		OwnedCampaignAction,
+		InheritedRegistry.MakeAccess());
+	TestEqual(TEXT("Startup does not unregister an inherited Data Asset action"),
+		InheritedRegistry.UnregisterCount, 0);
+	TestEqual(TEXT("Startup still installs the exact Campaign action"),
+		InheritedRegistry.Current, TSharedPtr<IAssetTypeActions>(OwnedCampaignAction));
+
+	FFakeCampaignAssetActionRegistry StaleShutdownRegistry;
+	StaleShutdownRegistry.Current = NewerCampaignAction;
+	FStoryCampaignAssetActionRegistration::ReleaseIfOwned(
+		UStoryCampaignDefinition::StaticClass(),
+		OwnedCampaignAction,
+		StaleShutdownRegistry.MakeAccess());
+	TestEqual(TEXT("An older module shutdown never unregisters a newer action"),
+		StaleShutdownRegistry.UnregisterCount, 0);
+	TestEqual(TEXT("A newer action remains current after stale shutdown"),
+		StaleShutdownRegistry.Current, TSharedPtr<IAssetTypeActions>(NewerCampaignAction));
+
+	FStoryCampaignAssetActionRegistration::ReleaseIfOwned(
+		UStoryCampaignDefinition::StaticClass(),
+		NewerCampaignAction,
+		StaleShutdownRegistry.MakeAccess());
+	TestEqual(TEXT("The current owner unregisters its own action once"),
+		StaleShutdownRegistry.UnregisterCount, 1);
+	TestFalse(TEXT("Owner shutdown removes the owned action"),
+		StaleShutdownRegistry.Current.IsValid());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FStoryWorkspaceToolkitTabsTest,
 	"Dispatch.Editor.StoryWorkspace.Editor.ToolkitTabs",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -58,10 +254,9 @@ bool FStoryWorkspaceToolkitTabsTest::RunTest(const FString& Parameters)
 {
 	TestFalse(TEXT("Opening a null Campaign is refused"),
 		FStoryWorkspaceEditor::OpenEditor(nullptr, nullptr));
-	TestFalse(TEXT("A null Campaign cannot create a test toolkit"),
-		FStoryWorkspaceEditor::CreateForTesting(nullptr).IsValid());
 
-	TStrongObjectPtr<UStoryCampaignDefinition> Campaign(NewObject<UStoryCampaignDefinition>());
+	UStoryCampaignDefinition* Campaign = NewObject<UStoryCampaignDefinition>();
+	FWeakObjectPtr WeakCampaign(Campaign);
 	TStrongObjectPtr<UStoryContentCatalog> Catalog(NewObject<UStoryContentCatalog>());
 	TStrongObjectPtr<ULetterDefinition> Letter(NewObject<ULetterDefinition>(
 		GetTransientPackage(), TEXT("StoryWorkspaceToolkitLetter")));
@@ -74,18 +269,55 @@ bool FStoryWorkspaceToolkitTabsTest::RunTest(const FString& Parameters)
 		Service.AddExisting(
 			Catalog.Get(), EStoryContentCategory::Letter, Letter.Get(), AddError));
 
-	TSharedPtr<FStoryWorkspaceEditor> Toolkit =
-		FStoryWorkspaceEditor::CreateForTesting(Campaign.Get());
-	TestTrue(TEXT("A valid transient Campaign creates a non-window toolkit"), Toolkit.IsValid());
+	UAssetEditorSubsystem* AssetEditorSubsystem =
+		GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+	TestNotNull(TEXT("Asset editor subsystem is available"), AssetEditorSubsystem);
+	if (AssetEditorSubsystem == nullptr)
+	{
+		return false;
+	}
+	TestNull(TEXT("Fixture Campaign starts with no open editor"),
+		AssetEditorSubsystem->FindEditorForAsset(Campaign, false));
+	const int32 TopLevelWindowCountBefore =
+		FSlateApplication::Get().GetTopLevelWindows().Num();
+	TSharedPtr<FHeadlessStoryWorkspaceToolkitHost> ToolkitHost =
+		MakeShared<FHeadlessStoryWorkspaceToolkitHost>();
+	bool bNeedsEditorCleanup = false;
+	ON_SCOPE_EXIT
+	{
+		if (bNeedsEditorCleanup && WeakCampaign.IsValid())
+		{
+			AssetEditorSubsystem->CloseAllEditorsForAsset(WeakCampaign.Get());
+			FSlateApplication::Get().Tick();
+		}
+	};
+
+	TestTrue(TEXT("A valid transient Campaign opens through production initialization"),
+		FStoryWorkspaceEditor::OpenEditor(Campaign, ToolkitHost));
+	bNeedsEditorCleanup = true;
+	IAssetEditorInstance* EditorInstance =
+		AssetEditorSubsystem->FindEditorForAsset(Campaign, false);
+	TestNotNull(TEXT("Production initialization registers the Campaign editor"),
+		EditorInstance);
+	if (EditorInstance == nullptr)
+	{
+		return false;
+	}
+	TestEqual(TEXT("The registered instance is the Story Workspace editor"),
+		EditorInstance->GetEditorName(), FName(TEXT("DispatchStoryWorkspaceApp")));
+	FStoryWorkspaceEditor* Toolkit = static_cast<FStoryWorkspaceEditor*>(EditorInstance);
 	TestEqual(TEXT("Toolkit retains the exact edited Campaign"),
-		Toolkit->GetEditedCampaignForTesting(), Campaign.Get());
+		Toolkit->GetEditedCampaignForTesting(), Campaign);
 	TestEqual(TEXT("Content contract exposes the exact assigned Catalog"),
 		Toolkit->GetContentCatalogForTesting(), Catalog.Get());
 
-	TSharedRef<SDockTab> OwnerTab = SNew(SDockTab).TabRole(ETabRole::MajorTab);
-	TSharedRef<FTabManager> LocalTabManager =
-		FGlobalTabmanager::Get()->NewTabManager(OwnerTab);
-	Toolkit->RegisterTabSpawners(LocalTabManager);
+	TSharedPtr<FTabManager> LocalTabManager = ToolkitHost->GetTabManager();
+	TestTrue(TEXT("Controlled production host owns a tab manager"),
+		LocalTabManager.IsValid());
+	if (!LocalTabManager.IsValid())
+	{
+		return false;
+	}
 	TestTrue(TEXT("Content tab spawner uses the exact public ID"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Content"))));
 	TestTrue(TEXT("Narrative tab spawner uses the exact public ID"),
@@ -95,25 +327,60 @@ bool FStoryWorkspaceToolkitTabsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Validation tab spawner uses the exact public ID"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.ValidationPreview"))));
 
-	const TSharedPtr<SStoryContentLibrary> ContentWidget =
-		Toolkit->CreateContentWidgetForTesting();
+	TSharedPtr<SWidget> RestoredLayoutWidget =
+		Toolkit->RestoreDefaultLayoutForTesting(LocalTabManager.ToSharedRef());
+	TestTrue(TEXT("The production layout restores without creating an OS window"),
+		RestoredLayoutWidget.IsValid());
+	TSharedPtr<SStoryContentLibrary> ContentWidget =
+		Toolkit->GetContentWidgetForTesting();
 	TestTrue(TEXT("Content tab creates the functional Content Library"),
 		ContentWidget.IsValid());
 	TestEqual(TEXT("Content Library reads the exact assigned Catalog"),
 		ContentWidget->GetDisplayedItemCount(), 1);
 
-	Toolkit.Reset();
-	TestNull(TEXT("Toolkit destruction clears editor-subsystem ownership"),
-		GEditor->GetEditorSubsystem<UAssetEditorSubsystem>()->FindEditorForAsset(
-			Campaign.Get(), false));
-	TestFalse(TEXT("Toolkit destruction unregisters Content spawner"),
+	TestTrue(TEXT("Opening the same Campaign again focuses the existing editor"),
+		FStoryWorkspaceEditor::OpenEditor(Campaign, ToolkitHost));
+	TestEqual(TEXT("Duplicate open preserves the exact editor instance"),
+		AssetEditorSubsystem->FindEditorForAsset(Campaign, false), EditorInstance);
+
+	Campaign = nullptr;
+	CollectGarbage(RF_NoFlags);
+	TestTrue(TEXT("Production toolkit retains the edited Campaign across collection"),
+		WeakCampaign.IsValid());
+	UStoryCampaignDefinition* RetainedCampaign =
+		Cast<UStoryCampaignDefinition>(WeakCampaign.Get());
+	TestEqual(TEXT("Toolkit still exposes the retained Campaign"),
+		Toolkit->GetEditedCampaignForTesting(), RetainedCampaign);
+
+	ContentWidget.Reset();
+	RestoredLayoutWidget.Reset();
+	TestEqual(TEXT("Production close closes the one Campaign editor"),
+		AssetEditorSubsystem->CloseAllEditorsForAsset(RetainedCampaign), 1);
+	bNeedsEditorCleanup = false;
+	FSlateApplication::Get().Tick();
+	TestNull(TEXT("Production close removes the editor-subsystem entry"),
+		AssetEditorSubsystem->FindEditorForAsset(RetainedCampaign, false));
+	TestFalse(TEXT("Production close releases the controlled toolkit host"),
+		ToolkitHost->IsHostingToolkit());
+	TestFalse(TEXT("Production close unregisters Content spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Content"))));
-	TestFalse(TEXT("Toolkit destruction unregisters Narrative spawner"),
+	TestFalse(TEXT("Production close unregisters Narrative spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Narrative"))));
-	TestFalse(TEXT("Toolkit destruction unregisters Flow spawner"),
+	TestFalse(TEXT("Production close unregisters Flow spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Flow"))));
-	TestFalse(TEXT("Toolkit destruction unregisters Validation spawner"),
+	TestFalse(TEXT("Production close unregisters Validation spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.ValidationPreview"))));
+	TestEqual(TEXT("Production close restores the top-level Slate window count"),
+		FSlateApplication::Get().GetTopLevelWindows().Num(), TopLevelWindowCountBefore);
+
+	Toolkit = nullptr;
+	EditorInstance = nullptr;
+	RetainedCampaign = nullptr;
+	LocalTabManager.Reset();
+	ToolkitHost.Reset();
+	CollectGarbage(RF_NoFlags);
+	TestFalse(TEXT("Closed toolkit releases its Campaign reference"),
+		WeakCampaign.IsValid());
 	return true;
 }
 
@@ -192,6 +459,12 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		Widget->GetPreviewPromptForTesting().ToString(),
 		FString(TEXT("选择支持预览的内容后可启动")));
 	TestFalse(TEXT("Preview is intentionally disabled"), Widget->IsPreviewEnabledForTesting());
+	Widget->SetPreviewEnabledForTesting(true);
+	TestTrue(TEXT("Preview query reads the live Slate enabled state"),
+		Widget->IsPreviewEnabledForTesting());
+	Widget->SetPreviewEnabledForTesting(false);
+	TestFalse(TEXT("Preview can be returned to its deferred disabled state"),
+		Widget->IsPreviewEnabledForTesting());
 
 	const void* WidgetIdentity = Widget.Get();
 	TestTrue(TEXT("Live validation widget observes relevant property changes"),
@@ -207,32 +480,4 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(WidgetIdentity));
 	return true;
 }
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FStoryWorkspaceGCReferenceTest,
-	"Dispatch.Editor.StoryWorkspace.Editor.GCReference",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FStoryWorkspaceGCReferenceTest::RunTest(const FString& Parameters)
-{
-	UStoryCampaignDefinition* Campaign = NewObject<UStoryCampaignDefinition>();
-	FWeakObjectPtr WeakCampaign(Campaign);
-	TSharedPtr<FStoryWorkspaceEditor> Toolkit =
-		FStoryWorkspaceEditor::CreateForTesting(Campaign);
-	Campaign = nullptr;
-
-	CollectGarbage(RF_NoFlags);
-	TestTrue(TEXT("FGCObject retains the edited Campaign across collection"),
-		WeakCampaign.IsValid());
-	TestEqual(TEXT("Toolkit still exposes the retained Campaign"),
-		Toolkit->GetEditedCampaignForTesting(),
-		Cast<UStoryCampaignDefinition>(WeakCampaign.Get()));
-
-	Toolkit.Reset();
-	CollectGarbage(RF_NoFlags);
-	TestFalse(TEXT("Toolkit destruction releases its Campaign reference"),
-		WeakCampaign.IsValid());
-	return true;
-}
-
 #endif

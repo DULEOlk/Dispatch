@@ -67,7 +67,7 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 		+ SSplitter::Slot()
 		.Value(0.3f)
 		[
-			SNew(SBorder)
+			SAssignNew(PreviewArea, SBorder)
 			.Padding(8.0f)
 			.IsEnabled(false)
 			[
@@ -100,6 +100,7 @@ SStoryValidationPreview::~SStoryValidationPreview()
 		PropertyChangedHandle.Reset();
 	}
 	ValidationListView.Reset();
+	PreviewArea.Reset();
 	ValidationMessages.Reset();
 }
 
@@ -174,6 +175,19 @@ void SStoryValidationPreview::HandleObjectPropertyChanged(
 FText SStoryValidationPreview::GetPreviewPromptForTesting() const
 {
 	return PreviewPrompt;
+}
+
+bool SStoryValidationPreview::IsPreviewEnabledForTesting() const
+{
+	return PreviewArea.IsValid() && PreviewArea->IsEnabled();
+}
+
+void SStoryValidationPreview::SetPreviewEnabledForTesting(const bool bEnabled)
+{
+	if (PreviewArea.IsValid())
+	{
+		PreviewArea->SetEnabled(bEnabled);
+	}
 }
 #endif
 

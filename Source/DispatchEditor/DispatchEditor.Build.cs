@@ -6,12 +6,12 @@ public class DispatchEditor : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "Dispatch" });
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "Dispatch", "UnrealEd" });
 
 		PrivateDependencyModuleNames.AddRange(new[] {
 			"ApplicationCore", "AssetRegistry", "AssetTools", "ContentBrowser",
 			"DeveloperSettings", "EditorFramework", "EditorSubsystem", "InputCore", "MainFrame", "PropertyEditor",
-			"Slate", "SlateCore", "StateTreeModule", "ToolMenus", "UnrealEd"
+			"Slate", "SlateCore", "StateTreeModule", "ToolMenus"
 		});
 	}
 }

@@ -9,6 +9,7 @@ class IToolkitHost;
 class SStoryContentLibrary;
 class SStoryValidationPreview;
 class SStoryWorkspaceSummary;
+class SWidget;
 class UStoryCampaignDefinition;
 class UStoryContentCatalog;
 
@@ -34,17 +35,19 @@ public:
 	virtual FText GetBaseToolkitName() const override;
 	virtual FString GetWorldCentricTabPrefix() const override;
 	virtual FLinearColor GetWorldCentricTabColorScale() const override;
-	virtual bool IncludeAssetInRestoreOpenAssetsPrompt(UObject* Asset) const override;
 
 	virtual void AddReferencedObjects(FReferenceCollector& Collector) override;
 	virtual FString GetReferencerName() const override;
 
 #if WITH_DEV_AUTOMATION_TESTS
-	static TSharedPtr<FStoryWorkspaceEditor> CreateForTesting(
-		UStoryCampaignDefinition* Campaign);
 	UStoryCampaignDefinition* GetEditedCampaignForTesting() const { return Campaign; }
 	UStoryContentCatalog* GetContentCatalogForTesting() const;
-	TSharedPtr<SStoryContentLibrary> CreateContentWidgetForTesting();
+	TSharedPtr<SWidget> RestoreDefaultLayoutForTesting(
+		const TSharedRef<FTabManager>& InTabManager);
+	TSharedPtr<SStoryContentLibrary> GetContentWidgetForTesting() const
+	{
+		return ContentWidget;
+	}
 #endif
 
 private:
@@ -70,8 +73,4 @@ private:
 	TSharedPtr<SStoryWorkspaceSummary> NarrativeWidget;
 	TSharedPtr<SStoryWorkspaceSummary> FlowWidget;
 	TSharedPtr<SStoryValidationPreview> ValidationWidget;
-
-#if WITH_DEV_AUTOMATION_TESTS
-	bool bNonWindowTestToolkit = false;
-#endif
 };

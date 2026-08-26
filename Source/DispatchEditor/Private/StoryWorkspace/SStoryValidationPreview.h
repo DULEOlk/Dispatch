@@ -5,6 +5,7 @@
 #include "Widgets/SCompoundWidget.h"
 
 class UStoryCampaignDefinition;
+class SBorder;
 
 template <typename ItemType>
 class SListView;
@@ -25,7 +26,8 @@ public:
 #if WITH_DEV_AUTOMATION_TESTS
 	int32 GetValidationMessageCountForTesting() const { return ValidationMessages.Num(); }
 	FText GetPreviewPromptForTesting() const;
-	bool IsPreviewEnabledForTesting() const { return false; }
+	bool IsPreviewEnabledForTesting() const;
+	void SetPreviewEnabledForTesting(bool bEnabled);
 #endif
 
 private:
@@ -41,4 +43,5 @@ private:
 	FDelegateHandle PropertyChangedHandle;
 	TArray<TSharedPtr<FStoryContentValidationMessage>> ValidationMessages;
 	TSharedPtr<SListView<TSharedPtr<FStoryContentValidationMessage>>> ValidationListView;
+	TSharedPtr<SBorder> PreviewArea;
 };
