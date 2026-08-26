@@ -1,0 +1,189 @@
+#include "Story/Content/StoryContentCatalog.h"
+
+#include "Story/Content/StoryContentDefinition.h"
+
+#if WITH_EDITOR
+#include "Misc/DataValidation.h"
+#endif
+
+namespace
+{
+template <typename DefinitionType>
+void AppendContent(TArray<TSoftObjectPtr<UObject>>& OutContent, const TArray<TSoftObjectPtr<DefinitionType>>& Definitions)
+{
+	for (const TSoftObjectPtr<DefinitionType>& Definition : Definitions)
+	{
+		OutContent.Add(TSoftObjectPtr<UObject>(Definition.ToSoftObjectPath()));
+	}
+}
+
+FString DescribeContent(const TSoftObjectPtr<UObject>& Content)
+{
+	return Content.IsNull() ? TEXT("<null>") : Content.ToSoftObjectPath().ToString();
+}
+}
+
+void UStoryContentCatalog::GetAllContent(TArray<TSoftObjectPtr<UObject>>& OutContent) const
+{
+	OutContent.Reset();
+	AppendContent(OutContent, Letters);
+	AppendContent(OutContent, Dialogues);
+	AppendContent(OutContent, NPCs);
+	AppendContent(OutContent, Clues);
+	AppendContent(OutContent, Inferences);
+	AppendContent(OutContent, Commissions);
+	AppendContent(OutContent, Days);
+}
+
+UObject* UStoryContentCatalog::FindContentByID(const FName ContentID) const
+{
+	if (ContentID.IsNone())
+	{
+		return nullptr;
+	}
+
+	TArray<TSoftObjectPtr<UObject>> Content;
+	GetAllContent(Content);
+	for (const TSoftObjectPtr<UObject>& Entry : Content)
+	{
+		if (IStoryContentDefinition* Definition = Cast<IStoryContentDefinition>(Entry.LoadSynchronous()))
+		{
+			if (Definition->GetStoryContentID() == ContentID)
+			{
+				return Cast<UObject>(Definition);
+			}
+		}
+	}
+
+	return nullptr;
+}
+
+bool UStoryContentCatalog::ContainsContent(const UObject* Content) const
+{
+	return Content != nullptr && ContainsContent(FSoftObjectPath(Content));
+}
+
+bool UStoryContentCatalog::ContainsContent(const FSoftObjectPath& ContentPath) const
+{
+	if (!ContentPath.IsValid())
+	{
+		return false;
+	}
+
+	TArray<TSoftObjectPtr<UObject>> Content;
+	GetAllContent(Content);
+	for (const TSoftObjectPtr<UObject>& Entry : Content)
+	{
+		if (Entry.ToSoftObjectPath() == ContentPath)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool UStoryContentCatalog::ValidateDefinition(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+	TArray<TSoftObjectPtr<UObject>> Content;
+	GetAllContent(Content);
+
+	TSet<FSoftObjectPath> RegisteredPaths;
+	for (const TSoftObjectPtr<UObject>& Entry : Content)
+	{
+		if (!Entry.IsNull())
+		{
+			RegisteredPaths.Add(Entry.ToSoftObjectPath());
+		}
+	}
+
+	TMap<FName, FSoftObjectPath> RegisteredIDs;
+	for (const TSoftObjectPtr<UObject>& Entry : Content)
+	{
+		const FString EntryDescription = DescribeContent(Entry);
+		if (Entry.IsNull())
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(TEXT("Catalog entry %s is null."), *EntryDescription)));
+			continue;
+		}
+
+		UObject* Object = Entry.LoadSynchronous();
+		if (Object == nullptr)
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(TEXT("Catalog entry %s could not be loaded."), *EntryDescription)));
+			continue;
+		}
+
+		IStoryContentDefinition* Definition = Cast<IStoryContentDefinition>(Object);
+		if (Definition == nullptr)
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(
+				TEXT("Catalog entry %s does not implement IStoryContentDefinition."), *EntryDescription)));
+			continue;
+		}
+
+		const FName ContentID = Definition->GetStoryContentID();
+		if (ContentID.IsNone())
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(TEXT("Catalog entry %s has an empty content ID."), *EntryDescription)));
+		}
+		else if (const FSoftObjectPath* ExistingPath = RegisteredIDs.Find(ContentID))
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(
+				TEXT("Catalog entry %s duplicates content ID '%s' already registered by %s."),
+				*EntryDescription,
+				*ContentID.ToString(),
+				*ExistingPath->ToString())));
+		}
+		else
+		{
+			RegisteredIDs.Add(ContentID, Entry.ToSoftObjectPath());
+		}
+
+		TArray<FText> ChildErrors;
+		if (!Definition->ValidateStoryContent(ChildErrors))
+		{
+			for (const FText& ChildError : ChildErrors)
+			{
+				OutErrors.Add(FText::FromString(FString::Printf(
+					TEXT("Catalog entry %s is invalid: %s"), *EntryDescription, *ChildError.ToString())));
+			}
+		}
+
+		TArray<TSoftObjectPtr<UObject>> DirectReferences;
+		Definition->GetDirectStoryContentReferences(DirectReferences);
+		for (const TSoftObjectPtr<UObject>& DirectReference : DirectReferences)
+		{
+			if (DirectReference.IsNull() || !RegisteredPaths.Contains(DirectReference.ToSoftObjectPath()))
+			{
+				OutErrors.Add(FText::FromString(FString::Printf(
+					TEXT("Catalog entry %s directly references unregistered content %s."),
+					*EntryDescription,
+					*DescribeContent(DirectReference))));
+			}
+		}
+	}
+
+	return OutErrors.IsEmpty();
+}
+
+#if WITH_EDITOR
+EDataValidationResult UStoryContentCatalog::IsDataValid(FDataValidationContext& Context) const
+{
+	const EDataValidationResult ParentResult = Super::IsDataValid(Context);
+	TArray<FText> Errors;
+	if (!ValidateDefinition(Errors))
+	{
+		for (const FText& Error : Errors)
+		{
+			Context.AddError(Error);
+		}
+		return EDataValidationResult::Invalid;
+	}
+
+	return ParentResult == EDataValidationResult::Invalid
+		? EDataValidationResult::Invalid
+		: EDataValidationResult::Valid;
+}
+#endif
