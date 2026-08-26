@@ -21,6 +21,21 @@ EStoryContentType UDialogueDefinition::GetStoryContentType() const
 	return EStoryContentType::Dialogue;
 }
 
+void UDialogueDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (const FDialogueNodeDefinition& Node : Nodes)
+	{
+		for (const FDialogueEffect& Effect : Node.Effects)
+		{
+			if (Effect.Type == EDialogueEffectType::OpenCommission && Effect.Commission)
+			{
+				OutReferences.Add(TSoftObjectPtr<UObject>(Effect.Commission.Get()));
+			}
+		}
+	}
+}
+
 bool UDialogueDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
 {
 	OutErrors.Reset();

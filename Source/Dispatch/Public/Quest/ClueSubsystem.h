@@ -101,6 +101,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Clue|Inference")
 	TArray<FName> GetUnlockedInferenceIDs() const;
 
+	UFUNCTION(BlueprintPure, Category = "Clue|Inference")
+	TArray<FUnlockedInferenceRecord> GetUnlockedInferenceRecords() const;
+
 	UFUNCTION(BlueprintCallable, Category = "Clue|Lead")
 	bool UnlockLead(FName LeadID, int32 UnlockedDay, FName CommissionID);
 

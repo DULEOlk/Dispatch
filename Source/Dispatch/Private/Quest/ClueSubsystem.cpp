@@ -190,6 +190,13 @@ TArray<FName> UClueSubsystem::GetUnlockedInferenceIDs() const
 	return Result;
 }
 
+TArray<FUnlockedInferenceRecord> UClueSubsystem::GetUnlockedInferenceRecords() const
+{
+	TArray<FUnlockedInferenceRecord> Result;
+	UnlockedInferences.GenerateValueArray(Result);
+	return Result;
+}
+
 bool UClueSubsystem::UnlockLead(
 	const FName LeadID,
 	const int32 UnlockedDay,

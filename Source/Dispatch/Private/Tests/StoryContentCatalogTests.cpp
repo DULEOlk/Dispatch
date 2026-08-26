@@ -2,7 +2,9 @@
 
 #include "Misc/AutomationTest.h"
 #include "Misc/DataValidation.h"
+#include "Commission/CommissionDefinition.h"
 #include "Quest/ClueDefinition.h"
+#include "Quest/DialogueDefinition.h"
 #include "Quest/InferenceDefinition.h"
 #include "Quest/LetterDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
@@ -24,6 +26,43 @@ UInferenceDefinition* MakeInference(const FName ID, UClueDefinition* FirstClue, 
 	Inference->Title = FText::FromName(ID);
 	Inference->RequiredClues = {FirstClue, SecondClue};
 	return Inference;
+}
+
+UCommissionDefinition* MakeCommission(const FName ID)
+{
+	UCommissionDefinition* Commission = NewObject<UCommissionDefinition>();
+	Commission->CommissionID = ID;
+	Commission->MaxPreparationSlots = 3;
+	Commission->AllowedPreparationTypes = {ECommissionPreparationType::Clue};
+	Commission->DefaultOutcomeID = TEXT("Outcome.Default");
+	FCommissionBranchRule DefaultBranch;
+	DefaultBranch.OutcomeID = Commission->DefaultOutcomeID;
+	DefaultBranch.Outcome.OutcomeID = Commission->DefaultOutcomeID;
+	Commission->Branches = {DefaultBranch};
+	return Commission;
+}
+
+UDialogueDefinition* MakeOpenCommissionDialogue(UCommissionDefinition* Commission)
+{
+	UDialogueDefinition* Dialogue = NewObject<UDialogueDefinition>();
+	Dialogue->DialogueID = TEXT("Dialogue.OpenCommission");
+	Dialogue->StartNodeID = TEXT("Start");
+
+	FDialogueNodeDefinition Start;
+	Start.NodeID = TEXT("Start");
+	Start.Node.NodeType = EDialogueNodeType::LineNode;
+	Start.Node.LineText = FText::FromString(TEXT("Open the commission."));
+	Start.Node.NextNodeID = TEXT("Exit");
+	FDialogueEffect OpenCommission;
+	OpenCommission.Type = EDialogueEffectType::OpenCommission;
+	OpenCommission.Commission = Commission;
+	Start.Effects.Add(OpenCommission);
+
+	FDialogueNodeDefinition Exit;
+	Exit.NodeID = TEXT("Exit");
+	Exit.Node.NodeType = EDialogueNodeType::ExitNode;
+	Dialogue->Nodes = {Start, Exit};
+	return Dialogue;
 }
 }
 
@@ -67,6 +106,19 @@ bool FStoryContentCatalogTest::RunTest(const FString& Parameters)
 	UnregisteredReferenceCatalog->Clues = {ClueA};
 	UnregisteredReferenceCatalog->Inferences = {InferenceAB};
 	TestFalse(TEXT("Inference requiring an unregistered clue fails"), UnregisteredReferenceCatalog->ValidateDefinition(Errors));
+
+	UCommissionDefinition* ReferencedCommission = MakeCommission(TEXT("Commission.Referenced"));
+	UDialogueDefinition* CommissionDialogue = MakeOpenCommissionDialogue(ReferencedCommission);
+	UStoryContentCatalog* UnregisteredDialogueCommissionCatalog = NewObject<UStoryContentCatalog>();
+	UnregisteredDialogueCommissionCatalog->Dialogues = {CommissionDialogue};
+	TestFalse(TEXT("Dialogue OpenCommission reference must be registered"),
+		UnregisteredDialogueCommissionCatalog->ValidateDefinition(Errors));
+
+	UStoryContentCatalog* RegisteredDialogueCommissionCatalog = NewObject<UStoryContentCatalog>();
+	RegisteredDialogueCommissionCatalog->Dialogues = {CommissionDialogue};
+	RegisteredDialogueCommissionCatalog->Commissions = {ReferencedCommission};
+	TestTrue(TEXT("Registered dialogue OpenCommission reference validates"),
+		RegisteredDialogueCommissionCatalog->ValidateDefinition(Errors));
 
 	UClueDefinition* MissingIDClue = NewObject<UClueDefinition>();
 	MissingIDClue->Title = FText::FromString(TEXT("Missing ID"));

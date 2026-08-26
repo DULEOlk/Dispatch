@@ -133,9 +133,13 @@ bool FClueSubsystemCatalogResolutionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Catalog title wins"), Row.Title.ToString(), FString(TEXT("Catalog A")));
 	TestEqual(TEXT("Catalog inference matches reverse pair"),
 		Clues->FindInferenceForPair(TEXT("Clue.B"), TEXT("Clue.A")), InferenceAB);
+	UInferenceDefinition* Unlocked = nullptr;
+	TestFalse(TEXT("Inference requires both collected clues"),
+		Clues->TryUnlockInferenceFromPair(TEXT("Clue.A"), TEXT("Clue.B"), 1, Unlocked));
+	TestFalse(TEXT("Inference rejects identical clue IDs"),
+		Clues->TryUnlockInferenceFromPair(TEXT("Clue.A"), TEXT("Clue.A"), 1, Unlocked));
 
 	TestTrue(TEXT("Second catalog clue can be collected"), Clues->CollectClue(TEXT("Clue.B")));
-	UInferenceDefinition* Unlocked = nullptr;
 	TestTrue(TEXT("Reverse pair unlocks inference"),
 		Clues->TryUnlockInferenceFromPair(TEXT("Clue.B"), TEXT("Clue.A"), 1, Unlocked));
 	TestEqual(TEXT("Unlocked definition"), Unlocked, InferenceAB);
@@ -145,9 +149,28 @@ bool FClueSubsystemCatalogResolutionTest::RunTest(const FString& Parameters)
 		Clues->TryUnlockInferenceFromPair(TEXT("Clue.A"), TEXT("Clue.B"), 2, Unlocked));
 	TestEqual(TEXT("Idempotent inference keeps the same definition"), Unlocked, InferenceAB);
 	TestEqual(TEXT("Inference remains stored once"), Clues->GetUnlockedInferenceIDs().Num(), 1);
+	const TArray<FUnlockedInferenceRecord> InferenceRecords = Clues->GetUnlockedInferenceRecords();
+	const FUnlockedInferenceRecord* InferenceRecord = InferenceRecords.FindByPredicate(
+		[](const FUnlockedInferenceRecord& Record) { return Record.InferenceID == TEXT("Inference.AB"); });
+	TestNotNull(TEXT("Unlocked inference exposes a record"), InferenceRecord);
+	if (InferenceRecord)
+	{
+		TestEqual(TEXT("Idempotent inference keeps the first unlock day"), InferenceRecord->UnlockedDay, 1);
+		TestEqual(TEXT("Idempotent inference keeps the first fact day"), InferenceRecord->ProducedFact.DayNumber, 1);
+		TestEqual(TEXT("Inference fact remains owned by its definition"),
+			InferenceRecord->ProducedFact.Key.SourceAsset.Get(), static_cast<UObject*>(InferenceAB));
+	}
+	UClueDefinition* ClueC = NewObject<UClueDefinition>();
+	ClueC->ClueID = TEXT("Clue.C");
+	ClueC->Title = FText::FromString(TEXT("Catalog C"));
+	Catalog->Clues.Add(ClueC);
+	TestTrue(TEXT("Unmatched catalog clue is collected"), Clues->CollectClue(TEXT("Clue.C")));
+	TestFalse(TEXT("Collected clues without an inference pair are rejected"),
+		Clues->TryUnlockInferenceFromPair(TEXT("Clue.A"), TEXT("Clue.C"), 1, Unlocked));
 
 	UClueSubsystem* LegacyOnlyClues = NewObject<UClueSubsystem>(GameInstance);
 	LegacyOnlyClues->SetClueTableForTesting(ClueSubsystemTests::MakeCatalogConflictTable());
+	LegacyOnlyClues->SetContentCatalog(Catalog);
 	TestTrue(TEXT("Legacy table remains a fallback"), LegacyOnlyClues->CollectClue(TEXT("Clue.Legacy")));
 	return true;
 }
