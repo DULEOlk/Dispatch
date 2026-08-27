@@ -36,6 +36,16 @@ public:
 		EStoryContentCategory Category,
 		FText& OutError) const;
 
+	bool CreateUnregisteredAsset(
+		EStoryContentCategory Category,
+		const FString& PackagePath,
+		const FString& AssetName,
+		UObject*& OutAsset,
+		FText& OutError) const;
+
+	/** Discards only the exact unsaved asset returned by CreateUnregisteredAsset. */
+	void RollBackCreatedUnregisteredAsset(UObject*& InOutAsset) const;
+
 	bool CreateAndRegister(
 		UStoryContentCatalog* Catalog,
 		EStoryContentCategory Category,

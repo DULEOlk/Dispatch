@@ -2,6 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Interfaces/IMainFrameModule.h"
 #include "Editor.h"
@@ -332,6 +333,106 @@ bool FStoryContentLibraryTransactionTest::RunTest(const FString& Parameters)
 			}));
 	TestEqual(TEXT("Empty operation records no transaction"),
 		BatchTransactionBuffer->GetQueueLength(), QueueLengthBeforeFailedMutation);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentLibraryNewAssetTransactionTest,
+	"Dispatch.Editor.StoryWorkspace.ContentLibrary.NewAssetTransactions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentLibraryNewAssetTransactionTest::RunTest(const FString& Parameters)
+{
+	FScopedContentLibraryTestTransactor TestTransactor;
+	UTransBuffer* TransactionBuffer = TestTransactor.Get();
+	if (!TestNotNull(TEXT("New-asset test owns an isolated editor transaction buffer"), TransactionBuffer))
+	{
+		return false;
+	}
+
+	TStrongObjectPtr<UStoryCampaignDefinition> Campaign(NewObject<UStoryCampaignDefinition>());
+	TStrongObjectPtr<UStoryContentCatalog> Catalog(NewObject<UStoryContentCatalog>());
+	Catalog->SetFlags(RF_Transactional);
+	Campaign->ContentCatalog = Catalog.Get();
+	TSharedRef<SStoryContentLibrary> Widget = SNew(SStoryContentLibrary).Campaign(Campaign.Get());
+	FStoryContentCatalogEditorService Service;
+	const FString FixtureRoot = FString::Printf(
+		TEXT("/Game/Developers/StoryWorkspaceTests/NewAssetTransaction_%s"),
+		*FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	const FString PackagePath = FixtureRoot / TEXT("Created");
+	const FString AssetName = TEXT("NewLetter");
+	const FString LongPackageName = PackagePath / AssetName;
+	const FSoftObjectPath CreatedPath(FString::Printf(TEXT("%s.%s"), *LongPackageName, *AssetName));
+	FText Error;
+	UObject* CreatedAsset = nullptr;
+
+	TestTrue(TEXT("Shared New path creates and registers the Definition"),
+		Widget->CreateNewAtPathForTesting(PackagePath, AssetName, CreatedAsset, Error));
+	if (!TestNotNull(TEXT("Shared New path returns the created asset"), CreatedAsset))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Shared New path returns the requested object path"), FSoftObjectPath(CreatedAsset), CreatedPath);
+	TestTrue(TEXT("Shared New path registers the asset in the registry"),
+		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(CreatedPath).IsValid());
+	TestTrue(TEXT("Shared New path registers the asset in the Catalog"), Catalog->ContainsContent(CreatedAsset));
+	TestEqual(TEXT("New registration records one transaction"), TransactionBuffer->GetQueueLength(), 1);
+
+	TestTrue(TEXT("Undo removes only the New Catalog registration"), TransactionBuffer->Undo());
+	TestFalse(TEXT("Undo removes the New asset from the Catalog"), Catalog->ContainsContent(CreatedPath));
+	TestEqual(TEXT("Undo keeps the New object resolving to the same asset"), CreatedPath.ResolveObject(), CreatedAsset);
+	TestTrue(TEXT("Undo keeps the New asset valid"), IsValid(CreatedAsset));
+	TestFalse(TEXT("Undo does not garbage the New asset"),
+		CreatedAsset->HasAnyInternalFlags(EInternalObjectFlags::Garbage));
+	TestTrue(TEXT("Redo restores only the New Catalog registration"), TransactionBuffer->Redo());
+	TestTrue(TEXT("Redo restores the New asset registration"), Catalog->ContainsContent(CreatedPath));
+
+	TransactionBuffer->Reset(FText::FromString(TEXT("Content Library new-asset test cleanup")));
+	TestTrue(TEXT("Test cleanup removes the created Catalog reference through the service"),
+		Service.RemoveReference(Catalog.Get(), CreatedPath, Error));
+	Service.RollBackCreatedUnregisteredAsset(CreatedAsset);
+	TestNull(TEXT("Exact cleanup clears the created asset pointer"), CreatedAsset);
+	TestFalse(TEXT("Exact cleanup unregisters only the created asset"),
+		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(CreatedPath).IsValid());
+
+	const FString FailedPackagePath = FixtureRoot / TEXT("Failed");
+	const FString FailedAssetName = TEXT("DuplicateRegistrationLetter");
+	const FString FailedLongPackageName = FailedPackagePath / FailedAssetName;
+	const FSoftObjectPath FailedPath(FString::Printf(
+		TEXT("%s.%s"), *FailedLongPackageName, *FailedAssetName));
+	Catalog->Letters.Add(TSoftObjectPtr<ULetterDefinition>(FailedPath));
+	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+	int32 CreatedEventCount = 0;
+	int32 RemovedEventCount = 0;
+	const FDelegateHandle AddedHandle = AssetRegistry.OnAssetAdded().AddLambda(
+		[&CreatedEventCount, &FailedPath](const FAssetData& AssetData)
+		{
+			CreatedEventCount += AssetData.GetSoftObjectPath() == FailedPath ? 1 : 0;
+		});
+	const FDelegateHandle RemovedHandle = AssetRegistry.OnAssetRemoved().AddLambda(
+		[&RemovedEventCount, &FailedPath](const FAssetData& AssetData)
+		{
+			RemovedEventCount += AssetData.GetSoftObjectPath() == FailedPath ? 1 : 0;
+		});
+	UObject* FailedAsset = nullptr;
+	Error = FText::GetEmpty();
+	TestFalse(TEXT("Post-create registration failure is reported"),
+		Widget->CreateNewAtPathForTesting(FailedPackagePath, FailedAssetName, FailedAsset, Error));
+	AssetRegistry.OnAssetAdded().Remove(AddedHandle);
+	AssetRegistry.OnAssetRemoved().Remove(RemovedHandle);
+	TestNull(TEXT("Failed registration returns no orphan asset"), FailedAsset);
+	TestEqual(TEXT("Failed registration starts no retained transaction"), TransactionBuffer->GetQueueLength(), 0);
+	TestEqual(TEXT("Failed registration creates the exact asset once before rollback"), CreatedEventCount, 1);
+	TestEqual(TEXT("Failed registration rolls back the exact asset once"), RemovedEventCount, 1);
+	TestFalse(TEXT("Failed registration leaves no registry asset"),
+		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(FailedPath).IsValid());
+	TestNull(TEXT("Failed registration leaves no object"),
+		StaticFindObject(UObject::StaticClass(), nullptr, *FailedPath.ToString()));
+	UPackage* FailedPackage = FindPackage(nullptr, *FailedLongPackageName);
+	TestTrue(TEXT("Failed registration marks only the created package for garbage"),
+		FailedPackage == nullptr || FailedPackage->HasAnyInternalFlags(EInternalObjectFlags::Garbage));
+	TestTrue(TEXT("Test cleanup removes the injected stale Catalog path through the service"),
+		Service.RemoveReference(Catalog.Get(), FailedPath, Error));
 	return true;
 }
 

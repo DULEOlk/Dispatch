@@ -560,28 +560,51 @@ FReply SStoryContentLibrary::HandleNew()
 	const FString LongPackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
 	const FString AssetName = FPackageName::ObjectPathToObjectName(ObjectPath);
 	const FString PackagePath = FPackageName::GetLongPackagePath(LongPackageName);
-	UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
-	if (ValidCampaign == nullptr || ValidCampaign->ContentCatalog == nullptr)
-	{
-		return FReply::Handled();
-	}
 	UObject* CreatedAsset = nullptr;
 	FText Error;
-	if (!FStoryContentLibraryCommandTransaction::Execute(
-		ValidCampaign->ContentCatalog,
-		LOCTEXT("CreateTransaction", "新建故事内容"),
-		[this, ValidCampaign, &CreatedAsset, &Error, &PackagePath, &AssetName]()
-		{
-			return Service.CreateAndRegister(
-				ValidCampaign->ContentCatalog, SelectedCategory, PackagePath, AssetName, CreatedAsset, Error);
-		}))
+	if (!CreateNewAtPath(PackagePath, AssetName, CreatedAsset, Error))
 	{
 		ShowError(Error);
 		return FReply::Handled();
 	}
+	return FReply::Handled();
+}
+
+bool SStoryContentLibrary::CreateNewAtPath(
+	const FString& PackagePath,
+	const FString& AssetName,
+	UObject*& OutAsset,
+	FText& OutError)
+{
+	OutAsset = nullptr;
+	UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
+	if (ValidCampaign == nullptr || ValidCampaign->ContentCatalog == nullptr)
+	{
+		OutError = LOCTEXT("CreateMissingCatalog", "A content Catalog is required.");
+		return false;
+	}
+
+	UObject* CreatedAsset = nullptr;
+	if (!Service.CreateUnregisteredAsset(SelectedCategory, PackagePath, AssetName, CreatedAsset, OutError))
+	{
+		return false;
+	}
+	if (!FStoryContentLibraryCommandTransaction::Execute(
+		ValidCampaign->ContentCatalog,
+		LOCTEXT("CreateTransaction", "新建故事内容"),
+		[this, ValidCampaign, CreatedAsset, &OutError]()
+		{
+			return Service.AddExisting(ValidCampaign->ContentCatalog, SelectedCategory, CreatedAsset, OutError);
+		}))
+	{
+		Service.RollBackCreatedUnregisteredAsset(CreatedAsset);
+		return false;
+	}
+
+	OutAsset = CreatedAsset;
 	RefreshContent(FSoftObjectPath(CreatedAsset));
 	RefreshValidation();
-	return FReply::Handled();
+	return true;
 }
 
 FReply SStoryContentLibrary::HandleAddExisting()
@@ -884,6 +907,15 @@ bool SStoryContentLibrary::RemoveSelectedReferenceForTesting()
 {
 	FText Error;
 	return RemoveSelectedReference(Error);
+}
+
+bool SStoryContentLibrary::CreateNewAtPathForTesting(
+	const FString& PackagePath,
+	const FString& AssetName,
+	UObject*& OutAsset,
+	FText& OutError)
+{
+	return CreateNewAtPath(PackagePath, AssetName, OutAsset, OutError);
 }
 
 UObject* SStoryContentLibrary::GetDetailsObjectForTesting() const

@@ -294,7 +294,7 @@ FSoftObjectPath FindBestValidationPath(
 	return BestPath.IsValid() ? BestPath : FSoftObjectPath(&Catalog);
 }
 
-void RollBackCreatedAsset(UObject* CreatedAsset)
+void DiscardCreatedAsset(UObject* CreatedAsset)
 {
 	if (CreatedAsset == nullptr)
 	{
@@ -533,8 +533,7 @@ TArray<FStoryContentListItem> FStoryContentCatalogEditorService::ScanUnregistere
 	return Items;
 }
 
-bool FStoryContentCatalogEditorService::CreateAndRegister(
-	UStoryContentCatalog* Catalog,
+bool FStoryContentCatalogEditorService::CreateUnregisteredAsset(
 	const EStoryContentCategory Category,
 	const FString& PackagePath,
 	const FString& AssetName,
@@ -545,11 +544,6 @@ bool FStoryContentCatalogEditorService::CreateAndRegister(
 	const FStoryContentCategoryDescriptor* Descriptor = nullptr;
 	if (!PrepareDescriptor(Category, Descriptor, OutError))
 	{
-		return false;
-	}
-	if (Catalog == nullptr)
-	{
-		OutError = LOCTEXT("CreateNullCatalog", "A content Catalog is required.");
 		return false;
 	}
 	if (AssetName.IsEmpty())
@@ -579,14 +573,6 @@ bool FStoryContentCatalogEditorService::CreateAndRegister(
 
 	const FSoftObjectPath RequestedAssetPath(FString::Printf(
 		TEXT("%s.%s"), *LongPackageName, *AssetName));
-	TSet<FSoftObjectPath> RegisteredPaths;
-	CollectRegisteredPaths(*Catalog, RegisteredPaths);
-	if (RegisteredPaths.Contains(RequestedAssetPath))
-	{
-		OutError = LOCTEXT("CreateAlreadyRegistered", "The requested asset path is already registered in this Catalog.");
-		return false;
-	}
-
 	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
 	if (AssetRegistry.GetAssetByObjectPath(RequestedAssetPath).IsValid()
 		|| StaticFindObject(UObject::StaticClass(), nullptr, *RequestedAssetPath.ToString()) != nullptr
@@ -608,10 +594,56 @@ bool FStoryContentCatalogEditorService::CreateAndRegister(
 		return false;
 	}
 
+	OutAsset = CreatedAsset;
+	OutError = FText::GetEmpty();
+	return true;
+}
+
+void FStoryContentCatalogEditorService::RollBackCreatedUnregisteredAsset(UObject*& InOutAsset) const
+{
+	DiscardCreatedAsset(InOutAsset);
+	InOutAsset = nullptr;
+}
+
+bool FStoryContentCatalogEditorService::CreateAndRegister(
+	UStoryContentCatalog* Catalog,
+	const EStoryContentCategory Category,
+	const FString& PackagePath,
+	const FString& AssetName,
+	UObject*& OutAsset,
+	FText& OutError) const
+{
+	OutAsset = nullptr;
+	const FStoryContentCategoryDescriptor* Descriptor = nullptr;
+	if (!PrepareDescriptor(Category, Descriptor, OutError))
+	{
+		return false;
+	}
+	if (Catalog == nullptr)
+	{
+		OutError = LOCTEXT("CreateNullCatalog", "A content Catalog is required.");
+		return false;
+	}
+
+	const FString LongPackageName = PackagePath / AssetName;
+	const FSoftObjectPath RequestedAssetPath(FString::Printf(
+		TEXT("%s.%s"), *LongPackageName, *AssetName));
+	TSet<FSoftObjectPath> RegisteredPaths;
+	CollectRegisteredPaths(*Catalog, RegisteredPaths);
+	if (RegisteredPaths.Contains(RequestedAssetPath))
+	{
+		OutError = LOCTEXT("CreateAlreadyRegistered", "The requested asset path is already registered in this Catalog.");
+		return false;
+	}
+
+	UObject* CreatedAsset = nullptr;
+	if (!CreateUnregisteredAsset(Category, PackagePath, AssetName, CreatedAsset, OutError))
+	{
+		return false;
+	}
 	if (!AddExisting(Catalog, Category, CreatedAsset, OutError))
 	{
-		RollBackCreatedAsset(CreatedAsset);
-		OutAsset = nullptr;
+		RollBackCreatedUnregisteredAsset(CreatedAsset);
 		return false;
 	}
 

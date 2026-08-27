@@ -53,6 +53,11 @@ public:
 	bool IsRemoveEnabledForTesting() const { return HasSelectedPath(); }
 	bool IsLocateEnabledForTesting() const { return HasLoadedSelection(); }
 	bool RemoveSelectedReferenceForTesting();
+	bool CreateNewAtPathForTesting(
+		const FString& PackagePath,
+		const FString& AssetName,
+		UObject*& OutAsset,
+		FText& OutError);
 	UObject* GetDetailsObjectForTesting() const;
 	TSharedPtr<SWindow> GetDialogParentWindowForTesting() const;
 #endif
@@ -80,6 +85,11 @@ private:
 	void RefreshContent(const FSoftObjectPath& PreferredSelection = FSoftObjectPath());
 	void RefreshValidation();
 	void SetSelectedContent(TSharedPtr<FStoryContentListItem> Item, bool bNotify);
+	bool CreateNewAtPath(
+		const FString& PackagePath,
+		const FString& AssetName,
+		UObject*& OutAsset,
+		FText& OutError);
 	void ShowError(const FText& Error) const;
 	TSharedPtr<SWindow> ResolveDialogParentWindow() const;
 	bool RemoveSelectedReference(FText& OutError);
