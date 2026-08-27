@@ -1,0 +1,67 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+struct IConsoleCommand;
+class IConsoleObject;
+class UStoryCampaignDefinition;
+class UStoryContentCatalog;
+
+/** Result of creating or reusing the canonical Demo Story Workspace assets. */
+struct FStoryWorkspaceBootstrapResult
+{
+	UStoryContentCatalog* Catalog = nullptr;
+	UStoryCampaignDefinition* Campaign = nullptr;
+	FText Error;
+	TArray<FText> Warnings;
+	bool bSuccess = false;
+	bool bModified = false;
+	bool bCreatedCatalog = false;
+	bool bCreatedCampaign = false;
+};
+
+/** Small seam which keeps console-command ownership testable without touching the global manager. */
+struct FStoryWorkspaceConsoleCommandRegistryAccess
+{
+	TFunction<IConsoleObject*(const TCHAR*)> FindCurrent;
+	TFunction<IConsoleCommand*(const TCHAR*)> Register;
+	TFunction<void(IConsoleObject*)> Unregister;
+};
+
+class FStoryWorkspaceConsoleCommandRegistration
+{
+public:
+	static void Reconcile(
+		IConsoleCommand*& OwnedCommand,
+		const TCHAR* CommandName,
+		const FStoryWorkspaceConsoleCommandRegistryAccess& Registry);
+
+	static void ReleaseIfOwned(
+		IConsoleCommand*& OwnedCommand,
+		const TCHAR* CommandName,
+		const FStoryWorkspaceConsoleCommandRegistryAccess& Registry);
+};
+
+class FStoryWorkspaceBootstrap final
+{
+public:
+	using FCreateResult = FStoryWorkspaceBootstrapResult;
+
+	static const TCHAR* DemoCatalogObjectPath();
+	static const TCHAR* DemoCampaignObjectPath();
+	static const TCHAR* DemoCommandName();
+
+	static FCreateResult CreateDemoAssets();
+
+	static bool CreateDemoAssets(
+		UStoryContentCatalog*& OutCatalog,
+		UStoryCampaignDefinition*& OutCampaign,
+		FText& OutError,
+		TArray<FText>* OutWarnings = nullptr);
+
+	static void ExecuteConsoleCommand(
+		const TArray<FString>& Arguments,
+		FOutputDevice& OutputDevice);
+	static void ExecuteConsoleCommandNoArgs();
+	static void ExecuteConsoleCommandNoArgsAndQuit();
+};

@@ -3,6 +3,7 @@
 #include "Modules/ModuleInterface.h"
 
 class IAssetTypeActions;
+struct IConsoleCommand;
 
 class FDispatchEditorModule : public IModuleInterface
 {
@@ -19,4 +20,6 @@ public:
 
 private:
 	TSharedPtr<IAssetTypeActions> StoryCampaignAssetActions;
+	IConsoleCommand* StoryWorkspaceDemoCommand = nullptr;
+	IConsoleCommand* StoryWorkspaceDemoCommandWithQuit = nullptr;
 };
