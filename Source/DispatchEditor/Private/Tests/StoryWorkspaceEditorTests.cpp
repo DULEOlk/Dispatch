@@ -21,6 +21,7 @@
 #include "StoryWorkspace/SStoryValidationPreview.h"
 #include "StoryWorkspace/SStoryWorkspaceSummary.h"
 #include "StoryWorkspace/StoryContentCatalogEditorService.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSurface.h"
 #include "StoryWorkspace/StoryWorkspaceEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/GarbageCollection.h"
@@ -78,14 +79,14 @@ struct FFakeCampaignAssetActionRegistry
 	int32 UnregisterCount = 0;
 };
 
-// This is intentionally not an FAssetEditorToolkit.  It exercises the same
-// Slate widgets, tab IDs, layout, and GC reference hook without ever invoking
-// the UAssetEditorSubsystem lifecycle used by production editor initialization.
+// This is intentionally not an FAssetEditorToolkit.  It only provides isolated
+// tab-manager setup/teardown and assertions around the shared non-notifying
+// surface used by production and tests.
 class FStoryWorkspacePureTestSeam final : public FGCObject
 {
 public:
 	explicit FStoryWorkspacePureTestSeam(UStoryCampaignDefinition* InCampaign)
-		: Campaign(InCampaign)
+		: Surface(MakeUnique<FStoryWorkspaceEditorSurface>(InCampaign))
 	{
 	}
 
@@ -95,35 +96,18 @@ public:
 		{
 			UnregisterTabSpawners(RegisteredManager.ToSharedRef());
 		}
-		ReleaseWidgets();
-		Campaign = nullptr;
+		Surface.Reset();
 	}
 
 	void RegisterTabSpawners(const TSharedRef<FTabManager>& InTabManager)
 	{
 		TabManager = InTabManager;
-		InTabManager->RegisterTabSpawner(
-			FStoryWorkspaceEditor::ContentTabId,
-			FOnSpawnTab::CreateRaw(this, &FStoryWorkspacePureTestSeam::SpawnContentTab));
-		InTabManager->RegisterTabSpawner(
-			FStoryWorkspaceEditor::NarrativeTabId,
-			FOnSpawnTab::CreateRaw(this, &FStoryWorkspacePureTestSeam::SpawnNarrativeTab));
-		InTabManager->RegisterTabSpawner(
-			FStoryWorkspaceEditor::FlowTabId,
-			FOnSpawnTab::CreateRaw(this, &FStoryWorkspacePureTestSeam::SpawnFlowTab));
-		InTabManager->RegisterTabSpawner(
-			FStoryWorkspaceEditor::ValidationPreviewTabId,
-			FOnSpawnTab::CreateRaw(
-				this,
-				&FStoryWorkspacePureTestSeam::SpawnValidationPreviewTab));
+		Surface->RegisterTabSpawners(InTabManager, nullptr);
 	}
 
 	void UnregisterTabSpawners(const TSharedRef<FTabManager>& InTabManager)
 	{
-		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::ContentTabId);
-		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::NarrativeTabId);
-		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::FlowTabId);
-		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::ValidationPreviewTabId);
+		Surface->UnregisterTabSpawners(InTabManager);
 		if (TabManager.Pin() == InTabManager)
 		{
 			TabManager.Reset();
@@ -137,25 +121,22 @@ public:
 
 	TSharedPtr<SStoryContentLibrary> GetContentWidget() const
 	{
-		return ContentWidget;
+		return Surface->GetContentWidget();
 	}
 
 	UStoryCampaignDefinition* GetCampaign() const
 	{
-		return Campaign;
+		return Surface->GetCampaign();
 	}
 
 	bool AreAllWorkspaceWidgetsConstructed() const
 	{
-		return ContentWidget.IsValid()
-			&& NarrativeWidget.IsValid()
-			&& FlowWidget.IsValid()
-			&& ValidationWidget.IsValid();
+		return Surface->AreAllWorkspaceWidgetsConstructed();
 	}
 
 	virtual void AddReferencedObjects(FReferenceCollector& Collector) override
 	{
-		Collector.AddReferencedObject(Campaign);
+		Surface->AddReferencedObjects(Collector);
 	}
 
 	virtual FString GetReferencerName() const override
@@ -163,89 +144,9 @@ public:
 		return TEXT("FStoryWorkspacePureTestSeam");
 	}
 
-	TSharedRef<SDockTab> SpawnContentTab(const FSpawnTabArgs& Args)
-	{
-		return SNew(SDockTab)
-			.Label(FText::FromString(TEXT("Content Library")))
-			[GetOrCreateContentWidget()];
-	}
-
-	TSharedRef<SDockTab> SpawnNarrativeTab(const FSpawnTabArgs& Args)
-	{
-		return SNew(SDockTab)
-			.Label(FText::FromString(TEXT("Narrative")))
-			[GetOrCreateNarrativeWidget()];
-	}
-
-	TSharedRef<SDockTab> SpawnFlowTab(const FSpawnTabArgs& Args)
-	{
-		return SNew(SDockTab)
-			.Label(FText::FromString(TEXT("Flow")))
-			[GetOrCreateFlowWidget()];
-	}
-
-	TSharedRef<SDockTab> SpawnValidationPreviewTab(const FSpawnTabArgs& Args)
-	{
-		return SNew(SDockTab)
-			.Label(FText::FromString(TEXT("Validation & Preview")))
-			[GetOrCreateValidationWidget()];
-	}
-
 private:
-	void ReleaseWidgets()
-	{
-		ContentWidget.Reset();
-		NarrativeWidget.Reset();
-		FlowWidget.Reset();
-		ValidationWidget.Reset();
-	}
-
-	TSharedRef<SStoryContentLibrary> GetOrCreateContentWidget()
-	{
-		if (!ContentWidget.IsValid())
-		{
-			SAssignNew(ContentWidget, SStoryContentLibrary).Campaign(Campaign);
-		}
-		return ContentWidget.ToSharedRef();
-	}
-
-	TSharedRef<SStoryWorkspaceSummary> GetOrCreateNarrativeWidget()
-	{
-		if (!NarrativeWidget.IsValid())
-		{
-			SAssignNew(NarrativeWidget, SStoryWorkspaceSummary)
-				.Campaign(Campaign)
-				.Mode(EStoryWorkspaceSummaryMode::Narrative);
-		}
-		return NarrativeWidget.ToSharedRef();
-	}
-
-	TSharedRef<SStoryWorkspaceSummary> GetOrCreateFlowWidget()
-	{
-		if (!FlowWidget.IsValid())
-		{
-			SAssignNew(FlowWidget, SStoryWorkspaceSummary)
-				.Campaign(Campaign)
-				.Mode(EStoryWorkspaceSummaryMode::Flow);
-		}
-		return FlowWidget.ToSharedRef();
-	}
-
-	TSharedRef<SStoryValidationPreview> GetOrCreateValidationWidget()
-	{
-		if (!ValidationWidget.IsValid())
-		{
-			SAssignNew(ValidationWidget, SStoryValidationPreview).Campaign(Campaign);
-		}
-		return ValidationWidget.ToSharedRef();
-	}
-
-	TObjectPtr<UStoryCampaignDefinition> Campaign = nullptr;
 	TWeakPtr<FTabManager> TabManager;
-	TSharedPtr<SStoryContentLibrary> ContentWidget;
-	TSharedPtr<SStoryWorkspaceSummary> NarrativeWidget;
-	TSharedPtr<SStoryWorkspaceSummary> FlowWidget;
-	TSharedPtr<SStoryValidationPreview> ValidationWidget;
+	TUniquePtr<FStoryWorkspaceEditorSurface> Surface;
 };
 }
 

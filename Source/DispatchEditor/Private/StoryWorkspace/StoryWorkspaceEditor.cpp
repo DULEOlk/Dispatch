@@ -2,13 +2,9 @@
 
 #include "Editor.h"
 #include "Framework/Docking/TabManager.h"
-#include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
-#include "StoryWorkspace/SStoryContentLibrary.h"
-#include "StoryWorkspace/SStoryValidationPreview.h"
-#include "StoryWorkspace/SStoryWorkspaceSummary.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSurface.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Widgets/Docking/SDockTab.h"
 
 #define LOCTEXT_NAMESPACE "StoryWorkspaceEditor"
 
@@ -73,8 +69,7 @@ FStoryWorkspaceEditor::~FStoryWorkspaceEditor()
 	{
 		UnregisterTabSpawners(RegisteredManager.ToSharedRef());
 	}
-	ReleaseWidgets();
-	Campaign = nullptr;
+	WorkspaceSurface.Reset();
 }
 
 bool FStoryWorkspaceEditor::Initialize(
@@ -85,7 +80,7 @@ bool FStoryWorkspaceEditor::Initialize(
 	{
 		return false;
 	}
-	SetCampaign(InCampaign);
+	WorkspaceSurface = MakeShared<FStoryWorkspaceEditorSurface>(InCampaign);
 
 	const TSharedRef<FTabManager::FLayout> Layout =
 		CreateStoryWorkspaceDefaultLayout();
@@ -103,47 +98,24 @@ bool FStoryWorkspaceEditor::Initialize(
 		InCampaign);
 	return true;
 }
-
-void FStoryWorkspaceEditor::SetCampaign(UStoryCampaignDefinition* InCampaign)
-{
-	Campaign = InCampaign;
-}
-
 void FStoryWorkspaceEditor::RegisterTabSpawners(
 	const TSharedRef<FTabManager>& InTabManager)
 {
 	FAssetEditorToolkit::RegisterTabSpawners(InTabManager);
 	RegisteredTabManager = InTabManager;
-
-	InTabManager->RegisterTabSpawner(
-		ContentTabId,
-		FOnSpawnTab::CreateSP(this, &FStoryWorkspaceEditor::SpawnContentTab))
-		.SetDisplayName(LOCTEXT("ContentTab", "Content Library"))
-		.SetGroup(AssetEditorTabsCategory.ToSharedRef());
-	InTabManager->RegisterTabSpawner(
-		NarrativeTabId,
-		FOnSpawnTab::CreateSP(this, &FStoryWorkspaceEditor::SpawnNarrativeTab))
-		.SetDisplayName(LOCTEXT("NarrativeTab", "Narrative"))
-		.SetGroup(AssetEditorTabsCategory.ToSharedRef());
-	InTabManager->RegisterTabSpawner(
-		FlowTabId,
-		FOnSpawnTab::CreateSP(this, &FStoryWorkspaceEditor::SpawnFlowTab))
-		.SetDisplayName(LOCTEXT("FlowTab", "Flow"))
-		.SetGroup(AssetEditorTabsCategory.ToSharedRef());
-	InTabManager->RegisterTabSpawner(
-		ValidationPreviewTabId,
-		FOnSpawnTab::CreateSP(this, &FStoryWorkspaceEditor::SpawnValidationPreviewTab))
-		.SetDisplayName(LOCTEXT("ValidationPreviewTab", "Validation & Preview"))
-		.SetGroup(AssetEditorTabsCategory.ToSharedRef());
+	if (WorkspaceSurface)
+	{
+		WorkspaceSurface->RegisterTabSpawners(InTabManager, AssetEditorTabsCategory);
+	}
 }
 
 void FStoryWorkspaceEditor::UnregisterTabSpawners(
 	const TSharedRef<FTabManager>& InTabManager)
 {
-	InTabManager->UnregisterTabSpawner(ContentTabId);
-	InTabManager->UnregisterTabSpawner(NarrativeTabId);
-	InTabManager->UnregisterTabSpawner(FlowTabId);
-	InTabManager->UnregisterTabSpawner(ValidationPreviewTabId);
+	if (WorkspaceSurface)
+	{
+		WorkspaceSurface->UnregisterTabSpawners(InTabManager);
+	}
 	FAssetEditorToolkit::UnregisterTabSpawners(InTabManager);
 
 	if (RegisteredTabManager.Pin() == InTabManager)
@@ -174,93 +146,15 @@ FLinearColor FStoryWorkspaceEditor::GetWorldCentricTabColorScale() const
 
 void FStoryWorkspaceEditor::AddReferencedObjects(FReferenceCollector& Collector)
 {
-	Collector.AddReferencedObject(Campaign);
+	if (WorkspaceSurface)
+	{
+		WorkspaceSurface->AddReferencedObjects(Collector);
+	}
 }
 
 FString FStoryWorkspaceEditor::GetReferencerName() const
 {
 	return TEXT("FStoryWorkspaceEditor");
-}
-
-void FStoryWorkspaceEditor::ReleaseWidgets()
-{
-	ContentWidget.Reset();
-	NarrativeWidget.Reset();
-	FlowWidget.Reset();
-	ValidationWidget.Reset();
-}
-
-TSharedRef<SStoryContentLibrary> FStoryWorkspaceEditor::GetOrCreateContentWidget()
-{
-	if (!ContentWidget.IsValid())
-	{
-		SAssignNew(ContentWidget, SStoryContentLibrary).Campaign(Campaign);
-	}
-	return ContentWidget.ToSharedRef();
-}
-
-TSharedRef<SStoryWorkspaceSummary> FStoryWorkspaceEditor::GetOrCreateNarrativeWidget()
-{
-	if (!NarrativeWidget.IsValid())
-	{
-		SAssignNew(NarrativeWidget, SStoryWorkspaceSummary)
-			.Campaign(Campaign)
-			.Mode(EStoryWorkspaceSummaryMode::Narrative);
-	}
-	return NarrativeWidget.ToSharedRef();
-}
-
-TSharedRef<SStoryWorkspaceSummary> FStoryWorkspaceEditor::GetOrCreateFlowWidget()
-{
-	if (!FlowWidget.IsValid())
-	{
-		SAssignNew(FlowWidget, SStoryWorkspaceSummary)
-			.Campaign(Campaign)
-			.Mode(EStoryWorkspaceSummaryMode::Flow);
-	}
-	return FlowWidget.ToSharedRef();
-}
-
-TSharedRef<SStoryValidationPreview> FStoryWorkspaceEditor::GetOrCreateValidationWidget()
-{
-	if (!ValidationWidget.IsValid())
-	{
-		SAssignNew(ValidationWidget, SStoryValidationPreview).Campaign(Campaign);
-	}
-	return ValidationWidget.ToSharedRef();
-}
-
-TSharedRef<SDockTab> FStoryWorkspaceEditor::SpawnContentTab(const FSpawnTabArgs& Args)
-{
-	check(Args.GetTabId().TabType == ContentTabId);
-	return SNew(SDockTab)
-		.Label(LOCTEXT("ContentTabLabel", "Content Library"))
-		[GetOrCreateContentWidget()];
-}
-
-TSharedRef<SDockTab> FStoryWorkspaceEditor::SpawnNarrativeTab(const FSpawnTabArgs& Args)
-{
-	check(Args.GetTabId().TabType == NarrativeTabId);
-	return SNew(SDockTab)
-		.Label(LOCTEXT("NarrativeTabLabel", "Narrative"))
-		[GetOrCreateNarrativeWidget()];
-}
-
-TSharedRef<SDockTab> FStoryWorkspaceEditor::SpawnFlowTab(const FSpawnTabArgs& Args)
-{
-	check(Args.GetTabId().TabType == FlowTabId);
-	return SNew(SDockTab)
-		.Label(LOCTEXT("FlowTabLabel", "Flow"))
-		[GetOrCreateFlowWidget()];
-}
-
-TSharedRef<SDockTab> FStoryWorkspaceEditor::SpawnValidationPreviewTab(
-	const FSpawnTabArgs& Args)
-{
-	check(Args.GetTabId().TabType == ValidationPreviewTabId);
-	return SNew(SDockTab)
-		.Label(LOCTEXT("ValidationPreviewTabLabel", "Validation & Preview"))
-		[GetOrCreateValidationWidget()];
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

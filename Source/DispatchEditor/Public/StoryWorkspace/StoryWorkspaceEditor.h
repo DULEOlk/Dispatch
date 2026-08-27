@@ -5,13 +5,10 @@
 #include "UObject/GCObject.h"
 
 class FTabManager;
+class FStoryWorkspaceEditorSurface;
 class IToolkitHost;
-class SStoryContentLibrary;
-class SStoryValidationPreview;
-class SStoryWorkspaceSummary;
 class SWidget;
 class UStoryCampaignDefinition;
-class UStoryContentCatalog;
 
 class DISPATCHEDITOR_API FStoryWorkspaceEditor final
 	: public FAssetEditorToolkit
@@ -50,23 +47,7 @@ private:
 	bool Initialize(
 		UStoryCampaignDefinition* InCampaign,
 		const TSharedPtr<IToolkitHost>& InToolkitHost);
-	void SetCampaign(UStoryCampaignDefinition* InCampaign);
-	void ReleaseWidgets();
 
-	TSharedRef<SStoryContentLibrary> GetOrCreateContentWidget();
-	TSharedRef<SStoryWorkspaceSummary> GetOrCreateNarrativeWidget();
-	TSharedRef<SStoryWorkspaceSummary> GetOrCreateFlowWidget();
-	TSharedRef<SStoryValidationPreview> GetOrCreateValidationWidget();
-
-	TSharedRef<SDockTab> SpawnContentTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnNarrativeTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnFlowTab(const FSpawnTabArgs& Args);
-	TSharedRef<SDockTab> SpawnValidationPreviewTab(const FSpawnTabArgs& Args);
-
-	TObjectPtr<UStoryCampaignDefinition> Campaign = nullptr;
 	TWeakPtr<FTabManager> RegisteredTabManager;
-	TSharedPtr<SStoryContentLibrary> ContentWidget;
-	TSharedPtr<SStoryWorkspaceSummary> NarrativeWidget;
-	TSharedPtr<SStoryWorkspaceSummary> FlowWidget;
-	TSharedPtr<SStoryValidationPreview> ValidationWidget;
+	TSharedPtr<FStoryWorkspaceEditorSurface> WorkspaceSurface;
 };
