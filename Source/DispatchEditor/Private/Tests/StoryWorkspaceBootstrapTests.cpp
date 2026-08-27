@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/DataAsset.h"
+#include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
@@ -17,6 +18,7 @@ struct FConsoleRegistrationFixture
 {
 	IConsoleObject* Current = nullptr;
 	IConsoleCommand* Created = nullptr;
+	bool bCurrentRecognized = true;
 	int32 RegisterCount = 0;
 	int32 UnregisterCount = 0;
 };
@@ -115,6 +117,7 @@ bool FStoryWorkspaceConsoleCommandOwnershipTest::RunTest(const FString& Paramete
 	Fixture.Created = Created;
 	const FStoryWorkspaceConsoleCommandRegistryAccess Access = {
 		[&Fixture](const TCHAR*) { return Fixture.Current; },
+		[&Fixture](const IConsoleObject*) { return Fixture.bCurrentRecognized; },
 		[&Fixture](const TCHAR*)
 		{
 			++Fixture.RegisterCount;
@@ -148,6 +151,17 @@ bool FStoryWorkspaceConsoleCommandOwnershipTest::RunTest(const FString& Paramete
 	FStoryWorkspaceConsoleCommandRegistration::ReleaseIfOwned(NewOwned, TEXT("StoryWorkspace.Tests"), Access);
 	TestEqual(TEXT("New owner unregisters exactly once"), Fixture.UnregisterCount, 2);
 	TestNull(TEXT("Release clears the module-owned pointer"), NewOwned);
+
+	IConsoleCommand* ForeignOwned = nullptr;
+	Fixture.Current = reinterpret_cast<IConsoleObject*>(static_cast<UPTRINT>(3));
+	Fixture.bCurrentRecognized = false;
+	Fixture.Created = Created;
+	const bool bForeignReconciled = FStoryWorkspaceConsoleCommandRegistration::Reconcile(
+		ForeignOwned, TEXT("StoryWorkspace.Tests"), Access);
+	TestFalse(TEXT("Foreign command is rejected by reconciliation"), bForeignReconciled);
+	TestNull(TEXT("Foreign command leaves the new module unowned"), ForeignOwned);
+	TestEqual(TEXT("Foreign command is not unregistered"), Fixture.UnregisterCount, 2);
+	TestEqual(TEXT("Foreign command does not trigger registration"), Fixture.RegisterCount, 2);
 	return true;
 }
 
@@ -242,7 +256,7 @@ bool FStoryWorkspaceBootstrapPreservesExistingCampaignTest::RunTest(const FStrin
 	Campaign->CampaignID = TEXT("Campaign.Authored");
 	Campaign->StartingEntryID = TEXT("Authored.Entry");
 	Campaign->ContentCatalog = nullptr;
-	Campaign->GetPackage()->SetDirtyFlag(false);
+	Campaign->GetPackage()->SetDirtyFlag(true);
 	FStoryWorkspaceBootstrapOperations FailingOperations;
 	FailingOperations.SaveAsset = [](UObject* Asset, FText& Error)
 	{
@@ -260,7 +274,7 @@ bool FStoryWorkspaceBootstrapPreservesExistingCampaignTest::RunTest(const FStrin
 	TestTrue(TEXT("Existing Catalog remains untouched"), Campaign->ContentCatalog == nullptr);
 	TestEqual(TEXT("Existing Campaign ID survives failure"), Campaign->CampaignID, FName(TEXT("Campaign.Authored")));
 	TestEqual(TEXT("Existing Campaign entry survives failure"), Campaign->StartingEntryID, FName(TEXT("Authored.Entry")));
-	TestFalse(TEXT("Existing Campaign dirty state is restored"), Campaign->GetPackage()->IsDirty());
+	TestTrue(TEXT("Already-dirty Campaign dirty state is restored"), Campaign->GetPackage()->IsDirty());
 
 	FStoryWorkspaceBootstrapOperations NoOpOperations;
 	NoOpOperations.SaveAsset = [](UObject*, FText&) { return true; };
@@ -340,6 +354,40 @@ bool FStoryWorkspaceBootstrapRollbackCleanupTest::RunTest(const FString& Paramet
 	CollectGarbage(RF_NoFlags);
 	TestNull(TEXT("Catalog-save failure unloads the exact Catalog package"),
 		FindPackage(nullptr, *CatalogFailurePackage));
+
+	const FString DeleteFailureRoot = MakeBootstrapFixtureRoot(TEXT("DeleteFailure"));
+	const FStoryWorkspaceBootstrapPaths DeleteFailurePaths = {
+		DeleteFailureRoot / TEXT("Catalog.Catalog"),
+		DeleteFailureRoot / TEXT("Campaign.Campaign")};
+	FStoryWorkspaceBootstrapOperations DeleteFailingOperations;
+	DeleteFailingOperations.SaveAsset = Operations.SaveAsset;
+	DeleteFailingOperations.DeletePackageFile = [](const FString&, FText& Error)
+	{
+		Error = FText::FromString(TEXT("forced exact package delete failure"));
+		return false;
+	};
+	const FStoryWorkspaceBootstrap::FCreateResult DeleteFailure =
+		FStoryWorkspaceBootstrap::CreateAssetsAtPaths(DeleteFailurePaths, DeleteFailingOperations);
+	TestFalse(TEXT("Exact delete failure is reported"), DeleteFailure.bSuccess);
+	TestTrue(TEXT("Delete failure reports cleanup details"),
+		DeleteFailure.Error.ToString().Contains(TEXT("delete failure")));
+	const FString DeleteFailureCatalogPackage = FPackageName::ObjectPathToPackageName(
+		DeleteFailurePaths.CatalogObjectPath);
+	const FString DeleteFailureCatalogFilename = FPackageName::LongPackageNameToFilename(
+		DeleteFailureCatalogPackage, FPackageName::GetAssetPackageExtension());
+	TestTrue(TEXT("Delete failure preserves the exact saved file"),
+		FPaths::FileExists(DeleteFailureCatalogFilename));
+	TestTrue(TEXT("Delete failure preserves the in-memory Catalog"), DeleteFailure.Catalog != nullptr);
+	FAssetRegistryModule::TickAssetRegistry(-1.0f);
+	FAssetRegistryModule::GetRegistry().WaitForCompletion();
+	FAssetRegistryModule::TickAssetRegistry(-1.0f);
+	TestTrue(TEXT("Delete failure preserves the registry Catalog"),
+		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(
+			FSoftObjectPath(DeleteFailurePaths.CatalogObjectPath)).IsValid());
+	FStoryWorkspaceBootstrap::CleanupCreatedAssetForTesting(DeleteFailure.Campaign, false);
+	FStoryWorkspaceBootstrap::CleanupCreatedAssetForTesting(DeleteFailure.Catalog, true);
+	IFileManager::Get().Delete(*DeleteFailureCatalogFilename, false, true, false);
+	CollectGarbage(RF_NoFlags);
 	return true;
 }
 

@@ -46,11 +46,16 @@ void FDispatchEditorModule::StartupModule()
 
 	const FStoryWorkspaceConsoleCommandRegistryAccess ConsoleRegistry = {
 		[](const TCHAR* Name) { return IConsoleManager::Get().FindConsoleObject(Name); },
+		[](const IConsoleObject* Object)
+		{
+			return Object != nullptr
+				&& FCString::Strcmp(Object->GetHelp(), FStoryWorkspaceBootstrap::DemoCommandHelp()) == 0;
+		},
 		[this](const TCHAR* Name)
 		{
 			return IConsoleManager::Get().RegisterConsoleCommand(
 				Name,
-				TEXT("Create or reuse the canonical Demo Story Workspace assets."),
+				FStoryWorkspaceBootstrap::DemoCommandHelp(),
 				FConsoleCommandDelegate::CreateLambda([this]()
 				{
 					FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgs();
@@ -99,6 +104,11 @@ void FDispatchEditorModule::ShutdownModule()
 		FStoryWorkspaceBootstrap::DemoCommandName(),
 		{
 			[](const TCHAR* Name) { return IConsoleManager::Get().FindConsoleObject(Name); },
+			[](const IConsoleObject* Object)
+			{
+				return Object != nullptr
+					&& FCString::Strcmp(Object->GetHelp(), FStoryWorkspaceBootstrap::DemoCommandHelp()) == 0;
+			},
 			{},
 			[](IConsoleObject* Object)
 			{

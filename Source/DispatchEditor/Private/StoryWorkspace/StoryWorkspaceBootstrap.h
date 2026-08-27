@@ -31,12 +31,14 @@ struct FStoryWorkspaceBootstrapPaths
 struct FStoryWorkspaceBootstrapOperations
 {
 	TFunction<bool(UObject*, FText&)> SaveAsset;
+	TFunction<bool(const FString&, FText&)> DeletePackageFile;
 };
 
 /** Small seam which keeps console-command ownership testable without touching the global manager. */
 struct FStoryWorkspaceConsoleCommandRegistryAccess
 {
 	TFunction<IConsoleObject*(const TCHAR*)> FindCurrent;
+	TFunction<bool(const IConsoleObject*)> IsRecognized;
 	TFunction<IConsoleCommand*(const TCHAR*)> Register;
 	TFunction<void(IConsoleObject*)> Unregister;
 };
@@ -44,7 +46,7 @@ struct FStoryWorkspaceConsoleCommandRegistryAccess
 class FStoryWorkspaceConsoleCommandRegistration
 {
 public:
-	static void Reconcile(
+	static bool Reconcile(
 		IConsoleCommand*& OwnedCommand,
 		const TCHAR* CommandName,
 		const FStoryWorkspaceConsoleCommandRegistryAccess& Registry);
@@ -63,6 +65,7 @@ public:
 	static const TCHAR* DemoCatalogObjectPath();
 	static const TCHAR* DemoCampaignObjectPath();
 	static const TCHAR* DemoCommandName();
+	static const TCHAR* DemoCommandHelp();
 
 	static FCreateResult CreateDemoAssets();
 	static FCreateResult CreateAssetsAtPaths(
