@@ -4,6 +4,8 @@
 
 #include "Framework/Application/SlateApplication.h"
 #include "Interfaces/IMainFrameModule.h"
+#include "Editor.h"
+#include "Editor/TransBuffer.h"
 #include "Quest/LetterDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
@@ -12,6 +14,38 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
+
+namespace
+{
+class FScopedContentLibraryTestTransactor
+{
+public:
+	FScopedContentLibraryTestTransactor()
+	{
+		if (GEditor != nullptr)
+		{
+			PreviousTransactor = GEditor->Trans;
+			TransactionBuffer.Reset(NewObject<UTransBuffer>(GetTransientPackage()));
+			TransactionBuffer->Initialize(1024 * 1024);
+			GEditor->Trans = TransactionBuffer.Get();
+		}
+	}
+
+	~FScopedContentLibraryTestTransactor()
+	{
+		if (GEditor != nullptr)
+		{
+			GEditor->Trans = PreviousTransactor;
+		}
+	}
+
+	UTransBuffer* Get() const { return TransactionBuffer.Get(); }
+
+private:
+	UTransactor* PreviousTransactor = nullptr;
+	TStrongObjectPtr<UTransBuffer> TransactionBuffer;
+};
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FStoryContentLibrarySlateTest,
@@ -180,6 +214,8 @@ bool FStoryContentLibraryStaleReferenceTest::RunTest(const FString& Parameters)
 		Widget->GetDetailsObjectForTesting());
 	TestEqual(TEXT("Selecting stale row fires one user selection event"), SelectionChangeCount, 1);
 
+	FScopedContentLibraryTestTransactor TestTransactor;
+	TestNotNull(TEXT("Stale-reference removal uses an isolated test transaction buffer"), TestTransactor.Get());
 	TestTrue(TEXT("Stale reference is removable through the widget service path"),
 		Widget->RemoveSelectedReferenceForTesting());
 	TestFalse(TEXT("Removal clears only the Catalog reference"), Catalog->ContainsContent(StalePath));
@@ -187,6 +223,115 @@ bool FStoryContentLibraryStaleReferenceTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Removal refresh clears the displayed row"), Widget->GetDisplayedItemCount(), 0);
 	TestFalse(TEXT("Removal clears selected path"), Widget->GetSelectedAssetPath().IsValid());
 	TestEqual(TEXT("Removal emits exactly one selection-clear event"), SelectionChangeCount, 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryContentLibraryTransactionTest,
+	"Dispatch.Editor.StoryWorkspace.ContentLibrary.Transactions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryContentLibraryTransactionTest::RunTest(const FString& Parameters)
+{
+	FScopedContentLibraryTestTransactor TestTransactor;
+	UTransBuffer* TransactionBuffer = TestTransactor.Get();
+	if (!TestNotNull(TEXT("Transaction test owns an isolated editor transaction buffer"), TransactionBuffer))
+	{
+		return false;
+	}
+
+	TStrongObjectPtr<UStoryContentCatalog> Catalog(NewObject<UStoryContentCatalog>());
+	Catalog->SetFlags(RF_Transactional);
+	TStrongObjectPtr<ULetterDefinition> FirstLetter(NewObject<ULetterDefinition>(
+		GetTransientPackage(), TEXT("StoryContentLibraryTransactionFirstLetter")));
+	FirstLetter->LetterID = TEXT("Letter.Transaction.First");
+	TStrongObjectPtr<ULetterDefinition> SecondLetter(NewObject<ULetterDefinition>(
+		GetTransientPackage(), TEXT("StoryContentLibraryTransactionSecondLetter")));
+	SecondLetter->LetterID = TEXT("Letter.Transaction.Second");
+	FStoryContentCatalogEditorService Service;
+	FText Error;
+
+	TestTrue(TEXT("Add mutation is transacted through the shared command wrapper"),
+		FStoryContentLibraryCommandTransaction::Execute(
+			Catalog.Get(),
+			FText::FromString(TEXT("Add Story Content")),
+			[&Service, &Catalog, &FirstLetter, &Error]()
+			{
+				return Service.AddExisting(Catalog.Get(), EStoryContentCategory::Letter, FirstLetter.Get(), Error);
+			}));
+	TestEqual(TEXT("Add records one transaction"), TransactionBuffer->GetQueueLength(), 1);
+	TestTrue(TEXT("Add registers the selected asset"), Catalog->ContainsContent(FirstLetter.Get()));
+	TestTrue(TEXT("Undo removes the added Catalog registration"), TransactionBuffer->Undo());
+	TestFalse(TEXT("Undo leaves the asset itself alive but unregisters it"), Catalog->ContainsContent(FirstLetter.Get()));
+	TestTrue(TEXT("Redo restores the added Catalog registration"), TransactionBuffer->Redo());
+	TestTrue(TEXT("Redo restores the same Catalog registration"), Catalog->ContainsContent(FirstLetter.Get()));
+
+	TestTrue(TEXT("Remove mutation is transacted through the shared command wrapper"),
+		FStoryContentLibraryCommandTransaction::Execute(
+			Catalog.Get(),
+			FText::FromString(TEXT("Remove Story Content")),
+			[&Service, &Catalog, &FirstLetter, &Error]()
+			{
+				return Service.RemoveReference(Catalog.Get(), FirstLetter.Get(), Error);
+			}));
+	TestEqual(TEXT("Add and remove create distinct transactions"), TransactionBuffer->GetQueueLength(), 2);
+	TestFalse(TEXT("Remove unregisters the asset"), Catalog->ContainsContent(FirstLetter.Get()));
+	TestTrue(TEXT("Undo restores the removed registration"), TransactionBuffer->Undo());
+	TestTrue(TEXT("Undo of remove restores the asset reference"), Catalog->ContainsContent(FirstLetter.Get()));
+	TestTrue(TEXT("Redo removes the same registration again"), TransactionBuffer->Redo());
+	TestFalse(TEXT("Redo of remove unregisters the asset again"), Catalog->ContainsContent(FirstLetter.Get()));
+
+	TStrongObjectPtr<UStoryContentCatalog> BatchCatalog(NewObject<UStoryContentCatalog>());
+	BatchCatalog->SetFlags(RF_Transactional);
+	FScopedContentLibraryTestTransactor BatchTestTransactor;
+	UTransBuffer* BatchTransactionBuffer = BatchTestTransactor.Get();
+	if (!TestNotNull(TEXT("Batch test owns an isolated editor transaction buffer"), BatchTransactionBuffer))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Scan batch groups successful additions in one transaction"),
+		FStoryContentLibraryCommandTransaction::Execute(
+			BatchCatalog.Get(),
+			FText::FromString(TEXT("Register Story Content Batch")),
+			[&Service, &BatchCatalog, &FirstLetter, &SecondLetter, &Error]()
+			{
+				bool bAddedAny = Service.AddExisting(
+					BatchCatalog.Get(), EStoryContentCategory::Letter, FirstLetter.Get(), Error);
+				bAddedAny |= Service.AddExisting(
+					BatchCatalog.Get(), EStoryContentCategory::Letter, SecondLetter.Get(), Error);
+				return bAddedAny;
+			}));
+	TestEqual(TEXT("Scan batch records one transaction"), BatchTransactionBuffer->GetQueueLength(), 1);
+	TestTrue(TEXT("Scan batch registers its first asset"), BatchCatalog->ContainsContent(FirstLetter.Get()));
+	TestTrue(TEXT("Scan batch registers its second asset"), BatchCatalog->ContainsContent(SecondLetter.Get()));
+	TestTrue(TEXT("One undo removes every successful batch registration"), BatchTransactionBuffer->Undo());
+	TestFalse(TEXT("Batch undo removes the first registration"), BatchCatalog->ContainsContent(FirstLetter.Get()));
+	TestFalse(TEXT("Batch undo removes the second registration"), BatchCatalog->ContainsContent(SecondLetter.Get()));
+	TestTrue(TEXT("One redo restores every successful batch registration"), BatchTransactionBuffer->Redo());
+	TestTrue(TEXT("Batch redo restores the first registration"), BatchCatalog->ContainsContent(FirstLetter.Get()));
+	TestTrue(TEXT("Batch redo restores the second registration"), BatchCatalog->ContainsContent(SecondLetter.Get()));
+
+	const int32 QueueLengthBeforeFailedMutation = BatchTransactionBuffer->GetQueueLength();
+	TestFalse(TEXT("Failed service mutation cancels its transaction"),
+		FStoryContentLibraryCommandTransaction::Execute(
+			BatchCatalog.Get(),
+			FText::FromString(TEXT("Add Duplicate Story Content")),
+			[&Service, &BatchCatalog, &FirstLetter, &Error]()
+			{
+				return Service.AddExisting(BatchCatalog.Get(), EStoryContentCategory::Letter, FirstLetter.Get(), Error);
+			}));
+	TestEqual(TEXT("Failed service mutation records no transaction"),
+		BatchTransactionBuffer->GetQueueLength(), QueueLengthBeforeFailedMutation);
+	TestFalse(TEXT("Empty operation cancels its transaction"),
+		FStoryContentLibraryCommandTransaction::Execute(
+			BatchCatalog.Get(),
+			FText::FromString(TEXT("Empty Story Content Batch")),
+			[]()
+			{
+				return false;
+			}));
+	TestEqual(TEXT("Empty operation records no transaction"),
+		BatchTransactionBuffer->GetQueueLength(), QueueLengthBeforeFailedMutation);
 	return true;
 }
 

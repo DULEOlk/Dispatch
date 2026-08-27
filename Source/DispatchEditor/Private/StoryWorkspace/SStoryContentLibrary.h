@@ -14,6 +14,12 @@ class SListView;
 
 DECLARE_DELEGATE_OneParam(FOnStoryContentSelectionChanged, UObject*);
 
+class FStoryContentLibraryCommandTransaction
+{
+public:
+	static bool Execute(UObject* PrimaryObject, const FText& TransactionText, TFunctionRef<bool()> Mutation);
+};
+
 struct FStoryContentCategoryListEntry;
 struct FStoryContentValidationListEntry;
 

@@ -21,6 +21,7 @@
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
+#include "ScopedTransaction.h"
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -84,6 +85,20 @@ struct FScannedContentEntry
 	FStoryContentListItem Item;
 	bool bRegister = true;
 };
+}
+
+bool FStoryContentLibraryCommandTransaction::Execute(
+	UObject* PrimaryObject,
+	const FText& TransactionText,
+	TFunctionRef<bool()> Mutation)
+{
+	FScopedTransaction Transaction(TEXT("StoryContentLibrary"), TransactionText, PrimaryObject);
+	if (!Mutation())
+	{
+		Transaction.Cancel();
+		return false;
+	}
+	return true;
 }
 
 void SStoryContentLibrary::Construct(const FArguments& InArgs)
@@ -552,8 +567,14 @@ FReply SStoryContentLibrary::HandleNew()
 	}
 	UObject* CreatedAsset = nullptr;
 	FText Error;
-	if (!Service.CreateAndRegister(
-		ValidCampaign->ContentCatalog, SelectedCategory, PackagePath, AssetName, CreatedAsset, Error))
+	if (!FStoryContentLibraryCommandTransaction::Execute(
+		ValidCampaign->ContentCatalog,
+		LOCTEXT("CreateTransaction", "新建故事内容"),
+		[this, ValidCampaign, &CreatedAsset, &Error, &PackagePath, &AssetName]()
+		{
+			return Service.CreateAndRegister(
+				ValidCampaign->ContentCatalog, SelectedCategory, PackagePath, AssetName, CreatedAsset, Error);
+		}))
 	{
 		ShowError(Error);
 		return FReply::Handled();
@@ -592,7 +613,13 @@ FReply SStoryContentLibrary::HandleAddExisting()
 		return FReply::Handled();
 	}
 	FText Error;
-	if (!Service.AddExisting(ValidCampaign->ContentCatalog, SelectedCategory, Asset, Error))
+	if (!FStoryContentLibraryCommandTransaction::Execute(
+		ValidCampaign->ContentCatalog,
+		LOCTEXT("AddExistingTransaction", "添加故事内容"),
+		[this, ValidCampaign, Asset, &Error]()
+		{
+			return Service.AddExisting(ValidCampaign->ContentCatalog, SelectedCategory, Asset, Error);
+		}))
 	{
 		ShowError(Error);
 		return FReply::Handled();
@@ -712,21 +739,41 @@ FReply SStoryContentLibrary::HandleScan()
 	{
 		return FReply::Handled();
 	}
+	if (!ScanEntries.ContainsByPredicate([](const TSharedPtr<FScannedContentEntry>& Entry)
+	{
+		return Entry.IsValid() && Entry->bRegister;
+	}))
+	{
+		return FReply::Handled();
+	}
 
 	FSoftObjectPath LastAddedPath;
-	for (const TSharedPtr<FScannedContentEntry>& Entry : ScanEntries)
+	const bool bAddedAny = FStoryContentLibraryCommandTransaction::Execute(
+		ValidCampaign->ContentCatalog,
+		LOCTEXT("ScanTransaction", "批量登记故事内容"),
+		[this, ValidCampaign, &ScanEntries, &LastAddedPath, &Error]()
+		{
+			bool bAddedAny = false;
+			for (const TSharedPtr<FScannedContentEntry>& Entry : ScanEntries)
+			{
+				if (!Entry->bRegister)
+				{
+					continue;
+				}
+				UObject* Asset = Entry->Item.AssetPath.TryLoad();
+				if (!Service.AddExisting(ValidCampaign->ContentCatalog, SelectedCategory, Asset, Error))
+				{
+					ShowError(Error);
+					continue;
+				}
+				bAddedAny = true;
+				LastAddedPath = Entry->Item.AssetPath;
+			}
+			return bAddedAny;
+		});
+	if (!bAddedAny)
 	{
-		if (!Entry->bRegister)
-		{
-			continue;
-		}
-		UObject* Asset = Entry->Item.AssetPath.TryLoad();
-		if (!Service.AddExisting(ValidCampaign->ContentCatalog, SelectedCategory, Asset, Error))
-		{
-			ShowError(Error);
-			continue;
-		}
-		LastAddedPath = Entry->Item.AssetPath;
+		return FReply::Handled();
 	}
 	RefreshContent(LastAddedPath);
 	RefreshValidation();
@@ -768,7 +815,13 @@ bool SStoryContentLibrary::RemoveSelectedReference(FText& OutError)
 		OutError = LOCTEXT("RemoveMissingSelection", "A selected content path is required.");
 		return false;
 	}
-	if (!Service.RemoveReference(ValidCampaign->ContentCatalog, SelectedAssetPath, OutError))
+	if (!FStoryContentLibraryCommandTransaction::Execute(
+		ValidCampaign->ContentCatalog,
+		LOCTEXT("RemoveTransaction", "移出故事内容"),
+		[this, ValidCampaign, &OutError]()
+		{
+			return Service.RemoveReference(ValidCampaign->ContentCatalog, SelectedAssetPath, OutError);
+		}))
 	{
 		return false;
 	}
