@@ -23,6 +23,7 @@
 #include "Engine/World.h"
 #include "Layout/WidgetPath.h"
 #include "Quest/ClueSubsystem.h"
+#include "Quest/InferenceDefinition.h"
 #include "Quest/LetterDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Widget/ClueRecordItemWidget.h"
@@ -62,10 +63,13 @@ bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
 		return false;
 	}
 
-	if (bSimpleClueTestActive && IsValid(SimpleClueTestDayDefinition)
-		&& SimpleClueTestDayDefinition->DayNumber == Day)
+	if (UDailyWritingSubsystem* Writing = ResolveDailyWritingSubsystem())
 	{
-		DisplayedClueDayDefinition = SimpleClueTestDayDefinition;
+		if (UDayDefinition* ActiveDayDefinition = Writing->GetActiveDayDefinition();
+			IsValid(ActiveDayDefinition) && ActiveDayDefinition->DayNumber == Day)
+		{
+			DisplayedClueDayDefinition = ActiveDayDefinition;
+		}
 	}
 	for (UDayDefinition* Definition : NotebookDayDefinitions)
 	{
@@ -74,6 +78,11 @@ bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
 			DisplayedClueDayDefinition = Definition;
 			break;
 		}
+	}
+	if (!DisplayedClueDayDefinition && bSimpleClueTestActive && IsValid(SimpleClueTestDayDefinition)
+		&& SimpleClueTestDayDefinition->DayNumber == Day)
+	{
+		DisplayedClueDayDefinition = SimpleClueTestDayDefinition;
 	}
 	if (!DisplayedClueDayDefinition)
 	{
@@ -233,6 +242,24 @@ bool UPlayerNotebookWidget::CompareSelectedClues()
 	if (!Clues)
 	{
 		return false;
+	}
+	UInferenceDefinition* Inference = nullptr;
+	if (Clues->TryUnlockInferenceFromPair(
+		FirstSelectedClueID,
+		SecondSelectedClueID,
+		DisplayedClueDayDefinition->DayNumber,
+		Inference))
+	{
+		ClueComparisonState = EClueComparisonState::Succeeded;
+		ClueComparisonResultText = Inference->MarginNote;
+		ClueInferenceText = Inference->InferenceText.IsEmpty()
+			? Inference->MarginNote
+			: Inference->InferenceText;
+		ClueInvestigationDirection = Inference->InvestigationDirection;
+		ClearClueSelection();
+		RefreshClueComparisonResult();
+		ScheduleClueInferenceResult();
+		return true;
 	}
 	for (UCommissionDefinition* Commission : DisplayedClueDayDefinition->NotebookCommissions)
 	{

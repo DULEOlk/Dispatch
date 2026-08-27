@@ -14,6 +14,9 @@
 #include "Layout/Geometry.h"
 #include "Layout/WidgetPath.h"
 #include "Quest/ClueSubsystem.h"
+#include "Quest/ClueDefinition.h"
+#include "Quest/InferenceDefinition.h"
+#include "Story/Content/StoryContentCatalog.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
 #include "Tests/AutomationEditorCommon.h"
@@ -135,6 +138,67 @@ struct FSimpleClueFixture
 	FSimpleClueFixture()
 	{
 		Notebook->SetCluePageDependenciesForTesting(nullptr, Writing);
+	}
+};
+
+struct FFormalInferenceFixture
+{
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UClueSubsystem* Clues = NewObject<UClueSubsystem>(GameInstance);
+	UDailyWritingSubsystem* Writing = NewObject<UDailyWritingSubsystem>(GameInstance);
+	UStoryWorldStateSubsystem* WorldState = NewObject<UStoryWorldStateSubsystem>(GameInstance);
+	UClueDefinition* ClueA = NewObject<UClueDefinition>();
+	UClueDefinition* ClueB = NewObject<UClueDefinition>();
+	UClueDefinition* ClueD = NewObject<UClueDefinition>();
+	UInferenceDefinition* InferenceAB = NewObject<UInferenceDefinition>();
+	UCommissionDefinition* LegacyCommission = NewObject<UCommissionDefinition>();
+	UStoryContentCatalog* Catalog = NewObject<UStoryContentCatalog>();
+	UDayDefinition* Day = MakeDay(1);
+	UDayDefinition* FallbackDay = MakeDay(2);
+	UPlayerNotebookWidget* Notebook = NewObject<UPlayerNotebookWidget>();
+
+	FFormalInferenceFixture()
+	{
+		ClueA->ClueID = TEXT("Clue.A");
+		ClueA->Title = FText::FromString(TEXT("Formal A"));
+		ClueB->ClueID = TEXT("Clue.B");
+		ClueB->Title = FText::FromString(TEXT("Formal B"));
+		ClueD->ClueID = TEXT("Clue.D");
+		ClueD->Title = FText::FromString(TEXT("Formal D"));
+
+		InferenceAB->InferenceID = TEXT("Inference.AB");
+		InferenceAB->RequiredClues = {ClueA, ClueB};
+		InferenceAB->MarginNote = FText::FromString(TEXT("A and B are formally connected."));
+		InferenceAB->InferenceText = FText::FromString(TEXT("The formal inference body."));
+		InferenceAB->InvestigationDirection = FText::FromString(TEXT("Follow the formal direction."));
+
+		LegacyCommission->CommissionID = TEXT("Commission.LegacyFallback");
+		FCommissionLeadDefinition CompetingLead;
+		CompetingLead.LeadID = TEXT("Lead.Legacy.AB");
+		CompetingLead.FirstClueID = ClueA->ClueID;
+		CompetingLead.SecondClueID = ClueB->ClueID;
+		CompetingLead.MarginNote = FText::FromString(TEXT("Legacy A and B connection."));
+		CompetingLead.InvestigationText = FText::FromString(TEXT("Follow the competing legacy direction."));
+		LegacyCommission->Leads.Add(CompetingLead);
+		FCommissionLeadDefinition LegacyLead;
+		LegacyLead.LeadID = TEXT("Lead.Legacy.BD");
+		LegacyLead.FirstClueID = ClueB->ClueID;
+		LegacyLead.SecondClueID = ClueD->ClueID;
+		LegacyLead.MarginNote = FText::FromString(TEXT("Legacy B and D connection."));
+		LegacyLead.InvestigationText = FText::FromString(TEXT("Follow the legacy direction."));
+		LegacyCommission->Leads.Add(LegacyLead);
+		Day->NotebookCommissions.Add(LegacyCommission);
+
+		Catalog->Clues = {ClueA, ClueB, ClueD};
+		Catalog->Inferences = {InferenceAB};
+		Catalog->Days = {Day, FallbackDay};
+		Clues->SetContentCatalog(Catalog);
+		Writing->SetDependenciesForTesting(Clues, nullptr, WorldState);
+		Notebook->SetCluePageDependenciesForTesting(Clues, Writing);
+		Notebook->NotebookDayDefinitions = {FallbackDay};
+		Clues->CollectClueWithContext(ClueA->ClueID, Day->DayNumber, TEXT("Formal.A"), NAME_None);
+		Clues->CollectClueWithContext(ClueB->ClueID, Day->DayNumber, TEXT("Formal.B"), NAME_None);
+		Clues->CollectClueWithContext(ClueD->ClueID, Day->DayNumber, TEXT("Formal.D"), NAME_None);
 	}
 };
 
@@ -336,6 +400,84 @@ bool FPlayerNotebookCluePairSuccessTest::RunTest(const FString& Parameters)
 		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
 	const TArray<FUnlockedLeadRecord> Leads = Fixture.Clues->GetUnlockedLeadRecords();
 	TestEqual(TEXT("Repeating a successful pair creates no duplicate lead record"), Leads.Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookFormalInferenceTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.FormalAssets",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookFormalInferenceTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FFormalInferenceFixture Fixture;
+	const int32 OriginalCatalogClueCount = Fixture.Catalog->Clues.Num();
+	const int32 OriginalCatalogInferenceCount = Fixture.Catalog->Inferences.Num();
+	const int32 OriginalDayCommissionCount = Fixture.Day->NotebookCommissions.Num();
+	const int32 OriginalInferenceRequiredClueCount = Fixture.InferenceAB->RequiredClues.Num();
+
+	TestTrue(TEXT("Formal day starts through the real writing subsystem"),
+		Fixture.Writing->BeginDay(Fixture.Day));
+	TestTrue(TEXT("Notebook resolves the active day without class-default duplication"),
+		Fixture.Notebook->BuildCluePage(Fixture.Day->DayNumber));
+	TestEqual(TEXT("Displayed day is the active formal day"),
+		Fixture.Notebook->GetDisplayedClueDayDefinition(), Fixture.Day);
+	TestTrue(TEXT("Formal clues are displayed from the subsystem"),
+		Fixture.Notebook->GetDisplayedClueRecords().Num() == 3);
+
+	TestTrue(TEXT("Formal clue B can be selected first"),
+		Fixture.Notebook->SelectClue(Fixture.ClueB->ClueID));
+	TestTrue(TEXT("Formal clue A completes the reverse-order inference"),
+		Fixture.Notebook->SelectClue(Fixture.ClueA->ClueID));
+	TestEqual(TEXT("Formal inference succeeds"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
+	TestEqual(TEXT("Inference body is displayed"),
+		Fixture.Notebook->GetClueInferenceText(), Fixture.InferenceAB->InferenceText);
+	TestEqual(TEXT("Direction is displayed"),
+		Fixture.Notebook->GetClueInvestigationDirection(), Fixture.InferenceAB->InvestigationDirection);
+	TestTrue(TEXT("Inference is recorded by the subsystem"),
+		Fixture.Clues->HasInference(Fixture.InferenceAB->InferenceID));
+	TestFalse(TEXT("Formal inference takes precedence over a matching legacy Commission Lead"),
+		Fixture.Clues->HasLeadForCommission(Fixture.LegacyCommission->CommissionID, TEXT("Lead.Legacy.AB")));
+
+	TestTrue(TEXT("Repeated formal clue A can be selected"),
+		Fixture.Notebook->SelectClue(Fixture.ClueA->ClueID));
+	TestTrue(TEXT("Repeated formal clue B remains idempotently successful"),
+		Fixture.Notebook->SelectClue(Fixture.ClueB->ClueID));
+	TestEqual(TEXT("Repeated formal inference keeps stable body text"),
+		Fixture.Notebook->GetClueInferenceText(), Fixture.InferenceAB->InferenceText);
+	TestEqual(TEXT("Repeated formal inference remains stored once"),
+		Fixture.Clues->GetUnlockedInferenceIDs().Num(), 1);
+
+	TestTrue(TEXT("Formal clue D can be selected for an unmatched pair"),
+		Fixture.Notebook->SelectClue(Fixture.ClueD->ClueID));
+	TestTrue(TEXT("Unmatched D and A completes comparison"),
+		Fixture.Notebook->SelectClue(Fixture.ClueA->ClueID));
+	TestEqual(TEXT("Unmatched D and A uses the existing failure state"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Failed);
+	TestEqual(TEXT("Unmatched D and A keeps the existing failure text"),
+		Fixture.Notebook->GetClueComparisonResultText().ToString(),
+		FString(TEXT("暂时看不出它们之间有什么联系")));
+
+	TestTrue(TEXT("Legacy clue B can be selected after no formal inference matches"),
+		Fixture.Notebook->SelectClue(Fixture.ClueB->ClueID));
+	TestTrue(TEXT("Legacy clue D completes the Commission Lead fallback"),
+		Fixture.Notebook->SelectClue(Fixture.ClueD->ClueID));
+	TestEqual(TEXT("Legacy Commission Lead remains successful"),
+		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
+	TestTrue(TEXT("Legacy Commission Lead is still recorded"),
+		Fixture.Clues->HasLeadForCommission(Fixture.LegacyCommission->CommissionID, TEXT("Lead.Legacy.BD")));
+
+	TestTrue(TEXT("Mismatched active day falls back to configured notebook day"),
+		Fixture.Notebook->BuildCluePage(Fixture.FallbackDay->DayNumber));
+	TestEqual(TEXT("Fallback day remains the configured notebook day"),
+		Fixture.Notebook->GetDisplayedClueDayDefinition(), Fixture.FallbackDay);
+	TestEqual(TEXT("Formal catalog clue assets remain unchanged"), Fixture.Catalog->Clues.Num(), OriginalCatalogClueCount);
+	TestEqual(TEXT("Formal catalog inference assets remain unchanged"), Fixture.Catalog->Inferences.Num(), OriginalCatalogInferenceCount);
+	TestEqual(TEXT("Formal day remains unchanged"), Fixture.Day->NotebookCommissions.Num(), OriginalDayCommissionCount);
+	TestEqual(TEXT("Formal inference remains unchanged"), Fixture.InferenceAB->RequiredClues.Num(),
+		OriginalInferenceRequiredClueCount);
 	return true;
 }
 

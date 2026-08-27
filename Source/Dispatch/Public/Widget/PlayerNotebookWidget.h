@@ -105,7 +105,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook")
 	void ShowClueInferenceResult();
 
-	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook|Debug", meta = (DevelopmentOnly))
+	UFUNCTION(BlueprintCallable, Category = "Clue|Notebook|Debug|Legacy", meta = (DevelopmentOnly, DeprecatedFunction,
+		DeprecationMessage = "Legacy simple clue test. Designers should use Story Workspace UI Preview."))
 	bool StartSimpleClueTest();
 
 	virtual FReply NativeOnPreviewMouseButtonDown(
@@ -175,7 +176,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Feedback", meta = (ClampMin = "0.0"))
 	float ClueInferenceFeedbackDuration = 5.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Debug", meta = (DevelopmentOnly))
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clue|Notebook|Debug|Legacy", meta = (DevelopmentOnly,
+		DeprecatedProperty, DeprecationMessage = "Legacy simple clue test. Designers should use Story Workspace UI Preview."))
 	bool bEnableSimpleClueTestOnConstruct = false;
 
 #if WITH_DEV_AUTOMATION_TESTS
