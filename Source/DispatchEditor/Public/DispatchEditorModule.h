@@ -19,7 +19,10 @@ public:
 #endif
 
 private:
+	void NormalizeDeferredStoryWorkspaceCommand();
+
 	TSharedPtr<IAssetTypeActions> StoryCampaignAssetActions;
 	IConsoleCommand* StoryWorkspaceDemoCommand = nullptr;
-	IConsoleCommand* StoryWorkspaceDemoCommandWithQuit = nullptr;
+	FDelegateHandle DeferredCommandNormalizationHandle;
+	bool bRequestExitAfterStoryWorkspaceCommand = false;
 };

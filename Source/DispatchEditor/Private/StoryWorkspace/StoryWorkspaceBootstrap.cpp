@@ -103,7 +103,7 @@ bool CreateAssetIfMissing(
 	return true;
 }
 
-void RollBackCreatedAsset(UObject* Asset)
+void RollBackCreatedAsset(UObject* Asset, const bool bWasSaved)
 {
 	if (Asset == nullptr)
 	{
@@ -111,6 +111,20 @@ void RollBackCreatedAsset(UObject* Asset)
 	}
 
 	UPackage* Package = Asset->GetPackage();
+	const FString PackageFilename = Package != nullptr
+		? FPackageName::LongPackageNameToFilename(
+			Package->GetName(), FPackageName::GetAssetPackageExtension())
+		: FString();
+	if (bWasSaved)
+	{
+		UPackage::WaitForAsyncFileWrites();
+	}
+	if (bWasSaved && !PackageFilename.IsEmpty())
+	{
+		// This path is derived from the exact object that this invocation
+		// created. Never delete a package that was not created by us.
+		IFileManager::Get().Delete(*PackageFilename, false, true, false);
+	}
 	FAssetRegistryModule::AssetDeleted(Asset);
 	Asset->ClearFlags(RF_Public | RF_Standalone | RF_Transactional);
 	Asset->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty);
@@ -145,6 +159,16 @@ bool SaveAssetPackage(UObject* Asset, FText& OutError)
 	}
 	return true;
 }
+
+FStoryWorkspaceBootstrapOperations MakeDefaultOperations()
+{
+	FStoryWorkspaceBootstrapOperations Operations;
+	Operations.SaveAsset = [](UObject* Asset, FText& OutError)
+	{
+		return SaveAssetPackage(Asset, OutError);
+	};
+	return Operations;
+}
 }
 
 void FStoryWorkspaceConsoleCommandRegistration::Reconcile(
@@ -156,17 +180,17 @@ void FStoryWorkspaceConsoleCommandRegistration::Reconcile(
 	check(Registry.FindCurrent);
 	check(Registry.Register);
 	check(Registry.Unregister);
-	if (OwnedCommand != nullptr)
+	IConsoleObject* const CurrentCommand = Registry.FindCurrent(CommandName);
+	if (OwnedCommand != nullptr && CurrentCommand == OwnedCommand)
 	{
 		return;
 	}
-
-	// An existing command may belong to a newer or older hot-reloaded module
-	// instance. Never claim or replace it: only this instance's pointer can be
-	// removed during ShutdownModule.
-	if (Registry.FindCurrent(CommandName) != nullptr)
+	if (CurrentCommand != nullptr)
 	{
-		return;
+		// A new module instance replaces a stale exact command. An older
+		// instance can later see that its pointer is no longer current and
+		// therefore will not remove this newer command.
+		Registry.Unregister(CurrentCommand);
 	}
 	OwnedCommand = Registry.Register(CommandName);
 }
@@ -203,14 +227,30 @@ const TCHAR* FStoryWorkspaceBootstrap::DemoCommandName()
 
 FStoryWorkspaceBootstrap::FCreateResult FStoryWorkspaceBootstrap::CreateDemoAssets()
 {
+	return CreateAssetsAtPaths(
+		{FString(DemoCatalogPath), FString(DemoCampaignPath)},
+		MakeDefaultOperations());
+}
+
+FStoryWorkspaceBootstrap::FCreateResult FStoryWorkspaceBootstrap::CreateAssetsAtPaths(
+	const FStoryWorkspaceBootstrapPaths& Paths,
+	const FStoryWorkspaceBootstrapOperations& InOperations)
+{
 	FCreateResult Result;
 	FText Error;
 	UObject* CatalogObject = nullptr;
 	UObject* CampaignObject = nullptr;
-	bool bCampaignNeedsSave = false;
+	const FStoryWorkspaceBootstrapOperations Operations =
+		InOperations.SaveAsset ? InOperations : MakeDefaultOperations();
+	UStoryContentCatalog* OriginalCatalog = nullptr;
+	bool bOriginalCampaignDirty = false;
+	bool bCampaignWasLinked = false;
+	bool bCatalogSaveAttempted = false;
+	bool bCatalogWasSaved = false;
+	bool bCampaignSaveAttempted = false;
 
 	if (!CreateAssetIfMissing(
-		FSoftObjectPath(DemoCatalogPath),
+		FSoftObjectPath(Paths.CatalogObjectPath),
 		UStoryContentCatalog::StaticClass(),
 		CatalogObject,
 		Result.bCreatedCatalog,
@@ -222,7 +262,7 @@ FStoryWorkspaceBootstrap::FCreateResult FStoryWorkspaceBootstrap::CreateDemoAsse
 	Result.Catalog = Cast<UStoryContentCatalog>(CatalogObject);
 
 	if (!CreateAssetIfMissing(
-		FSoftObjectPath(DemoCampaignPath),
+		FSoftObjectPath(Paths.CampaignObjectPath),
 		UStoryCampaignDefinition::StaticClass(),
 		CampaignObject,
 		Result.bCreatedCampaign,
@@ -230,75 +270,130 @@ FStoryWorkspaceBootstrap::FCreateResult FStoryWorkspaceBootstrap::CreateDemoAsse
 	{
 		if (Result.bCreatedCatalog)
 		{
-			RollBackCreatedAsset(Result.Catalog);
+			RollBackCreatedAsset(Result.Catalog, false);
 			Result.Catalog = nullptr;
 		}
+		if (Result.bCreatedCampaign)
+		{
+			RollBackCreatedAsset(Result.Campaign, false);
+			Result.Campaign = nullptr;
+		}
+		Result.bCreatedCatalog = false;
+		Result.bCreatedCampaign = false;
 		Result.Error = Error;
 		return Result;
 	}
 	Result.Campaign = Cast<UStoryCampaignDefinition>(CampaignObject);
+
+	const bool bCampaignWasPreExisting = !Result.bCreatedCampaign;
+	if (bCampaignWasPreExisting)
+	{
+		OriginalCatalog = Result.Campaign->ContentCatalog;
+		bOriginalCampaignDirty = Result.Campaign->GetPackage() != nullptr
+			&& Result.Campaign->GetPackage()->IsDirty();
+	}
+
+	// Save a newly created Catalog before changing any pre-existing Campaign.
+	// This keeps a catalog-save failure side-effect free for authored Campaigns.
+	if (Result.bCreatedCatalog)
+	{
+		bCatalogSaveAttempted = true;
+		if (!Operations.SaveAsset(Result.Catalog, Error))
+		{
+			RollBackCreatedAsset(Result.Catalog, true);
+			if (Result.bCreatedCampaign)
+			{
+				RollBackCreatedAsset(Result.Campaign, false);
+				Result.Campaign = nullptr;
+				Result.bCreatedCampaign = false;
+			}
+			Result.Catalog = nullptr;
+			Result.bCreatedCatalog = false;
+			Result.Error = Error;
+			return Result;
+		}
+		bCatalogWasSaved = true;
+		Result.bModified = true;
+	}
 
 	if (Result.bCreatedCampaign)
 	{
 		Result.Campaign->CampaignID = TEXT("Campaign.Demo");
 		Result.Campaign->ContentCatalog = Result.Catalog;
 		Result.bModified = true;
-		bCampaignNeedsSave = true;
 	}
 	else if (Result.Campaign->ContentCatalog == nullptr)
 	{
 		Result.Campaign->Modify();
 		Result.Campaign->ContentCatalog = Result.Catalog;
 		Result.Campaign->MarkPackageDirty();
+		bCampaignWasLinked = true;
 		Result.bModified = true;
-		bCampaignNeedsSave = true;
 	}
 	else if (Result.Campaign->ContentCatalog != Result.Catalog)
 	{
-		AddWarning(Result, TEXT("Existing Demo Campaign has a different Content Catalog; authored data was preserved."));
+		AddWarning(Result, TEXT("Existing Campaign has a different Content Catalog; authored data was preserved."));
 	}
 
-	if (Result.bCreatedCatalog)
-	{
-		Result.bModified = true;
-	}
-
-	if (Result.bCreatedCatalog && !SaveAssetPackage(Result.Catalog, Error))
-	{
-		if (Result.bCreatedCampaign)
-		{
-			RollBackCreatedAsset(Result.Campaign);
-		}
-		RollBackCreatedAsset(Result.Catalog);
-		Result.Catalog = nullptr;
-		Result.Campaign = nullptr;
-		Result.bCreatedCatalog = false;
-		Result.bCreatedCampaign = false;
-		Result.bModified = false;
-		Result.Error = Error;
-		return Result;
-	}
+	const bool bCampaignNeedsSave = Result.bCreatedCampaign || bCampaignWasLinked;
 	if (bCampaignNeedsSave)
 	{
-		if (!SaveAssetPackage(Result.Campaign, Error))
+		bCampaignSaveAttempted = true;
+		if (!Operations.SaveAsset(Result.Campaign, Error))
 		{
+			if (bCampaignWasPreExisting && bCampaignWasLinked)
+			{
+				Result.Campaign->ContentCatalog = OriginalCatalog;
+				if (Result.Campaign->GetPackage() != nullptr)
+				{
+					Result.Campaign->GetPackage()->SetDirtyFlag(bOriginalCampaignDirty);
+				}
+			}
 			if (Result.bCreatedCampaign)
 			{
-				RollBackCreatedAsset(Result.Campaign);
-				RollBackCreatedAsset(Result.Catalog);
-				Result.Campaign = nullptr;
-				Result.Catalog = nullptr;
-				Result.bCreatedCampaign = false;
-				Result.bCreatedCatalog = false;
-				Result.bModified = false;
+				RollBackCreatedAsset(Result.Campaign, bCampaignSaveAttempted);
 			}
+			if (Result.bCreatedCatalog)
+			{
+				RollBackCreatedAsset(Result.Catalog, bCatalogSaveAttempted && bCatalogWasSaved);
+			}
+			Result.Campaign = bCampaignWasPreExisting ? Result.Campaign : nullptr;
+			Result.Catalog = Result.bCreatedCatalog ? nullptr : Result.Catalog;
+			Result.bCreatedCampaign = false;
+			Result.bCreatedCatalog = false;
+			Result.bModified = false;
 			Result.Error = Error;
 			return Result;
 		}
 	}
-
 	Result.bSuccess = true;
 	return Result;
+}
+
+bool FStoryWorkspaceBootstrap::SaveAssetPackageForTesting(UObject* Asset, FText& OutError)
+{
+	return SaveAssetPackage(Asset, OutError);
+}
+
+void FStoryWorkspaceBootstrap::CleanupCreatedAssetForTesting(UObject* Asset, const bool bWasSaved)
+{
+	RollBackCreatedAsset(Asset, bWasSaved);
+}
+
+bool FStoryWorkspaceBootstrap::NormalizeDeferredCommands(TArray<FString>& InOutCommands)
+{
+	bool bNormalized = false;
+	for (int32 Index = 0; Index < InOutCommands.Num(); ++Index)
+	{
+		if (InOutCommands[Index].Equals(TEXT("StoryWorkspace.CreateDemoAssets;Quit"), ESearchCase::IgnoreCase))
+		{
+			bNormalized = true;
+			InOutCommands[Index] = DemoCommand;
+			InOutCommands.Insert(TEXT("Quit"), Index + 1);
+			++Index;
+		}
+	}
+	return bNormalized;
 }
 
 bool FStoryWorkspaceBootstrap::CreateDemoAssets(
@@ -361,14 +456,5 @@ void FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgs()
 	else
 	{
 		UE_LOG(LogStoryWorkspaceBootstrap, Error, TEXT("StoryWorkspace.CreateDemoAssets failed: %s"), *Result.Error.ToString());
-	}
-}
-
-void FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgsAndQuit()
-{
-	ExecuteConsoleCommandNoArgs();
-	if (GEngine != nullptr)
-	{
-		GEngine->DeferredCommands.Add(TEXT("Quit"));
 	}
 }

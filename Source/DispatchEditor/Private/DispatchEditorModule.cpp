@@ -8,6 +8,7 @@
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "StoryWorkspace/StoryWorkspaceBootstrap.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMisc.h"
 
 namespace
 {
@@ -45,13 +46,19 @@ void FDispatchEditorModule::StartupModule()
 
 	const FStoryWorkspaceConsoleCommandRegistryAccess ConsoleRegistry = {
 		[](const TCHAR* Name) { return IConsoleManager::Get().FindConsoleObject(Name); },
-		[](const TCHAR* Name)
+		[this](const TCHAR* Name)
 		{
 			return IConsoleManager::Get().RegisterConsoleCommand(
 				Name,
 				TEXT("Create or reuse the canonical Demo Story Workspace assets."),
-				FConsoleCommandDelegate::CreateStatic(
-					&FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgs));
+				FConsoleCommandDelegate::CreateLambda([this]()
+				{
+					FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgs();
+					if (bRequestExitAfterStoryWorkspaceCommand)
+					{
+						FPlatformMisc::RequestExit(false);
+					}
+				}));
 		},
 		[](IConsoleObject* Object)
 		{
@@ -64,27 +71,17 @@ void FDispatchEditorModule::StartupModule()
 		StoryWorkspaceDemoCommand,
 		FStoryWorkspaceBootstrap::DemoCommandName(),
 		ConsoleRegistry);
-	// UE's -ExecCmds parser treats semicolon-separated text as one command.
-	// Keep a module-owned compatibility entry so the documented
-	// "...;Quit" invocation still creates assets and exits cleanly.
-	FStoryWorkspaceConsoleCommandRegistration::Reconcile(
-		StoryWorkspaceDemoCommandWithQuit,
-		TEXT("StoryWorkspace.CreateDemoAssets;Quit"),
-		{
-			ConsoleRegistry.FindCurrent,
-			[](const TCHAR* Name)
-			{
-				return IConsoleManager::Get().RegisterConsoleCommand(
-					Name,
-					TEXT("Create Demo Story Workspace assets and quit."),
-					FConsoleCommandDelegate::CreateStatic(
-						&FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgsAndQuit));
-			},
-			ConsoleRegistry.Unregister});
+	DeferredCommandNormalizationHandle = FCoreDelegates::OnFEngineLoopInitComplete.AddRaw(
+		this, &FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommand);
 }
 
 void FDispatchEditorModule::ShutdownModule()
 {
+	if (DeferredCommandNormalizationHandle.IsValid())
+	{
+		FCoreDelegates::OnFEngineLoopInitComplete.Remove(DeferredCommandNormalizationHandle);
+		DeferredCommandNormalizationHandle.Reset();
+	}
 	if (StoryCampaignAssetActions.IsValid()
 		&& FModuleManager::Get().IsModuleLoaded(TEXT("AssetTools")))
 	{
@@ -110,19 +107,15 @@ void FDispatchEditorModule::ShutdownModule()
 					IConsoleManager::Get().UnregisterConsoleObject(Object);
 				}
 			}});
-	FStoryWorkspaceConsoleCommandRegistration::ReleaseIfOwned(
-		StoryWorkspaceDemoCommandWithQuit,
-		TEXT("StoryWorkspace.CreateDemoAssets;Quit"),
-		{
-			[](const TCHAR* Name) { return IConsoleManager::Get().FindConsoleObject(Name); },
-			{},
-			[](IConsoleObject* Object)
-			{
-				if (Object != nullptr)
-				{
-					IConsoleManager::Get().UnregisterConsoleObject(Object);
-				}
-			}});
+}
+
+void FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommand()
+{
+	if (GEngine != nullptr)
+	{
+		bRequestExitAfterStoryWorkspaceCommand =
+			FStoryWorkspaceBootstrap::NormalizeDeferredCommands(GEngine->DeferredCommands);
+	}
 }
 
 IMPLEMENT_MODULE(FDispatchEditorModule, DispatchEditor)

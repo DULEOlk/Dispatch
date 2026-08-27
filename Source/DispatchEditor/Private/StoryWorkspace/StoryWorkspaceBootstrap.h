@@ -4,6 +4,8 @@
 
 struct IConsoleCommand;
 class IConsoleObject;
+class FOutputDevice;
+class UObject;
 class UStoryCampaignDefinition;
 class UStoryContentCatalog;
 
@@ -18,6 +20,17 @@ struct FStoryWorkspaceBootstrapResult
 	bool bModified = false;
 	bool bCreatedCatalog = false;
 	bool bCreatedCampaign = false;
+};
+
+struct FStoryWorkspaceBootstrapPaths
+{
+	FString CatalogObjectPath;
+	FString CampaignObjectPath;
+};
+
+struct FStoryWorkspaceBootstrapOperations
+{
+	TFunction<bool(UObject*, FText&)> SaveAsset;
 };
 
 /** Small seam which keeps console-command ownership testable without touching the global manager. */
@@ -52,6 +65,12 @@ public:
 	static const TCHAR* DemoCommandName();
 
 	static FCreateResult CreateDemoAssets();
+	static FCreateResult CreateAssetsAtPaths(
+		const FStoryWorkspaceBootstrapPaths& Paths,
+		const FStoryWorkspaceBootstrapOperations& Operations = {});
+	static bool SaveAssetPackageForTesting(UObject* Asset, FText& OutError);
+	static void CleanupCreatedAssetForTesting(UObject* Asset, bool bWasSaved);
+	static bool NormalizeDeferredCommands(TArray<FString>& InOutCommands);
 
 	static bool CreateDemoAssets(
 		UStoryContentCatalog*& OutCatalog,
@@ -63,5 +82,4 @@ public:
 		const TArray<FString>& Arguments,
 		FOutputDevice& OutputDevice);
 	static void ExecuteConsoleCommandNoArgs();
-	static void ExecuteConsoleCommandNoArgsAndQuit();
 };
