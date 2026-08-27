@@ -1,0 +1,238 @@
+#include "StoryWorkspace/StoryUIPreviewRequest.h"
+
+#include "Engine/World.h"
+#include "Quest/ClueDefinition.h"
+#include "Story/Content/StoryContentCatalog.h"
+#include "Story/Narrative/StoryCampaignDefinition.h"
+#include "Story/Rules/StoryRuleTypes.h"
+#include "Widget/PlayerNotebookWidget.h"
+#include "Writing/DailyWritingSubsystem.h"
+
+namespace
+{
+FString DescribePath(const FSoftObjectPath& Path)
+{
+	return Path.IsNull() ? TEXT("<None>") : Path.ToString();
+}
+
+FString DescribeClueSelection(const TArray<TSoftObjectPtr<UClueDefinition>>& Clues)
+{
+	if (Clues.IsEmpty())
+	{
+		return TEXT("<None>");
+	}
+
+	TArray<FString> Paths;
+	Paths.Reserve(Clues.Num());
+	for (const TSoftObjectPtr<UClueDefinition>& Clue : Clues)
+	{
+		Paths.Add(DescribePath(Clue.ToSoftObjectPath()));
+	}
+	return FString::Join(Paths, TEXT(", "));
+}
+
+template <typename DefinitionType>
+bool IsRegisteredAtPath(const TArray<TSoftObjectPtr<DefinitionType>>& RegisteredDefinitions,
+	const FSoftObjectPath& CandidatePath)
+{
+	return RegisteredDefinitions.ContainsByPredicate([&CandidatePath](const TSoftObjectPtr<DefinitionType>& Registered)
+	{
+		return Registered.ToSoftObjectPath() == CandidatePath;
+	});
+}
+
+void AddError(TArray<FText>& OutErrors, const FString& Message)
+{
+	OutErrors.Add(FText::FromString(Message));
+}
+}
+
+bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+
+	const FSoftObjectPath CampaignPath = Campaign.ToSoftObjectPath();
+	UStoryCampaignDefinition* CampaignDefinition = nullptr;
+	UStoryContentCatalog* Catalog = nullptr;
+	if (CampaignPath.IsNull())
+	{
+		AddError(OutErrors, TEXT("Campaign <None> is required."));
+	}
+	else
+	{
+		CampaignDefinition = Campaign.LoadSynchronous();
+		if (CampaignDefinition == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Campaign %s could not be loaded as UStoryCampaignDefinition."),
+				*DescribePath(CampaignPath)));
+		}
+		else if (CampaignDefinition->ContentCatalog == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Campaign %s has no ContentCatalog."),
+				*DescribePath(CampaignPath)));
+		}
+		else
+		{
+			Catalog = CampaignDefinition->ContentCatalog;
+		}
+	}
+
+	const FSoftObjectPath DayPath = Day.ToSoftObjectPath();
+	UDayDefinition* DayDefinition = nullptr;
+	if (DayPath.IsNull())
+	{
+		AddError(OutErrors, TEXT("Day <None> is required."));
+	}
+	else
+	{
+		DayDefinition = Day.LoadSynchronous();
+		if (DayDefinition == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Day %s could not be loaded as UDayDefinition."),
+				*DescribePath(DayPath)));
+		}
+		else
+		{
+			if (Catalog == nullptr)
+			{
+				AddError(OutErrors, FString::Printf(TEXT("Day %s cannot be checked because the Campaign ContentCatalog is unavailable."),
+					*DescribePath(DayPath)));
+			}
+			else if (!IsRegisteredAtPath(Catalog->Days, DayPath))
+			{
+				AddError(OutErrors, FString::Printf(TEXT("Day %s is not registered in Campaign ContentCatalog %s."),
+					*DescribePath(DayPath), *Catalog->GetPathName()));
+			}
+
+			if (DayDefinition->DayNumber <= 0)
+			{
+				AddError(OutErrors, FString::Printf(TEXT("Day %s has non-positive DayNumber %d."),
+					*DescribePath(DayPath), DayDefinition->DayNumber));
+			}
+
+			TArray<FText> DayErrors;
+			if (!DayDefinition->ValidateStoryContent(DayErrors))
+			{
+				for (const FText& DayError : DayErrors)
+				{
+					AddError(OutErrors, FString::Printf(TEXT("Day %s is invalid: %s"),
+						*DescribePath(DayPath), *DayError.ToString()));
+				}
+			}
+
+			FString WritingError;
+			if (!UDailyWritingSubsystem::ValidateTemplate(DayDefinition->DailyWriting, WritingError))
+			{
+				AddError(OutErrors, FString::Printf(TEXT("Day %s cannot BeginDay: %s"),
+					*DescribePath(DayPath), *WritingError));
+			}
+		}
+	}
+
+	if (CollectedClues.Num() < 2)
+	{
+		AddError(OutErrors, FString::Printf(TEXT("Collected clue selection %s must contain at least two clues."),
+			*DescribeClueSelection(CollectedClues)));
+	}
+
+	TSet<FSoftObjectPath> SelectedCluePaths;
+	TMap<FName, FSoftObjectPath> SelectedClueIDs;
+	for (const TSoftObjectPtr<UClueDefinition>& Clue : CollectedClues)
+	{
+		const FSoftObjectPath CluePath = Clue.ToSoftObjectPath();
+		const FString ClueDescription = DescribePath(CluePath);
+		if (CluePath.IsNull())
+		{
+			AddError(OutErrors, TEXT("Collected clue <None> is required."));
+			continue;
+		}
+
+		if (SelectedCluePaths.Contains(CluePath))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Collected clue %s is selected more than once (duplicate soft path %s)."),
+				*ClueDescription, *ClueDescription));
+		}
+		else
+		{
+			SelectedCluePaths.Add(CluePath);
+		}
+
+		UClueDefinition* ClueDefinition = Clue.LoadSynchronous();
+		if (ClueDefinition == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Collected clue %s could not be loaded as UClueDefinition."),
+				*ClueDescription));
+			continue;
+		}
+
+		if (Catalog == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Collected clue %s cannot be checked because the Campaign ContentCatalog is unavailable."),
+				*ClueDescription));
+		}
+		else if (!IsRegisteredAtPath(Catalog->Clues, CluePath))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Collected clue %s is not registered in Campaign ContentCatalog %s."),
+				*ClueDescription, *Catalog->GetPathName()));
+		}
+
+		const FName ClueID = ClueDefinition->GetStoryContentID();
+		if (ClueID.IsNone())
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Collected clue %s has an empty effective content ID."),
+				*ClueDescription));
+		}
+		else if (const FSoftObjectPath* ExistingPath = SelectedClueIDs.Find(ClueID))
+		{
+			AddError(OutErrors, FString::Printf(TEXT(
+				"Collected clue %s duplicates effective content ID '%s' already selected by %s."),
+				*ClueDescription, *ClueID.ToString(), *DescribePath(*ExistingPath)));
+		}
+		else
+		{
+			SelectedClueIDs.Add(ClueID, CluePath);
+		}
+
+		TArray<FText> ClueErrors;
+		if (!ClueDefinition->ValidateStoryContent(ClueErrors))
+		{
+			for (const FText& ClueError : ClueErrors)
+			{
+				AddError(OutErrors, FString::Printf(TEXT("Collected clue %s is invalid: %s"),
+					*ClueDescription, *ClueError.ToString()));
+			}
+		}
+	}
+
+	const FSoftObjectPath WidgetPath = NotebookWidgetClass.ToSoftObjectPath();
+	if (WidgetPath.IsNull())
+	{
+		AddError(OutErrors, TEXT("Notebook Widget class <None> is required."));
+	}
+	else
+	{
+		UClass* WidgetClass = NotebookWidgetClass.LoadSynchronous();
+		if (WidgetClass == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Notebook Widget class %s could not be loaded."),
+				*DescribePath(WidgetPath)));
+		}
+		else if (!WidgetClass->IsChildOf(UPlayerNotebookWidget::StaticClass()))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Notebook Widget class %s does not derive from UPlayerNotebookWidget."),
+				*DescribePath(WidgetPath)));
+		}
+	}
+
+	if (PreviewMap.IsNull())
+	{
+		AddError(OutErrors, TEXT("Preview map <None> is required."));
+	}
+	else if (Cast<UWorld>(PreviewMap.TryLoad()) == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(TEXT("Preview map %s could not be loaded as UWorld."),
+			*DescribePath(PreviewMap)));
+	}
+
+	return OutErrors.IsEmpty();
+}
