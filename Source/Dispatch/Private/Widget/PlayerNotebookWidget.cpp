@@ -90,7 +90,7 @@ bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
 		return false;
 	}
 
-	if (bSimpleClueTestActive && Day == SimpleClueTestDay)
+	if (bSimpleClueTestActive && DisplayedClueDayDefinition == SimpleClueTestDayDefinition)
 	{
 		AddSimpleClueTestRecord(SimpleClueTestA);
 		AddSimpleClueTestRecord(SimpleClueTestB);

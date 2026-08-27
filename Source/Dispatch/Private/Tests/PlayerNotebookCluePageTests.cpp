@@ -153,12 +153,14 @@ struct FFormalInferenceFixture
 	UInferenceDefinition* InferenceAB = NewObject<UInferenceDefinition>();
 	UCommissionDefinition* LegacyCommission = NewObject<UCommissionDefinition>();
 	UStoryContentCatalog* Catalog = NewObject<UStoryContentCatalog>();
-	UDayDefinition* Day = MakeDay(1);
-	UDayDefinition* FallbackDay = MakeDay(2);
+	UDayDefinition* Day = nullptr;
+	UDayDefinition* FallbackDay = nullptr;
 	UPlayerNotebookWidget* Notebook = NewObject<UPlayerNotebookWidget>();
 
-	FFormalInferenceFixture()
+	explicit FFormalInferenceFixture(const int32 FormalDayNumber = 1)
 	{
+		Day = MakeDay(FormalDayNumber);
+		FallbackDay = MakeDay(FormalDayNumber + 1);
 		ClueA->ClueID = TEXT("Clue.A");
 		ClueA->Title = FText::FromString(TEXT("Formal A"));
 		ClueB->ClueID = TEXT("Clue.B");
@@ -412,10 +414,22 @@ bool FPlayerNotebookFormalInferenceTest::RunTest(const FString& Parameters)
 {
 	using namespace Dispatch::PlayerNotebookCluePageTests;
 	FFormalInferenceFixture Fixture;
-	const int32 OriginalCatalogClueCount = Fixture.Catalog->Clues.Num();
-	const int32 OriginalCatalogInferenceCount = Fixture.Catalog->Inferences.Num();
-	const int32 OriginalDayCommissionCount = Fixture.Day->NotebookCommissions.Num();
-	const int32 OriginalInferenceRequiredClueCount = Fixture.InferenceAB->RequiredClues.Num();
+	const TArray<TSoftObjectPtr<UClueDefinition>> OriginalCatalogClues = Fixture.Catalog->Clues;
+	const TArray<TSoftObjectPtr<UInferenceDefinition>> OriginalCatalogInferences = Fixture.Catalog->Inferences;
+	const TArray<TSoftObjectPtr<UDayDefinition>> OriginalCatalogDays = Fixture.Catalog->Days;
+	const int32 OriginalDayNumber = Fixture.Day->DayNumber;
+	const FText OriginalDayTitle = Fixture.Day->DayTitle;
+	const FText OriginalDayLocation = Fixture.Day->NotebookLocation;
+	const FText OriginalDayMarginNote = Fixture.Day->NotebookMarginNote;
+	const TArray<TObjectPtr<UCommissionDefinition>> OriginalDayCommissions = Fixture.Day->NotebookCommissions;
+	const FName OriginalInferenceID = Fixture.InferenceAB->InferenceID;
+	const TArray<TSoftObjectPtr<UClueDefinition>> OriginalInferenceRequiredClues = Fixture.InferenceAB->RequiredClues;
+	const FText OriginalInferenceTitle = Fixture.InferenceAB->Title;
+	const FText OriginalInferenceMarginNote = Fixture.InferenceAB->MarginNote;
+	const FText OriginalInferenceText = Fixture.InferenceAB->InferenceText;
+	const FText OriginalInferenceDirection = Fixture.InferenceAB->InvestigationDirection;
+	const FName OriginalClueAID = Fixture.ClueA->ClueID;
+	const FText OriginalClueATitle = Fixture.ClueA->Title;
 
 	TestTrue(TEXT("Formal day starts through the real writing subsystem"),
 		Fixture.Writing->BeginDay(Fixture.Day));
@@ -432,10 +446,16 @@ bool FPlayerNotebookFormalInferenceTest::RunTest(const FString& Parameters)
 		Fixture.Notebook->SelectClue(Fixture.ClueA->ClueID));
 	TestEqual(TEXT("Formal inference succeeds"),
 		Fixture.Notebook->GetClueComparisonState(), EClueComparisonState::Succeeded);
+	TestEqual(TEXT("Inference margin note is displayed as comparison feedback"),
+		Fixture.Notebook->GetClueComparisonResultText(), Fixture.InferenceAB->MarginNote);
 	TestEqual(TEXT("Inference body is displayed"),
 		Fixture.Notebook->GetClueInferenceText(), Fixture.InferenceAB->InferenceText);
 	TestEqual(TEXT("Direction is displayed"),
 		Fixture.Notebook->GetClueInvestigationDirection(), Fixture.InferenceAB->InvestigationDirection);
+	TestTrue(TEXT("Successful formal inference clears the selected clue"),
+		Fixture.Notebook->GetFirstSelectedClueID().IsNone());
+	TestFalse(TEXT("Formal inference begins in the short comparison feedback state"),
+		Fixture.Notebook->IsShowingClueInferenceResult());
 	TestTrue(TEXT("Inference is recorded by the subsystem"),
 		Fixture.Clues->HasInference(Fixture.InferenceAB->InferenceID));
 	TestFalse(TEXT("Formal inference takes precedence over a matching legacy Commission Lead"),
@@ -473,11 +493,62 @@ bool FPlayerNotebookFormalInferenceTest::RunTest(const FString& Parameters)
 		Fixture.Notebook->BuildCluePage(Fixture.FallbackDay->DayNumber));
 	TestEqual(TEXT("Fallback day remains the configured notebook day"),
 		Fixture.Notebook->GetDisplayedClueDayDefinition(), Fixture.FallbackDay);
-	TestEqual(TEXT("Formal catalog clue assets remain unchanged"), Fixture.Catalog->Clues.Num(), OriginalCatalogClueCount);
-	TestEqual(TEXT("Formal catalog inference assets remain unchanged"), Fixture.Catalog->Inferences.Num(), OriginalCatalogInferenceCount);
-	TestEqual(TEXT("Formal day remains unchanged"), Fixture.Day->NotebookCommissions.Num(), OriginalDayCommissionCount);
-	TestEqual(TEXT("Formal inference remains unchanged"), Fixture.InferenceAB->RequiredClues.Num(),
-		OriginalInferenceRequiredClueCount);
+	TestTrue(TEXT("Formal catalog clue references remain unchanged"), Fixture.Catalog->Clues == OriginalCatalogClues);
+	TestTrue(TEXT("Formal catalog inference references remain unchanged"), Fixture.Catalog->Inferences == OriginalCatalogInferences);
+	TestTrue(TEXT("Formal catalog Day references remain unchanged"), Fixture.Catalog->Days == OriginalCatalogDays);
+	TestEqual(TEXT("Formal Day number remains unchanged"), Fixture.Day->DayNumber, OriginalDayNumber);
+	TestEqual(TEXT("Formal Day title remains unchanged"), Fixture.Day->DayTitle, OriginalDayTitle);
+	TestEqual(TEXT("Formal Day location remains unchanged"), Fixture.Day->NotebookLocation, OriginalDayLocation);
+	TestEqual(TEXT("Formal Day margin note remains unchanged"), Fixture.Day->NotebookMarginNote, OriginalDayMarginNote);
+	TestTrue(TEXT("Formal Day Commission references remain unchanged"), Fixture.Day->NotebookCommissions == OriginalDayCommissions);
+	TestEqual(TEXT("Formal Inference ID remains unchanged"), Fixture.InferenceAB->InferenceID, OriginalInferenceID);
+	TestTrue(TEXT("Formal Inference clue references remain unchanged"),
+		Fixture.InferenceAB->RequiredClues == OriginalInferenceRequiredClues);
+	TestEqual(TEXT("Formal Inference title remains unchanged"), Fixture.InferenceAB->Title, OriginalInferenceTitle);
+	TestEqual(TEXT("Formal Inference margin note remains unchanged"), Fixture.InferenceAB->MarginNote,
+		OriginalInferenceMarginNote);
+	TestEqual(TEXT("Formal Inference body remains unchanged"), Fixture.InferenceAB->InferenceText, OriginalInferenceText);
+	TestEqual(TEXT("Formal Inference direction remains unchanged"), Fixture.InferenceAB->InvestigationDirection,
+		OriginalInferenceDirection);
+	TestEqual(TEXT("Formal Clue ID remains unchanged"), Fixture.ClueA->ClueID, OriginalClueAID);
+	TestEqual(TEXT("Formal Clue title remains unchanged"), Fixture.ClueA->Title, OriginalClueATitle);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPlayerNotebookFormalDaySimpleTestCollisionTest,
+	"Dispatch.Widget.PlayerNotebook.CluePage.FormalDaySimpleTestCollision",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlayerNotebookFormalDaySimpleTestCollisionTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::PlayerNotebookCluePageTests;
+	FFormalInferenceFixture Fixture(9999);
+
+	TestTrue(TEXT("Legacy simple clue fixture can be enabled before the formal Day"),
+		Fixture.Notebook->StartSimpleClueTest());
+	TestTrue(TEXT("Formal Day 9999 starts through the real writing subsystem"),
+		Fixture.Writing->BeginDay(Fixture.Day));
+	TestTrue(TEXT("Active formal Day 9999 builds over the enabled legacy fixture"),
+		Fixture.Notebook->BuildCluePage(Fixture.Day->DayNumber));
+	TestEqual(TEXT("Active formal Day 9999 wins Day resolution"),
+		Fixture.Notebook->GetDisplayedClueDayDefinition(), Fixture.Day);
+	const TArray<FCollectedClueRecord>& Records = Fixture.Notebook->GetDisplayedClueRecords();
+	TestEqual(TEXT("Formal Day 9999 displays only its real collected clues"), Records.Num(), 3);
+	for (const FName ExpectedClueID : {Fixture.ClueA->ClueID, Fixture.ClueB->ClueID, Fixture.ClueD->ClueID})
+	{
+		TestTrue(*FString::Printf(TEXT("Formal Day 9999 retains real clue %s"), *ExpectedClueID.ToString()),
+			Records.ContainsByPredicate([ExpectedClueID](const FCollectedClueRecord& Record)
+			{
+				return Record.ClueID == ExpectedClueID && Record.SourceID != TEXT("Debug.SimpleClueTest");
+			}));
+	}
+	TestFalse(TEXT("Formal Day 9999 excludes debug simple-test records"),
+		Records.ContainsByPredicate([](const FCollectedClueRecord& Record)
+		{
+			return Record.SourceID == TEXT("Debug.SimpleClueTest")
+				|| Record.ClueID.ToString().StartsWith(TEXT("Clue.NotebookTest."));
+		}));
 	return true;
 }
 
