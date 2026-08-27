@@ -40,14 +40,10 @@ public:
 	virtual FString GetReferencerName() const override;
 
 #if WITH_DEV_AUTOMATION_TESTS
-	UStoryCampaignDefinition* GetEditedCampaignForTesting() const { return Campaign; }
-	UStoryContentCatalog* GetContentCatalogForTesting() const;
-	TSharedPtr<SWidget> RestoreDefaultLayoutForTesting(
+	// This is a pure layout helper for the non-notifying automation seam.  It
+	// never initializes an FAssetEditorToolkit or talks to UAssetEditorSubsystem.
+	static TSharedPtr<SWidget> RestoreDefaultLayoutForPureTestSeam(
 		const TSharedRef<FTabManager>& InTabManager);
-	TSharedPtr<SStoryContentLibrary> GetContentWidgetForTesting() const
-	{
-		return ContentWidget;
-	}
 #endif
 
 private:

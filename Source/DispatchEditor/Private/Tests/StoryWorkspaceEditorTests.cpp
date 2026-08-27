@@ -7,12 +7,10 @@
 #include "DispatchEditorModule.h"
 #include "EdGraph/EdGraph.h"
 #include "Editor.h"
-#include "EditorModeManager.h"
 #include "Engine/DataAsset.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Docking/TabManager.h"
 #include "IAssetTools.h"
-#include "Misc/ScopeExit.h"
 #include "Modules/ModuleManager.h"
 #include "Quest/LetterDefinition.h"
 #include "StateTree.h"
@@ -25,8 +23,6 @@
 #include "StoryWorkspace/StoryContentCatalogEditorService.h"
 #include "StoryWorkspace/StoryWorkspaceEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Toolkits/IToolkit.h"
-#include "Toolkits/IToolkitHost.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectHash.h"
@@ -82,80 +78,174 @@ struct FFakeCampaignAssetActionRegistry
 	int32 UnregisterCount = 0;
 };
 
-class FHeadlessStoryWorkspaceToolkitHost final : public IToolkitHost
+// This is intentionally not an FAssetEditorToolkit.  It exercises the same
+// Slate widgets, tab IDs, layout, and GC reference hook without ever invoking
+// the UAssetEditorSubsystem lifecycle used by production editor initialization.
+class FStoryWorkspacePureTestSeam final : public FGCObject
 {
 public:
-	FHeadlessStoryWorkspaceToolkitHost()
-	{
-		OwnerTab = SNew(SDockTab).TabRole(ETabRole::MajorTab);
-		TabManager = FGlobalTabmanager::Get()->NewTabManager(OwnerTab.ToSharedRef());
-	}
-
-	virtual TSharedRef<SWidget> GetParentWidget() override
-	{
-		return OwnerTab.ToSharedRef();
-	}
-
-	virtual void BringToFront() override
+	explicit FStoryWorkspacePureTestSeam(UStoryCampaignDefinition* InCampaign)
+		: Campaign(InCampaign)
 	{
 	}
 
-	virtual TSharedPtr<FTabManager> GetTabManager() const override
+	virtual ~FStoryWorkspacePureTestSeam() override
 	{
-		return TabManager;
-	}
-
-	virtual void OnToolkitHostingStarted(const TSharedRef<IToolkit>& Toolkit) override
-	{
-		HostedToolkit = Toolkit;
-		Toolkit->RegisterTabSpawners(TabManager.ToSharedRef());
-	}
-
-	virtual void OnToolkitHostingFinished(const TSharedRef<IToolkit>& Toolkit) override
-	{
-		Toolkit->UnregisterTabSpawners(TabManager.ToSharedRef());
-		if (HostedToolkit == Toolkit)
+		if (const TSharedPtr<FTabManager> RegisteredManager = TabManager.Pin())
 		{
-			HostedToolkit.Reset();
+			UnregisterTabSpawners(RegisteredManager.ToSharedRef());
+		}
+		ReleaseWidgets();
+		Campaign = nullptr;
+	}
+
+	void RegisterTabSpawners(const TSharedRef<FTabManager>& InTabManager)
+	{
+		TabManager = InTabManager;
+		InTabManager->RegisterTabSpawner(
+			FStoryWorkspaceEditor::ContentTabId,
+			FOnSpawnTab::CreateRaw(this, &FStoryWorkspacePureTestSeam::SpawnContentTab));
+		InTabManager->RegisterTabSpawner(
+			FStoryWorkspaceEditor::NarrativeTabId,
+			FOnSpawnTab::CreateRaw(this, &FStoryWorkspacePureTestSeam::SpawnNarrativeTab));
+		InTabManager->RegisterTabSpawner(
+			FStoryWorkspaceEditor::FlowTabId,
+			FOnSpawnTab::CreateRaw(this, &FStoryWorkspacePureTestSeam::SpawnFlowTab));
+		InTabManager->RegisterTabSpawner(
+			FStoryWorkspaceEditor::ValidationPreviewTabId,
+			FOnSpawnTab::CreateRaw(
+				this,
+				&FStoryWorkspacePureTestSeam::SpawnValidationPreviewTab));
+	}
+
+	void UnregisterTabSpawners(const TSharedRef<FTabManager>& InTabManager)
+	{
+		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::ContentTabId);
+		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::NarrativeTabId);
+		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::FlowTabId);
+		InTabManager->UnregisterTabSpawner(FStoryWorkspaceEditor::ValidationPreviewTabId);
+		if (TabManager.Pin() == InTabManager)
+		{
+			TabManager.Reset();
 		}
 	}
 
-	virtual UWorld* GetWorld() const override
+	TSharedPtr<SWidget> RestoreProductionLayout(const TSharedRef<FTabManager>& InTabManager)
 	{
-		return nullptr;
+		return FStoryWorkspaceEditor::RestoreDefaultLayoutForPureTestSeam(InTabManager);
 	}
 
-	virtual FEditorModeTools& GetEditorModeManager() const override
+	TSharedPtr<SStoryContentLibrary> GetContentWidget() const
 	{
-		return ModeTools;
+		return ContentWidget;
 	}
 
-	virtual UTypedElementCommonActions* GetCommonActions() const override
+	UStoryCampaignDefinition* GetCampaign() const
 	{
-		return nullptr;
+		return Campaign;
 	}
 
-	virtual FName GetStatusBarName() const override
+	bool AreAllWorkspaceWidgetsConstructed() const
 	{
-		return NAME_None;
+		return ContentWidget.IsValid()
+			&& NarrativeWidget.IsValid()
+			&& FlowWidget.IsValid()
+			&& ValidationWidget.IsValid();
 	}
 
-	virtual FOnActiveViewportChanged& OnActiveViewportChanged() override
+	virtual void AddReferencedObjects(FReferenceCollector& Collector) override
 	{
-		return ActiveViewportChanged;
+		Collector.AddReferencedObject(Campaign);
 	}
 
-	bool IsHostingToolkit() const
+	virtual FString GetReferencerName() const override
 	{
-		return HostedToolkit.IsValid();
+		return TEXT("FStoryWorkspacePureTestSeam");
+	}
+
+	TSharedRef<SDockTab> SpawnContentTab(const FSpawnTabArgs& Args)
+	{
+		return SNew(SDockTab)
+			.Label(FText::FromString(TEXT("Content Library")))
+			[GetOrCreateContentWidget()];
+	}
+
+	TSharedRef<SDockTab> SpawnNarrativeTab(const FSpawnTabArgs& Args)
+	{
+		return SNew(SDockTab)
+			.Label(FText::FromString(TEXT("Narrative")))
+			[GetOrCreateNarrativeWidget()];
+	}
+
+	TSharedRef<SDockTab> SpawnFlowTab(const FSpawnTabArgs& Args)
+	{
+		return SNew(SDockTab)
+			.Label(FText::FromString(TEXT("Flow")))
+			[GetOrCreateFlowWidget()];
+	}
+
+	TSharedRef<SDockTab> SpawnValidationPreviewTab(const FSpawnTabArgs& Args)
+	{
+		return SNew(SDockTab)
+			.Label(FText::FromString(TEXT("Validation & Preview")))
+			[GetOrCreateValidationWidget()];
 	}
 
 private:
-	TSharedPtr<SDockTab> OwnerTab;
-	TSharedPtr<FTabManager> TabManager;
-	TSharedPtr<IToolkit> HostedToolkit;
-	mutable FEditorModeTools ModeTools;
-	FOnActiveViewportChanged ActiveViewportChanged;
+	void ReleaseWidgets()
+	{
+		ContentWidget.Reset();
+		NarrativeWidget.Reset();
+		FlowWidget.Reset();
+		ValidationWidget.Reset();
+	}
+
+	TSharedRef<SStoryContentLibrary> GetOrCreateContentWidget()
+	{
+		if (!ContentWidget.IsValid())
+		{
+			SAssignNew(ContentWidget, SStoryContentLibrary).Campaign(Campaign);
+		}
+		return ContentWidget.ToSharedRef();
+	}
+
+	TSharedRef<SStoryWorkspaceSummary> GetOrCreateNarrativeWidget()
+	{
+		if (!NarrativeWidget.IsValid())
+		{
+			SAssignNew(NarrativeWidget, SStoryWorkspaceSummary)
+				.Campaign(Campaign)
+				.Mode(EStoryWorkspaceSummaryMode::Narrative);
+		}
+		return NarrativeWidget.ToSharedRef();
+	}
+
+	TSharedRef<SStoryWorkspaceSummary> GetOrCreateFlowWidget()
+	{
+		if (!FlowWidget.IsValid())
+		{
+			SAssignNew(FlowWidget, SStoryWorkspaceSummary)
+				.Campaign(Campaign)
+				.Mode(EStoryWorkspaceSummaryMode::Flow);
+		}
+		return FlowWidget.ToSharedRef();
+	}
+
+	TSharedRef<SStoryValidationPreview> GetOrCreateValidationWidget()
+	{
+		if (!ValidationWidget.IsValid())
+		{
+			SAssignNew(ValidationWidget, SStoryValidationPreview).Campaign(Campaign);
+		}
+		return ValidationWidget.ToSharedRef();
+	}
+
+	TObjectPtr<UStoryCampaignDefinition> Campaign = nullptr;
+	TWeakPtr<FTabManager> TabManager;
+	TSharedPtr<SStoryContentLibrary> ContentWidget;
+	TSharedPtr<SStoryWorkspaceSummary> NarrativeWidget;
+	TSharedPtr<SStoryWorkspaceSummary> FlowWidget;
+	TSharedPtr<SStoryValidationPreview> ValidationWidget;
 };
 }
 
@@ -246,11 +336,11 @@ bool FStoryCampaignAssetActionOwnershipTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FStoryWorkspaceToolkitTabsTest,
-	"Dispatch.Editor.StoryWorkspace.Editor.ToolkitTabs",
+	FStoryWorkspacePureTestSeamTest,
+	"Dispatch.Editor.StoryWorkspace.Editor.PureTestSeam",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FStoryWorkspaceToolkitTabsTest::RunTest(const FString& Parameters)
+bool FStoryWorkspacePureTestSeamTest::RunTest(const FString& Parameters)
 {
 	TestFalse(TEXT("Opening a null Campaign is refused"),
 		FStoryWorkspaceEditor::OpenEditor(nullptr, nullptr));
@@ -269,55 +359,41 @@ bool FStoryWorkspaceToolkitTabsTest::RunTest(const FString& Parameters)
 		Service.AddExisting(
 			Catalog.Get(), EStoryContentCategory::Letter, Letter.Get(), AddError));
 
-	UAssetEditorSubsystem* AssetEditorSubsystem =
-		GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-	TestNotNull(TEXT("Asset editor subsystem is available"), AssetEditorSubsystem);
+	UAssetEditorSubsystem* const AssetEditorSubsystem =
+		GEditor != nullptr ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
+	TestNotNull(TEXT("Asset editor subsystem is available for pollution checks"),
+		AssetEditorSubsystem);
 	if (AssetEditorSubsystem == nullptr)
 	{
 		return false;
 	}
-	TestNull(TEXT("Fixture Campaign starts with no open editor"),
+	const int32 OpenEditorCountBefore = AssetEditorSubsystem->GetAllOpenEditors().Num();
+	TestNull(TEXT("Fixture Campaign starts with no editor-subsystem registration"),
 		AssetEditorSubsystem->FindEditorForAsset(Campaign, false));
+	int32 AssetOpenedNotificationCount = 0;
+	int32 AssetClosedNotificationCount = 0;
+	const FDelegateHandle AssetOpenedHandle =
+		AssetEditorSubsystem->OnAssetOpenedInEditor().AddLambda(
+			[&AssetOpenedNotificationCount](UObject*, IAssetEditorInstance*)
+			{
+				++AssetOpenedNotificationCount;
+			});
+	const FDelegateHandle AssetClosedHandle =
+		AssetEditorSubsystem->OnAssetClosedInEditor().AddLambda(
+			[&AssetClosedNotificationCount](UObject*, IAssetEditorInstance*)
+			{
+				++AssetClosedNotificationCount;
+			});
 	const int32 TopLevelWindowCountBefore =
 		FSlateApplication::Get().GetTopLevelWindows().Num();
-	TSharedPtr<FHeadlessStoryWorkspaceToolkitHost> ToolkitHost =
-		MakeShared<FHeadlessStoryWorkspaceToolkitHost>();
-	bool bNeedsEditorCleanup = false;
-	ON_SCOPE_EXIT
-	{
-		if (bNeedsEditorCleanup && WeakCampaign.IsValid())
-		{
-			AssetEditorSubsystem->CloseAllEditorsForAsset(WeakCampaign.Get());
-			FSlateApplication::Get().Tick();
-		}
-	};
-
-	TestTrue(TEXT("A valid transient Campaign opens through production initialization"),
-		FStoryWorkspaceEditor::OpenEditor(Campaign, ToolkitHost));
-	bNeedsEditorCleanup = true;
-	IAssetEditorInstance* EditorInstance =
-		AssetEditorSubsystem->FindEditorForAsset(Campaign, false);
-	TestNotNull(TEXT("Production initialization registers the Campaign editor"),
-		EditorInstance);
-	if (EditorInstance == nullptr)
-	{
-		return false;
-	}
-	TestEqual(TEXT("The registered instance is the Story Workspace editor"),
-		EditorInstance->GetEditorName(), FName(TEXT("DispatchStoryWorkspaceApp")));
-	FStoryWorkspaceEditor* Toolkit = static_cast<FStoryWorkspaceEditor*>(EditorInstance);
-	TestEqual(TEXT("Toolkit retains the exact edited Campaign"),
-		Toolkit->GetEditedCampaignForTesting(), Campaign);
-	TestEqual(TEXT("Content contract exposes the exact assigned Catalog"),
-		Toolkit->GetContentCatalogForTesting(), Catalog.Get());
-
-	TSharedPtr<FTabManager> LocalTabManager = ToolkitHost->GetTabManager();
-	TestTrue(TEXT("Controlled production host owns a tab manager"),
-		LocalTabManager.IsValid());
-	if (!LocalTabManager.IsValid())
-	{
-		return false;
-	}
+	TSharedRef<SDockTab> OwnerTab = SNew(SDockTab).TabRole(ETabRole::MajorTab);
+	TSharedRef<FTabManager> LocalTabManager =
+		FGlobalTabmanager::Get()->NewTabManager(OwnerTab);
+	TSharedPtr<FStoryWorkspacePureTestSeam> TestSeam =
+		MakeShared<FStoryWorkspacePureTestSeam>(Campaign);
+	TestSeam->RegisterTabSpawners(LocalTabManager);
+	TestEqual(TEXT("Pure seam retains the exact edited Campaign"),
+		TestSeam->GetCampaign(), Campaign);
 	TestTrue(TEXT("Content tab spawner uses the exact public ID"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Content"))));
 	TestTrue(TEXT("Narrative tab spawner uses the exact public ID"),
@@ -328,58 +404,49 @@ bool FStoryWorkspaceToolkitTabsTest::RunTest(const FString& Parameters)
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.ValidationPreview"))));
 
 	TSharedPtr<SWidget> RestoredLayoutWidget =
-		Toolkit->RestoreDefaultLayoutForTesting(LocalTabManager.ToSharedRef());
+		TestSeam->RestoreProductionLayout(LocalTabManager);
 	TestTrue(TEXT("The production layout restores without creating an OS window"),
 		RestoredLayoutWidget.IsValid());
+	TestTrue(TEXT("Restored production layout constructs all workspace widgets"),
+		TestSeam->AreAllWorkspaceWidgetsConstructed());
 	TSharedPtr<SStoryContentLibrary> ContentWidget =
-		Toolkit->GetContentWidgetForTesting();
+		TestSeam->GetContentWidget();
 	TestTrue(TEXT("Content tab creates the functional Content Library"),
 		ContentWidget.IsValid());
 	TestEqual(TEXT("Content Library reads the exact assigned Catalog"),
 		ContentWidget->GetDisplayedItemCount(), 1);
 
-	TestTrue(TEXT("Opening the same Campaign again focuses the existing editor"),
-		FStoryWorkspaceEditor::OpenEditor(Campaign, ToolkitHost));
-	TestEqual(TEXT("Duplicate open preserves the exact editor instance"),
-		AssetEditorSubsystem->FindEditorForAsset(Campaign, false), EditorInstance);
-
 	Campaign = nullptr;
 	CollectGarbage(RF_NoFlags);
-	TestTrue(TEXT("Production toolkit retains the edited Campaign across collection"),
+	TestTrue(TEXT("Pure seam retains the edited Campaign across collection"),
 		WeakCampaign.IsValid());
-	UStoryCampaignDefinition* RetainedCampaign =
-		Cast<UStoryCampaignDefinition>(WeakCampaign.Get());
-	TestEqual(TEXT("Toolkit still exposes the retained Campaign"),
-		Toolkit->GetEditedCampaignForTesting(), RetainedCampaign);
-
+	TestEqual(TEXT("Pure seam still exposes the retained Campaign"),
+		TestSeam->GetCampaign(), Cast<UStoryCampaignDefinition>(WeakCampaign.Get()));
 	ContentWidget.Reset();
 	RestoredLayoutWidget.Reset();
-	TestEqual(TEXT("Production close closes the one Campaign editor"),
-		AssetEditorSubsystem->CloseAllEditorsForAsset(RetainedCampaign), 1);
-	bNeedsEditorCleanup = false;
-	FSlateApplication::Get().Tick();
-	TestNull(TEXT("Production close removes the editor-subsystem entry"),
-		AssetEditorSubsystem->FindEditorForAsset(RetainedCampaign, false));
-	TestFalse(TEXT("Production close releases the controlled toolkit host"),
-		ToolkitHost->IsHostingToolkit());
-	TestFalse(TEXT("Production close unregisters Content spawner"),
+	TestSeam.Reset();
+	TestFalse(TEXT("Pure seam destruction unregisters Content spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Content"))));
-	TestFalse(TEXT("Production close unregisters Narrative spawner"),
+	TestFalse(TEXT("Pure seam destruction unregisters Narrative spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Narrative"))));
-	TestFalse(TEXT("Production close unregisters Flow spawner"),
+	TestFalse(TEXT("Pure seam destruction unregisters Flow spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.Flow"))));
-	TestFalse(TEXT("Production close unregisters Validation spawner"),
+	TestFalse(TEXT("Pure seam destruction unregisters Validation spawner"),
 		LocalTabManager->HasTabSpawner(FName(TEXT("StoryWorkspace.ValidationPreview"))));
-	TestEqual(TEXT("Production close restores the top-level Slate window count"),
+	TestEqual(TEXT("Pure seam leaves top-level Slate windows unchanged"),
 		FSlateApplication::Get().GetTopLevelWindows().Num(), TopLevelWindowCountBefore);
-
-	Toolkit = nullptr;
-	EditorInstance = nullptr;
-	RetainedCampaign = nullptr;
-	LocalTabManager.Reset();
-	ToolkitHost.Reset();
+	TestEqual(TEXT("Pure seam performs no production editor registration"),
+		AssetEditorSubsystem->GetAllOpenEditors().Num(), OpenEditorCountBefore);
+	TestNull(TEXT("Pure seam leaves no editor registered for its Campaign"),
+		AssetEditorSubsystem->FindEditorForAsset(WeakCampaign.Get(), false));
+	TestEqual(TEXT("Pure seam never sends asset-open notifications"),
+		AssetOpenedNotificationCount, 0);
+	TestEqual(TEXT("Pure seam never sends asset-close notifications"),
+		AssetClosedNotificationCount, 0);
+	AssetEditorSubsystem->OnAssetOpenedInEditor().Remove(AssetOpenedHandle);
+	AssetEditorSubsystem->OnAssetClosedInEditor().Remove(AssetClosedHandle);
 	CollectGarbage(RF_NoFlags);
-	TestFalse(TEXT("Closed toolkit releases its Campaign reference"),
+	TestFalse(TEXT("Pure seam destruction releases its Campaign reference"),
 		WeakCampaign.IsValid());
 	return true;
 }

@@ -264,12 +264,7 @@ TSharedRef<SDockTab> FStoryWorkspaceEditor::SpawnValidationPreviewTab(
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
-UStoryContentCatalog* FStoryWorkspaceEditor::GetContentCatalogForTesting() const
-{
-	return Campaign != nullptr ? Campaign->ContentCatalog.Get() : nullptr;
-}
-
-TSharedPtr<SWidget> FStoryWorkspaceEditor::RestoreDefaultLayoutForTesting(
+TSharedPtr<SWidget> FStoryWorkspaceEditor::RestoreDefaultLayoutForPureTestSeam(
 	const TSharedRef<FTabManager>& InTabManager)
 {
 	return InTabManager->RestoreFrom(
