@@ -23,6 +23,7 @@ private:
 
 	TSharedPtr<IAssetTypeActions> StoryCampaignAssetActions;
 	IConsoleCommand* StoryWorkspaceDemoCommand = nullptr;
+	IConsoleCommand* StoryWorkspacePreviewMapCommand = nullptr;
 	FDelegateHandle DeferredCommandNormalizationHandle;
 	bool bRequestExitAfterStoryWorkspaceCommand = false;
 };

@@ -6,6 +6,7 @@
 #include "IAssetTools.h"
 #include "Modules/ModuleManager.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
+#include "StoryWorkspace/StoryPreviewMapBootstrap.h"
 #include "StoryWorkspace/StoryWorkspaceBootstrap.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
@@ -76,6 +77,38 @@ void FDispatchEditorModule::StartupModule()
 		StoryWorkspaceDemoCommand,
 		FStoryWorkspaceBootstrap::DemoCommandName(),
 		ConsoleRegistry);
+	const FStoryWorkspaceConsoleCommandRegistryAccess PreviewMapConsoleRegistry = {
+		[](const TCHAR* Name) { return IConsoleManager::Get().FindConsoleObject(Name); },
+		[](const IConsoleObject* Object)
+		{
+			return Object != nullptr
+				&& FCString::Strcmp(Object->GetHelp(), FStoryPreviewMapBootstrap::PreviewMapCommandHelp()) == 0;
+		},
+		[this](const TCHAR* Name)
+		{
+			return IConsoleManager::Get().RegisterConsoleCommand(
+				Name,
+				FStoryPreviewMapBootstrap::PreviewMapCommandHelp(),
+				FConsoleCommandDelegate::CreateLambda([this]()
+				{
+					FStoryPreviewMapBootstrap::ExecuteConsoleCommandNoArgs();
+					if (bRequestExitAfterStoryWorkspaceCommand)
+					{
+						FPlatformMisc::RequestExit(false);
+					}
+				}));
+		},
+		[](IConsoleObject* Object)
+		{
+			if (Object != nullptr)
+			{
+				IConsoleManager::Get().UnregisterConsoleObject(Object);
+			}
+		}};
+	FStoryWorkspaceConsoleCommandRegistration::Reconcile(
+		StoryWorkspacePreviewMapCommand,
+		FStoryPreviewMapBootstrap::PreviewMapCommandName(),
+		PreviewMapConsoleRegistry);
 	DeferredCommandNormalizationHandle = FCoreDelegates::OnFEngineLoopInitComplete.AddRaw(
 		this, &FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommand);
 }
@@ -117,14 +150,35 @@ void FDispatchEditorModule::ShutdownModule()
 					IConsoleManager::Get().UnregisterConsoleObject(Object);
 				}
 			}});
+	FStoryWorkspaceConsoleCommandRegistration::ReleaseIfOwned(
+		StoryWorkspacePreviewMapCommand,
+		FStoryPreviewMapBootstrap::PreviewMapCommandName(),
+		{
+			[](const TCHAR* Name) { return IConsoleManager::Get().FindConsoleObject(Name); },
+			[](const IConsoleObject* Object)
+			{
+				return Object != nullptr
+					&& FCString::Strcmp(Object->GetHelp(), FStoryPreviewMapBootstrap::PreviewMapCommandHelp()) == 0;
+			},
+			{},
+			[](IConsoleObject* Object)
+			{
+				if (Object != nullptr)
+				{
+					IConsoleManager::Get().UnregisterConsoleObject(Object);
+				}
+			}});
 }
 
 void FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommand()
 {
 	if (GEngine != nullptr)
 	{
-		bRequestExitAfterStoryWorkspaceCommand =
+		const bool bNormalizedDemoCommand =
 			FStoryWorkspaceBootstrap::NormalizeDeferredCommands(GEngine->DeferredCommands);
+		const bool bNormalizedPreviewMapCommand =
+			FStoryPreviewMapBootstrap::NormalizeDeferredCommands(GEngine->DeferredCommands);
+		bRequestExitAfterStoryWorkspaceCommand = bNormalizedDemoCommand || bNormalizedPreviewMapCommand;
 	}
 }
 
