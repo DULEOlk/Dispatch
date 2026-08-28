@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "DispatchEditorModule.h"
 #include "Editor.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -175,6 +176,20 @@ bool FStoryPreviewMapBootstrapRefusalAndRollbackTest::RunTest(const FString& Par
 	TestFalse(TEXT("Save failure leaves no exact map file"), FPaths::FileExists(SaveFailureFilename));
 	TestFalse(TEXT("Save failure leaves no exact registry entry"),
 		FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(FSoftObjectPath(SaveFailurePath)).IsValid());
+	TestNull(TEXT("Save failure leaves no exact in-memory object"),
+		StaticFindObject(UObject::StaticClass(), nullptr, *SaveFailurePath));
+	TestNull(TEXT("Save failure leaves no exact in-memory package"),
+		FindPackage(nullptr, *FPackageName::ObjectPathToPackageName(SaveFailurePath)));
+	Error = FText::GetEmpty();
+	UWorld* const SaveFailureRetry = FStoryPreviewMapBootstrap::EnsurePreviewMapAtPath(SaveFailurePath, Error);
+	TestNotNull(TEXT("Save failure permits an immediate retry at the same object path"), SaveFailureRetry);
+	TestTrue(TEXT("Immediate retry has no stale rollback error"), Error.IsEmpty());
+	TestEqual(TEXT("Immediate retry owns the exact object path"),
+		SaveFailureRetry != nullptr ? SaveFailureRetry->GetPathName() : FString(),
+		SaveFailurePath);
+	CleanupFixtureWorld(SaveFailureRetry, true);
+	TestFalse(TEXT("Immediate retry cleanup removes the exact map file"),
+		FPaths::FileExists(SaveFailureFilename));
 
 	const FString DeleteFailurePath = MakeFixtureObjectPath(TEXT("DeleteFailure"));
 	UWorld* SavedWorld = nullptr;
@@ -277,6 +292,33 @@ bool FStoryPreviewMapDeferredCommandNormalizationTest::RunTest(const FString& Pa
 		Commands.Contains(FStoryPreviewMapBootstrap::PreviewMapCommandName()));
 	TestTrue(TEXT("Normalized list retains the exact Demo command"),
 		Commands.Contains(FStoryWorkspaceBootstrap::DemoCommandName()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryPreviewMapDeferredCommandExitOwnershipTest,
+	"Dispatch.Editor.StoryWorkspace.PreviewMap.DeferredCommandExitOwnership",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryPreviewMapDeferredCommandExitOwnershipTest::RunTest(const FString& Parameters)
+{
+	TArray<FString> PreviewOwnedCommands = {
+		TEXT("StoryWorkspace.CreateDemoAssets"),
+		TEXT("StoryWorkspace.CreatePreviewMap;Quit")};
+	const FStoryWorkspaceDeferredCommandExitRequests PreviewOwned =
+		FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommands(PreviewOwnedCommands);
+	TestFalse(TEXT("Plain earlier Demo command does not own Preview command exit"),
+		PreviewOwned.bDemoCommand);
+	TestTrue(TEXT("Preview command owns its normalized exit"), PreviewOwned.bPreviewMapCommand);
+
+	TArray<FString> DemoOwnedCommands = {
+		TEXT("StoryWorkspace.CreatePreviewMap"),
+		TEXT("StoryWorkspace.CreateDemoAssets;Quit")};
+	const FStoryWorkspaceDeferredCommandExitRequests DemoOwned =
+		FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommands(DemoOwnedCommands);
+	TestFalse(TEXT("Plain earlier Preview command does not own Demo command exit"),
+		DemoOwned.bPreviewMapCommand);
+	TestTrue(TEXT("Demo command owns its normalized exit"), DemoOwned.bDemoCommand);
 	return true;
 }
 

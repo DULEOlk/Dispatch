@@ -32,6 +32,15 @@ FStoryCampaignAssetActionRegistryAccess MakeRegistryAccess(IAssetTools& AssetToo
 }
 }
 
+FStoryWorkspaceDeferredCommandExitRequests FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommands(
+	TArray<FString>& InOutCommands)
+{
+	FStoryWorkspaceDeferredCommandExitRequests ExitRequests;
+	ExitRequests.bDemoCommand = FStoryWorkspaceBootstrap::NormalizeDeferredCommands(InOutCommands);
+	ExitRequests.bPreviewMapCommand = FStoryPreviewMapBootstrap::NormalizeDeferredCommands(InOutCommands);
+	return ExitRequests;
+}
+
 void FDispatchEditorModule::StartupModule()
 {
 	IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>(
@@ -60,7 +69,7 @@ void FDispatchEditorModule::StartupModule()
 				FConsoleCommandDelegate::CreateLambda([this]()
 				{
 					FStoryWorkspaceBootstrap::ExecuteConsoleCommandNoArgs();
-					if (bRequestExitAfterStoryWorkspaceCommand)
+					if (bRequestExitAfterStoryWorkspaceDemoCommand)
 					{
 						FPlatformMisc::RequestExit(false);
 					}
@@ -92,7 +101,7 @@ void FDispatchEditorModule::StartupModule()
 				FConsoleCommandDelegate::CreateLambda([this]()
 				{
 					FStoryPreviewMapBootstrap::ExecuteConsoleCommandNoArgs();
-					if (bRequestExitAfterStoryWorkspaceCommand)
+					if (bRequestExitAfterStoryWorkspacePreviewMapCommand)
 					{
 						FPlatformMisc::RequestExit(false);
 					}
@@ -174,11 +183,10 @@ void FDispatchEditorModule::NormalizeDeferredStoryWorkspaceCommand()
 {
 	if (GEngine != nullptr)
 	{
-		const bool bNormalizedDemoCommand =
-			FStoryWorkspaceBootstrap::NormalizeDeferredCommands(GEngine->DeferredCommands);
-		const bool bNormalizedPreviewMapCommand =
-			FStoryPreviewMapBootstrap::NormalizeDeferredCommands(GEngine->DeferredCommands);
-		bRequestExitAfterStoryWorkspaceCommand = bNormalizedDemoCommand || bNormalizedPreviewMapCommand;
+		const FStoryWorkspaceDeferredCommandExitRequests ExitRequests =
+			NormalizeDeferredStoryWorkspaceCommands(GEngine->DeferredCommands);
+		bRequestExitAfterStoryWorkspaceDemoCommand = ExitRequests.bDemoCommand;
+		bRequestExitAfterStoryWorkspacePreviewMapCommand = ExitRequests.bPreviewMapCommand;
 	}
 }
 

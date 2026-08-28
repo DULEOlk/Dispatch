@@ -115,8 +115,9 @@ bool RollBackCreatedWorld(
 
 	UPackage* const Package = World->GetPackage();
 	const FSoftObjectPath OriginalObjectPath(World);
+	const FString OriginalPackageName = Package != nullptr ? Package->GetName() : FString();
 	const FString Filename = Package != nullptr
-		? FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetMapPackageExtension())
+		? FPackageName::LongPackageNameToFilename(OriginalPackageName, FPackageName::GetMapPackageExtension())
 		: FString();
 	if (bWasSaved)
 	{
@@ -156,19 +157,33 @@ bool RollBackCreatedWorld(
 	if (Package != nullptr && Package != GetTransientPackage())
 	{
 		Package->SetDirtyFlag(false);
+		const ERenameFlags PackageRenameFlags =
+			REN_ForceNoResetLoaders | REN_DoNotDirty | REN_DontCreateRedirectors
+			| REN_NonTransactional | REN_SkipGeneratedClasses;
+		const FName DetachedPackageName = MakeUniqueObjectName(
+			nullptr,
+			UPackage::StaticClass(),
+			*FString::Printf(TEXT("%s_ROLLBACK"), *OriginalPackageName));
+		if (!Package->Rename(*DetachedPackageName.ToString(), nullptr, PackageRenameFlags))
+		{
+			OutError = FText::Format(
+				FText::FromString(TEXT("Could not detach exact preview map package {0} during rollback.")),
+				FText::FromString(OriginalPackageName));
+			return false;
+		}
 		Package->MarkAsGarbage();
 	}
 	if (bWasSaved && !Filename.IsEmpty())
 	{
 		FAssetRegistryModule::GetRegistry().ScanModifiedAssetFiles({Filename});
-		SettleAssetRegistry();
-		if (FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(OriginalObjectPath).IsValid())
-		{
-			OutError = FText::Format(
-				FText::FromString(TEXT("Asset Registry retained exact preview map {0} after rollback.")),
-				FText::FromString(OriginalObjectPath.ToString()));
-			return false;
-		}
+	}
+	SettleAssetRegistry();
+	if (FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(OriginalObjectPath).IsValid())
+	{
+		OutError = FText::Format(
+			FText::FromString(TEXT("Asset Registry retained exact preview map {0} after rollback.")),
+			FText::FromString(OriginalObjectPath.ToString()));
+		return false;
 	}
 	return true;
 }

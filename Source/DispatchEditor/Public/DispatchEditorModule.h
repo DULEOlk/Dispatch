@@ -5,11 +5,19 @@
 class IAssetTypeActions;
 struct IConsoleCommand;
 
+struct FStoryWorkspaceDeferredCommandExitRequests
+{
+	bool bDemoCommand = false;
+	bool bPreviewMapCommand = false;
+};
+
 class FDispatchEditorModule : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;
+	static FStoryWorkspaceDeferredCommandExitRequests NormalizeDeferredStoryWorkspaceCommands(
+		TArray<FString>& InOutCommands);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	TSharedPtr<IAssetTypeActions> GetStoryCampaignAssetActionsForTesting() const
@@ -25,5 +33,6 @@ private:
 	IConsoleCommand* StoryWorkspaceDemoCommand = nullptr;
 	IConsoleCommand* StoryWorkspacePreviewMapCommand = nullptr;
 	FDelegateHandle DeferredCommandNormalizationHandle;
-	bool bRequestExitAfterStoryWorkspaceCommand = false;
+	bool bRequestExitAfterStoryWorkspaceDemoCommand = false;
+	bool bRequestExitAfterStoryWorkspacePreviewMapCommand = false;
 };
