@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Settings/LevelEditorPlaySettings.h"
 #include "StoryWorkspace/StoryUIPreviewRequest.h"
+#include "UObject/StrongObjectPtr.h"
 
 class UPlayerNotebookWidget;
 
@@ -53,8 +55,11 @@ private:
 	void FailWithoutEndingPlaySession(const FText& Error);
 	void ClearOwnedRun(bool bPreserveFailure);
 	void SetState(EStoryUIPreviewState NewState);
+	bool OwnsQueuedPlaySessionRequest() const;
+	bool OwnsActivePlaySession() const;
 
 	TOptional<FStoryCluePreviewRequest> PendingRequest;
+	TStrongObjectPtr<ULevelEditorPlaySettings> OwnedPlaySettings;
 	TWeakObjectPtr<UPlayerNotebookWidget> ActiveNotebook;
 	FDelegateHandle PostPIEStartedHandle;
 	FDelegateHandle EndPIEHandle;

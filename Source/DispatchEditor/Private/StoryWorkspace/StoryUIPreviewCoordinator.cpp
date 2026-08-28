@@ -13,6 +13,7 @@
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
+#include "UObject/Package.h"
 #include "Widget/PlayerNotebookWidget.h"
 #include "Writing/DailyWritingSubsystem.h"
 #include "UnrealEdGlobals.h"
@@ -70,20 +71,6 @@ FPlayablePIEContext FindPlayablePIEContext()
 	return {};
 }
 
-bool IsExpectedPreviewSession(const FStoryCluePreviewRequest& Request)
-{
-	if (GUnrealEd == nullptr)
-	{
-		return false;
-	}
-
-	const TOptional<FPlayInEditorSessionInfo> SessionInfo = GUnrealEd->GetPlayInEditorSessionInfo();
-	return SessionInfo.IsSet()
-		&& SessionInfo->OriginalRequestParams.SessionDestination == EPlaySessionDestinationType::InProcess
-		&& SessionInfo->OriginalRequestParams.WorldType == EPlaySessionWorldType::PlayInEditor
-		&& SessionInfo->OriginalRequestParams.GlobalMapOverride == Request.PreviewMap.GetLongPackageName()
-		&& !SessionInfo->OriginalRequestParams.bAllowOnlineSubsystem;
-}
 }
 
 FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
@@ -92,11 +79,11 @@ FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 	bStopRequested = true;
 	if (bOwnsPreviewRun && GUnrealEd != nullptr)
 	{
-		if (GUnrealEd->IsPlayingSessionInEditor())
+		if (OwnsActivePlaySession())
 		{
 			GUnrealEd->RequestEndPlayMap();
 		}
-		else if (GUnrealEd->IsPlaySessionRequestQueued())
+		else if (!GUnrealEd->IsPlayingSessionInEditor() && OwnsQueuedPlaySessionRequest())
 		{
 			GUnrealEd->CancelRequestPlaySession();
 		}
@@ -105,6 +92,7 @@ FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 	ActiveNotebook.Reset();
 	PendingRequest.Reset();
 	bOwnsPreviewRun = false;
+	OwnedPlaySettings.Reset();
 }
 
 bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest& Request)
@@ -147,7 +135,22 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 	Params.WorldType = EPlaySessionWorldType::PlayInEditor;
 	Params.GlobalMapOverride = Request.PreviewMap.GetLongPackageName();
 	Params.bAllowOnlineSubsystem = false;
+	OwnedPlaySettings.Reset(NewObject<ULevelEditorPlaySettings>(GetTransientPackage()));
+	Params.EditorPlaySettings = OwnedPlaySettings.Get();
 	GUnrealEd->RequestPlaySession(Params);
+
+	const TOptional<FRequestPlaySessionParams> QueuedRequest = GUnrealEd->GetPlaySessionRequest();
+	if (!QueuedRequest.IsSet() || QueuedRequest->EditorPlaySettings == nullptr)
+	{
+		LastError = FText::FromString(
+			TEXT("Story UI preview could not establish a unique identity for its PIE request."));
+		bRunFailed = true;
+		ClearOwnedRun(true);
+		return false;
+	}
+	// RequestPlaySession duplicates the supplied settings object. That engine-owned duplicate
+	// is the identity copied into OriginalRequestParams when this exact request starts.
+	OwnedPlaySettings.Reset(QueuedRequest->EditorPlaySettings);
 	SetState(EStoryUIPreviewState::Starting);
 	return bOwnsPreviewRun && State == EStoryUIPreviewState::Starting;
 }
@@ -170,13 +173,12 @@ void FStoryUIPreviewCoordinator::StopPreview()
 		return;
 	}
 
-	if (GUnrealEd->IsPlayingSessionInEditor())
+	if (OwnsActivePlaySession())
 	{
 		GUnrealEd->RequestEndPlayMap();
 	}
-	else if (GUnrealEd->IsPlaySessionRequestQueued())
+	else if (!GUnrealEd->IsPlayingSessionInEditor() && OwnsQueuedPlaySessionRequest())
 	{
-		GUnrealEd->RequestEndPlayMap();
 		GUnrealEd->CancelRequestPlaySession();
 		if (bOwnsPreviewRun)
 		{
@@ -225,16 +227,16 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	{
 		return;
 	}
+	if (!OwnsActivePlaySession())
+	{
+		FailWithoutEndingPlaySession(FText::FromString(
+			TEXT("Story UI preview lost ownership before PIE started; the active play session was left untouched.")));
+		return;
+	}
 	if (bIsSimulating)
 	{
 		FailActivePreview(FText::FromString(
 			TEXT("Story UI preview started as Simulate In Editor instead of Play In Editor.")));
-		return;
-	}
-	if (!IsExpectedPreviewSession(PendingRequest.GetValue()))
-	{
-		FailWithoutEndingPlaySession(FText::FromString(
-			TEXT("Story UI preview lost ownership before PIE started; the active play session was left untouched.")));
 		return;
 	}
 
@@ -315,11 +317,16 @@ void FStoryUIPreviewCoordinator::HandleEndPIE(const bool bIsSimulating)
 	{
 		return;
 	}
+	if (!OwnsActivePlaySession())
+	{
+		FailWithoutEndingPlaySession(FText::FromString(
+			TEXT("Story UI preview lost ownership before an unrelated PIE session ended.")));
+		return;
+	}
 	if (State == EStoryUIPreviewState::Starting && !bStopRequested)
 	{
 		LastError = FText::FromString(TEXT("Story UI preview PIE ended before startup completed."));
 		bRunFailed = true;
-		SetState(EStoryUIPreviewState::Failed);
 	}
 	ClearOwnedRun(bRunFailed);
 }
@@ -330,6 +337,12 @@ void FStoryUIPreviewCoordinator::HandlePIECanceled()
 	{
 		return;
 	}
+	if (!OwnsQueuedPlaySessionRequest() && !OwnsActivePlaySession())
+	{
+		FailWithoutEndingPlaySession(FText::FromString(
+			TEXT("Story UI preview lost ownership before an unrelated PIE request was canceled.")));
+		return;
+	}
 	if (bStopRequested)
 	{
 		ClearOwnedRun(bRunFailed);
@@ -338,7 +351,6 @@ void FStoryUIPreviewCoordinator::HandlePIECanceled()
 
 	LastError = FText::FromString(TEXT("Story UI preview PIE startup was canceled before it could run."));
 	bRunFailed = true;
-	SetState(EStoryUIPreviewState::Failed);
 	ClearOwnedRun(true);
 }
 
@@ -353,7 +365,7 @@ void FStoryUIPreviewCoordinator::FailActivePreview(const FText& Error)
 	LastError = Error;
 	bRunFailed = true;
 	SetState(EStoryUIPreviewState::Failed);
-	if (bOwnsPreviewRun && GUnrealEd != nullptr)
+	if (bOwnsPreviewRun && GUnrealEd != nullptr && OwnsActivePlaySession())
 	{
 		GUnrealEd->RequestEndPlayMap();
 	}
@@ -363,7 +375,6 @@ void FStoryUIPreviewCoordinator::FailWithoutEndingPlaySession(const FText& Error
 {
 	LastError = Error;
 	bRunFailed = true;
-	SetState(EStoryUIPreviewState::Failed);
 	ClearOwnedRun(true);
 }
 
@@ -374,6 +385,7 @@ void FStoryUIPreviewCoordinator::ClearOwnedRun(const bool bPreserveFailure)
 	PendingRequest.Reset();
 	bOwnsPreviewRun = false;
 	UnbindPIEDelegates();
+	OwnedPlaySettings.Reset();
 	bRunFailed = false;
 	bStopRequested = false;
 	if (bKeepFailure)
@@ -395,4 +407,28 @@ void FStoryUIPreviewCoordinator::SetState(const EStoryUIPreviewState NewState)
 	}
 	State = NewState;
 	PreviewStateChanged.Broadcast(State);
+}
+
+bool FStoryUIPreviewCoordinator::OwnsQueuedPlaySessionRequest() const
+{
+	if (GUnrealEd == nullptr || !OwnedPlaySettings.IsValid())
+	{
+		return false;
+	}
+
+	const TOptional<FRequestPlaySessionParams> QueuedRequest = GUnrealEd->GetPlaySessionRequest();
+	return QueuedRequest.IsSet()
+		&& QueuedRequest->EditorPlaySettings == OwnedPlaySettings.Get();
+}
+
+bool FStoryUIPreviewCoordinator::OwnsActivePlaySession() const
+{
+	if (GUnrealEd == nullptr || !OwnedPlaySettings.IsValid())
+	{
+		return false;
+	}
+
+	const TOptional<FPlayInEditorSessionInfo> SessionInfo = GUnrealEd->GetPlayInEditorSessionInfo();
+	return SessionInfo.IsSet()
+		&& SessionInfo->OriginalRequestParams.EditorPlaySettings == OwnedPlaySettings.Get();
 }

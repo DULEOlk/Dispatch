@@ -11,6 +11,7 @@
 #include "PlayInEditorDataTypes.h"
 #include "Quest/ClueDefinition.h"
 #include "Quest/ClueSubsystem.h"
+#include "Settings/LevelEditorPlaySettings.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
@@ -87,6 +88,41 @@ UGameInstance* FindPIEGameInstance()
 	return nullptr;
 }
 
+TArray<UGameInstance*> FindAllPIEGameInstances()
+{
+	TArray<UGameInstance*> Result;
+	if (GEngine == nullptr)
+	{
+		return Result;
+	}
+
+	for (const FWorldContext& WorldContext : GEngine->GetWorldContexts())
+	{
+		UGameInstance* GameInstance = WorldContext.OwningGameInstance;
+		if (WorldContext.WorldType == EWorldType::PIE && GameInstance != nullptr
+			&& GameInstance->GetWorld() != nullptr)
+		{
+			Result.AddUnique(GameInstance);
+		}
+	}
+	return Result;
+}
+
+ULevelEditorPlaySettings* QueueSameValueExternalRequest(const FStoryCluePreviewRequest& Request)
+{
+	ULevelEditorPlaySettings* RequestSettings = NewObject<ULevelEditorPlaySettings>(GetTransientPackage());
+	FRequestPlaySessionParams Params;
+	Params.SessionDestination = EPlaySessionDestinationType::InProcess;
+	Params.WorldType = EPlaySessionWorldType::PlayInEditor;
+	Params.GlobalMapOverride = Request.PreviewMap.GetLongPackageName();
+	Params.bAllowOnlineSubsystem = false;
+	Params.EditorPlaySettings = RequestSettings;
+	GUnrealEd->RequestPlaySession(Params);
+
+	const TOptional<FRequestPlaySessionParams> QueuedRequest = GUnrealEd->GetPlaySessionRequest();
+	return QueuedRequest.IsSet() ? QueuedRequest->EditorPlaySettings : nullptr;
+}
+
 struct FPreviewTestContext
 {
 	UPackage* Package = nullptr;
@@ -97,6 +133,18 @@ struct FPreviewTestContext
 	UClueDefinition* ClueB = nullptr;
 	TUniquePtr<FStoryUIPreviewCoordinator> Coordinator;
 	TArray<EStoryUIPreviewState> ObservedStates;
+	UStoryContentCatalog* ExpectedCampaignCatalog = nullptr;
+	TArray<TSoftObjectPtr<UDayDefinition>> ExpectedCatalogDays;
+	TArray<TSoftObjectPtr<UClueDefinition>> ExpectedCatalogClues;
+	int32 ExpectedDayNumber = INDEX_NONE;
+	FString ExpectedDayTitle;
+	bool bExpectedAllowLegacyDayWithoutWriting = false;
+	TArray<FName> ExpectedWritingSectionIDs;
+	FName ExpectedClueAID;
+	FString ExpectedClueATitle;
+	FName ExpectedClueBID;
+	FString ExpectedClueBTitle;
+	TWeakObjectPtr<ULevelEditorPlaySettings> ExternalRequestIdentity;
 
 	FPreviewTestContext()
 	{
@@ -125,6 +173,21 @@ struct FPreviewTestContext
 		Catalog->Clues = {ClueA, ClueB};
 		Package->SetDirtyFlag(false);
 
+		ExpectedCampaignCatalog = Campaign->ContentCatalog;
+		ExpectedCatalogDays = Catalog->Days;
+		ExpectedCatalogClues = Catalog->Clues;
+		ExpectedDayNumber = Day->DayNumber;
+		ExpectedDayTitle = Day->DayTitle.ToString();
+		bExpectedAllowLegacyDayWithoutWriting = Day->bAllowLegacyDayWithoutWriting;
+		for (const FDailyWritingSection& Section : Day->DailyWriting.Sections)
+		{
+			ExpectedWritingSectionIDs.Add(Section.SectionID);
+		}
+		ExpectedClueAID = ClueA->ClueID;
+		ExpectedClueATitle = ClueA->Title.ToString();
+		ExpectedClueBID = ClueB->ClueID;
+		ExpectedClueBTitle = ClueB->Title.ToString();
+
 		Coordinator = MakeUnique<FStoryUIPreviewCoordinator>();
 		Coordinator->OnPreviewStateChanged().AddLambda([this](const EStoryUIPreviewState State)
 		{
@@ -150,6 +213,55 @@ struct FPreviewTestContext
 		return Request;
 	}
 };
+
+void TestSourceAssetsUnchanged(FAutomationTestBase* Test, const FPreviewTestContext& Context)
+{
+	Test->TestTrue(
+		TEXT("Campaign still references the original content catalog"),
+		Context.Campaign->ContentCatalog == Context.ExpectedCampaignCatalog);
+	Test->TestTrue(
+		TEXT("Catalog day references are unchanged"),
+		Context.Catalog->Days == Context.ExpectedCatalogDays);
+	Test->TestTrue(
+		TEXT("Catalog clue references are unchanged"),
+		Context.Catalog->Clues == Context.ExpectedCatalogClues);
+	Test->TestEqual(TEXT("Day number is unchanged"), Context.Day->DayNumber, Context.ExpectedDayNumber);
+	Test->TestEqual(TEXT("Day title is unchanged"), Context.Day->DayTitle.ToString(), Context.ExpectedDayTitle);
+	Test->TestEqual(
+		TEXT("Day legacy-writing flag is unchanged"),
+		Context.Day->bAllowLegacyDayWithoutWriting,
+		Context.bExpectedAllowLegacyDayWithoutWriting);
+	TArray<FName> ActualWritingSectionIDs;
+	for (const FDailyWritingSection& Section : Context.Day->DailyWriting.Sections)
+	{
+		ActualWritingSectionIDs.Add(Section.SectionID);
+	}
+	Test->TestTrue(
+		TEXT("Day writing section identities are unchanged"),
+		ActualWritingSectionIDs == Context.ExpectedWritingSectionIDs);
+	Test->TestEqual(TEXT("Clue A ID is unchanged"), Context.ClueA->ClueID, Context.ExpectedClueAID);
+	Test->TestEqual(TEXT("Clue A title is unchanged"), Context.ClueA->Title.ToString(), Context.ExpectedClueATitle);
+	Test->TestEqual(TEXT("Clue B ID is unchanged"), Context.ClueB->ClueID, Context.ExpectedClueBID);
+	Test->TestEqual(TEXT("Clue B title is unchanged"), Context.ClueB->Title.ToString(), Context.ExpectedClueBTitle);
+	Test->TestFalse(TEXT("Source asset package remains clean"), Context.Campaign->GetOutermost()->IsDirty());
+}
+
+void TestGameInstanceWasNotSeeded(FAutomationTestBase* Test, UGameInstance* GameInstance, const FString& Label)
+{
+	if (GameInstance == nullptr)
+	{
+		return;
+	}
+	if (UClueSubsystem* Clues = GameInstance->GetSubsystem<UClueSubsystem>())
+	{
+		Test->TestFalse(*FString::Printf(TEXT("%s has no preview clue A"), *Label), Clues->HasClue(TEXT("Clue.Preview.A")));
+		Test->TestFalse(*FString::Printf(TEXT("%s has no preview clue B"), *Label), Clues->HasClue(TEXT("Clue.Preview.B")));
+	}
+	if (UDailyWritingSubsystem* Writing = GameInstance->GetSubsystem<UDailyWritingSubsystem>())
+	{
+		Test->TestNotEqual(*FString::Printf(TEXT("%s did not begin the preview day"), *Label), Writing->GetCurrentDay(), 7);
+	}
+}
 
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 	FStartPreviewCommand,
@@ -266,9 +378,16 @@ bool FInspectPreviewCommand::Update()
 		Test->TestTrue(TEXT("Notebook belongs to the PIE world"), Notebook->GetWorld() != nullptr
 			&& Notebook->GetWorld()->WorldType == EWorldType::PIE);
 	}
+	for (UGameInstance* OtherGameInstance : FindAllPIEGameInstances())
+	{
+		if (OtherGameInstance != PIEGameInstance)
+		{
+			TestGameInstanceWasNotSeeded(Test, OtherGameInstance, TEXT("Other PIE GameInstance"));
+		}
+	}
 
 	Test->TestEqual(TEXT("Coordinator reaches Running"), Context->Coordinator->GetState(), EStoryUIPreviewState::Running);
-	Test->TestFalse(TEXT("Editor/request assets were not modified"), Context->Campaign->GetOutermost()->IsDirty());
+	TestSourceAssetsUnchanged(Test, *Context);
 	Test->TestTrue(TEXT("Starting was broadcast"), Context->ObservedStates.Contains(EStoryUIPreviewState::Starting));
 	Test->TestTrue(TEXT("Running was broadcast"), Context->ObservedStates.Contains(EStoryUIPreviewState::Running));
 	return true;
@@ -413,6 +532,184 @@ bool FWaitForFailedPreviewCleanupCommand::Update()
 	}
 	return false;
 }
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FStartSameValueReplacementCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FStartSameValueReplacementCommand::Update()
+{
+	if (GUnrealEd == nullptr || GUnrealEd->IsPlaySessionInProgress())
+	{
+		Test->AddError(TEXT("Ownership replacement test requires an idle editor play session."));
+		return true;
+	}
+
+	const FStoryCluePreviewRequest Request = Context->MakeValidRequest();
+	Test->TestTrue(TEXT("Owned preview request starts before replacement"), Context->Coordinator->StartCluePreview(Request));
+	Context->ExternalRequestIdentity = QueueSameValueExternalRequest(Request);
+	Test->TestTrue(TEXT("Same-value external replacement has a request identity"),
+		Context->ExternalRequestIdentity.IsValid());
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(
+	FWaitForReplacementOwnershipFailureCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test,
+	double, StartTime);
+
+bool FWaitForReplacementOwnershipFailureCommand::Update()
+{
+	const EStoryUIPreviewState State = Context->Coordinator->GetState();
+	if (State == EStoryUIPreviewState::Running)
+	{
+		Test->AddError(TEXT("Coordinator accepted a same-value external PIE session as its own."));
+		Context->Coordinator->StopPreview();
+		return true;
+	}
+	if (State == EStoryUIPreviewState::Failed)
+	{
+		Test->TestFalse(TEXT("Ownership failure releases coordinator ownership before Failed listeners run"),
+			Context->Coordinator->IsPreviewRunning());
+		Test->TestTrue(TEXT("Ownership failure is actionable"),
+			Context->Coordinator->GetLastError().ToString().Contains(TEXT("lost ownership")));
+		Test->TestNull(TEXT("Unrelated PIE receives no notebook"), Context->Coordinator->GetActiveNotebookForTesting());
+		Test->TestTrue(TEXT("Reentrant StopPreview does not end the unrelated active session"),
+			GUnrealEd != nullptr && GUnrealEd->IsPlayingSessionInEditor());
+
+		const TOptional<FPlayInEditorSessionInfo> SessionInfo = GUnrealEd->GetPlayInEditorSessionInfo();
+		Test->TestTrue(TEXT("Unrelated active session keeps its exact request identity"),
+			SessionInfo.IsSet()
+			&& SessionInfo->OriginalRequestParams.EditorPlaySettings == Context->ExternalRequestIdentity.Get());
+		for (UGameInstance* GameInstance : FindAllPIEGameInstances())
+		{
+			TestGameInstanceWasNotSeeded(Test, GameInstance, TEXT("Unrelated PIE GameInstance"));
+		}
+		TestSourceAssetsUnchanged(Test, *Context);
+		GUnrealEd->RequestEndPlayMap();
+		return true;
+	}
+	if (FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds)
+	{
+		Test->AddError(TEXT("Timed out waiting for same-value replacement ownership failure."));
+		if (GUnrealEd != nullptr && GUnrealEd->IsPlaySessionInProgress())
+		{
+			GUnrealEd->RequestEndPlayMap();
+		}
+		return true;
+	}
+	return false;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(
+	FWaitForReplacementSessionIdleCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test,
+	double, StartTime);
+
+bool FWaitForReplacementSessionIdleCommand::Update()
+{
+	if (GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress())
+	{
+		Test->TestEqual(TEXT("Unrelated EndPIE leaves the released coordinator Failed"),
+			Context->Coordinator->GetState(), EStoryUIPreviewState::Failed);
+		return true;
+	}
+	if (FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds)
+	{
+		Test->AddError(TEXT("Timed out ending the unrelated replacement PIE session."));
+		return true;
+	}
+	return false;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FQueueActiveReplacementAndStopCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FQueueActiveReplacementAndStopCommand::Update()
+{
+	Context->ExternalRequestIdentity = QueueSameValueExternalRequest(Context->MakeValidRequest());
+	Test->TestTrue(TEXT("External request queues while the owned preview is active"),
+		Context->ExternalRequestIdentity.IsValid());
+	Context->Coordinator->StopPreview();
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(
+	FWaitForActiveReplacementCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test,
+	double, StartTime);
+
+bool FWaitForActiveReplacementCommand::Update()
+{
+	if (GUnrealEd == nullptr)
+	{
+		Test->AddError(TEXT("Active replacement test requires GUnrealEd."));
+		return true;
+	}
+
+	const TOptional<FPlayInEditorSessionInfo> SessionInfo = GUnrealEd->GetPlayInEditorSessionInfo();
+	if (SessionInfo.IsSet()
+		&& SessionInfo->OriginalRequestParams.EditorPlaySettings == Context->ExternalRequestIdentity.Get())
+	{
+		for (UGameInstance* GameInstance : FindAllPIEGameInstances())
+		{
+			TestGameInstanceWasNotSeeded(Test, GameInstance, TEXT("Active external replacement GameInstance"));
+		}
+		GUnrealEd->RequestEndPlayMap();
+		return true;
+	}
+	if (!GUnrealEd->IsPlaySessionInProgress())
+	{
+		Test->AddError(TEXT("Ending the owned active PIE canceled the unrelated queued replacement."));
+		return true;
+	}
+	if (FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds)
+	{
+		Test->AddError(TEXT("Timed out waiting for the unrelated queued request to replace active PIE."));
+		GUnrealEd->RequestEndPlayMap();
+		return true;
+	}
+	return false;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FQueueActiveReplacementAndDestroyCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FQueueActiveReplacementAndDestroyCommand::Update()
+{
+	Context->ExternalRequestIdentity = QueueSameValueExternalRequest(Context->MakeValidRequest());
+	Test->TestTrue(TEXT("External request queues before active coordinator destruction"),
+		Context->ExternalRequestIdentity.IsValid());
+	Context->Coordinator.Reset();
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FWaitForEditorSessionIdleCommand,
+	FAutomationTestBase*, Test,
+	double, StartTime);
+
+bool FWaitForEditorSessionIdleCommand::Update()
+{
+	if (GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress())
+	{
+		return true;
+	}
+	if (FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds)
+	{
+		Test->AddError(TEXT("Timed out waiting for editor play-session cleanup."));
+		return true;
+	}
+	return false;
+}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -516,6 +813,37 @@ bool FStoryUIPreviewCoordinatorRefusalTest::RunTest(const FString& Parameters)
 			TEXT("Restarted queued preview stops without residue"),
 			GUnrealEd->IsPlaySessionInProgress());
 	}
+
+	{
+		FPreviewTestContext ReplacedFixture;
+		const FStoryCluePreviewRequest Request = ReplacedFixture.MakeValidRequest();
+		TestTrue(TEXT("Preview queues before Stop replacement regression"),
+			ReplacedFixture.Coordinator->StartCluePreview(Request));
+		ULevelEditorPlaySettings* ReplacementIdentity = QueueSameValueExternalRequest(Request);
+		TestNotNull(TEXT("External Stop replacement has an identity"), ReplacementIdentity);
+		ReplacedFixture.Coordinator->StopPreview();
+		const TOptional<FRequestPlaySessionParams> RemainingRequest = GUnrealEd->GetPlaySessionRequest();
+		TestTrue(TEXT("Stop leaves a same-value unrelated queued request untouched"),
+			RemainingRequest.IsSet() && RemainingRequest->EditorPlaySettings == ReplacementIdentity);
+		TestFalse(TEXT("Stop releases only coordinator ownership after queued replacement"),
+			ReplacedFixture.Coordinator->IsPreviewRunning());
+		GUnrealEd->CancelRequestPlaySession();
+	}
+
+	{
+		FPreviewTestContext ReplacedFixture;
+		const FStoryCluePreviewRequest Request = ReplacedFixture.MakeValidRequest();
+		TUniquePtr<FStoryUIPreviewCoordinator> DestroyedCoordinator = MakeUnique<FStoryUIPreviewCoordinator>();
+		TestTrue(TEXT("Preview queues before destructor replacement regression"),
+			DestroyedCoordinator->StartCluePreview(Request));
+		ULevelEditorPlaySettings* ReplacementIdentity = QueueSameValueExternalRequest(Request);
+		TestNotNull(TEXT("External destructor replacement has an identity"), ReplacementIdentity);
+		DestroyedCoordinator.Reset();
+		const TOptional<FRequestPlaySessionParams> RemainingRequest = GUnrealEd->GetPlaySessionRequest();
+		TestTrue(TEXT("Destructor leaves a same-value unrelated queued request untouched"),
+			RemainingRequest.IsSet() && RemainingRequest->EditorPlaySettings == ReplacementIdentity);
+		GUnrealEd->CancelRequestPlaySession();
+	}
 	return true;
 }
 
@@ -567,6 +895,55 @@ bool FStoryUIPreviewCoordinatorFailureCleanupTest::RunTest(const FString& Parame
 	ADD_LATENT_AUTOMATION_COMMAND(FInspectPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryUIPreviewCoordinatorOwnershipReplacementTest,
+	"Dispatch.Editor.StoryWorkspace.PreviewCoordinator.OwnershipReplacement",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryUIPreviewCoordinatorOwnershipReplacementTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
+	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+	Context->Coordinator->OnPreviewStateChanged().AddLambda(
+		[RawContext = &Context.Get()](const EStoryUIPreviewState State)
+		{
+			if (State == EStoryUIPreviewState::Failed)
+			{
+				RawContext->Coordinator->StopPreview();
+			}
+		});
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartSameValueReplacementCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForReplacementOwnershipFailureCommand(
+		Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForReplacementSessionIdleCommand(
+		Context, this, FPlatformTime::Seconds()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryUIPreviewCoordinatorActiveReplacementTest,
+	"Dispatch.Editor.StoryWorkspace.PreviewCoordinator.ActiveReplacement",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryUIPreviewCoordinatorActiveReplacementTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
+	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FQueueActiveReplacementAndStopCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForActiveReplacementCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FRestartPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FQueueActiveReplacementAndDestroyCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForActiveReplacementCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForEditorSessionIdleCommand(this, FPlatformTime::Seconds()));
 	return true;
 }
 
