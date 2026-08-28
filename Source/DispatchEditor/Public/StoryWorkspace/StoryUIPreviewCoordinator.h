@@ -1,0 +1,68 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "StoryWorkspace/StoryUIPreviewRequest.h"
+
+class UPlayerNotebookWidget;
+
+enum class EStoryUIPreviewState : uint8
+{
+	Stopped,
+	Starting,
+	Running,
+	Stopping,
+	Failed
+};
+
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnStoryUIPreviewStateChanged, EStoryUIPreviewState);
+
+/** Owns one isolated in-process PIE run used to preview formal Story UI content. */
+class DISPATCHEDITOR_API FStoryUIPreviewCoordinator final
+{
+public:
+	FStoryUIPreviewCoordinator() = default;
+	~FStoryUIPreviewCoordinator();
+
+	FStoryUIPreviewCoordinator(const FStoryUIPreviewCoordinator&) = delete;
+	FStoryUIPreviewCoordinator& operator=(const FStoryUIPreviewCoordinator&) = delete;
+
+	bool StartCluePreview(const FStoryCluePreviewRequest& Request);
+	void StopPreview();
+
+	bool IsPreviewRunning() const
+	{
+		return State == EStoryUIPreviewState::Starting
+			|| State == EStoryUIPreviewState::Running
+			|| State == EStoryUIPreviewState::Stopping;
+	}
+	EStoryUIPreviewState GetState() const { return State; }
+	const FText& GetLastError() const { return LastError; }
+	FOnStoryUIPreviewStateChanged& OnPreviewStateChanged() { return PreviewStateChanged; }
+
+	/** Narrow observation for editor automation; production code should use state and delegates. */
+	UPlayerNotebookWidget* GetActiveNotebookForTesting() const { return ActiveNotebook.Get(); }
+
+private:
+	void BindPIEDelegates();
+	void UnbindPIEDelegates();
+	void HandlePostPIEStarted(bool bIsSimulating);
+	void HandleEndPIE(bool bIsSimulating);
+	void HandlePIECanceled();
+	void FailBeforeStart(const FText& Error);
+	void FailActivePreview(const FText& Error);
+	void FailWithoutEndingPlaySession(const FText& Error);
+	void ClearOwnedRun(bool bPreserveFailure);
+	void SetState(EStoryUIPreviewState NewState);
+
+	TOptional<FStoryCluePreviewRequest> PendingRequest;
+	TWeakObjectPtr<UPlayerNotebookWidget> ActiveNotebook;
+	FDelegateHandle PostPIEStartedHandle;
+	FDelegateHandle EndPIEHandle;
+	FDelegateHandle CancelPIEHandle;
+	FOnStoryUIPreviewStateChanged PreviewStateChanged;
+	FText LastError;
+	EStoryUIPreviewState State = EStoryUIPreviewState::Stopped;
+	bool bOwnsPreviewRun = false;
+	bool bRunFailed = false;
+	bool bStopRequested = false;
+};
