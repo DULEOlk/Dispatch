@@ -169,12 +169,30 @@ bool FStoryUIPreviewRequestValidationTest::RunTest(const FString& Parameters)
 	MissingWidget.NotebookWidgetClass.Reset();
 	TestFalse(TEXT("Missing Widget class fails"), MissingWidget.Validate(Errors));
 	TestTrue(TEXT("Missing Widget error includes placeholder"), ContainsError(Errors, TEXT("<None>")));
+	TestTrue(TEXT("Missing Widget reports a required-value reason"), ContainsError(Errors, TEXT("is required")));
+
+	FStoryCluePreviewRequest UnloadableWidget = Request;
+	UnloadableWidget.NotebookWidgetClass = TSoftClassPtr<UPlayerNotebookWidget>(
+		FSoftObjectPath(TEXT("/Game/DoesNotExist.MissingNotebookWidget")));
+	TestFalse(TEXT("Unloadable Widget class fails"), UnloadableWidget.Validate(Errors));
+	TestTrue(TEXT("Unloadable Widget reports a load reason"), ContainsError(Errors, TEXT("could not be loaded")));
+	TestTrue(TEXT("Unloadable Widget error includes path"),
+		ContainsError(Errors, TEXT("/Game/DoesNotExist.MissingNotebookWidget")));
+
+	FStoryCluePreviewRequest NonClassWidget = Request;
+	NonClassWidget.NotebookWidgetClass = TSoftClassPtr<UPlayerNotebookWidget>(FSoftObjectPath(Fixture.ClueA));
+	TestFalse(TEXT("Non-class Widget reference fails"), NonClassWidget.Validate(Errors));
+	TestTrue(TEXT("Non-class Widget reports a class reason"), ContainsError(Errors, TEXT("does not resolve to a UClass")));
+	TestTrue(TEXT("Non-class Widget error includes path"),
+		ContainsError(Errors, FSoftObjectPath(Fixture.ClueA).ToString()));
 
 	FStoryCluePreviewRequest WrongWidget = Request;
 	WrongWidget.NotebookWidgetClass = TSoftClassPtr<UPlayerNotebookWidget>(FSoftObjectPath(UUserWidget::StaticClass()));
 	TestFalse(TEXT("Wrong Widget class fails"), WrongWidget.Validate(Errors));
 	TestTrue(TEXT("Wrong Widget error includes path"),
 		ContainsError(Errors, FSoftObjectPath(UUserWidget::StaticClass()).ToString()));
+	TestTrue(TEXT("Wrong Widget class explains the required notebook subclass"),
+		ContainsError(Errors, TEXT("does not derive from UPlayerNotebookWidget")));
 
 	FStoryCluePreviewRequest MissingMap = Request;
 	MissingMap.PreviewMap.Reset();

@@ -211,10 +211,15 @@ bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
 	}
 	else
 	{
-		UClass* WidgetClass = NotebookWidgetClass.LoadSynchronous();
-		if (WidgetClass == nullptr)
+		UObject* LoadedWidgetObject = WidgetPath.TryLoad();
+		if (LoadedWidgetObject == nullptr)
 		{
 			AddError(OutErrors, FString::Printf(TEXT("Notebook Widget class %s could not be loaded."),
+				*DescribePath(WidgetPath)));
+		}
+		else if (UClass* WidgetClass = Cast<UClass>(LoadedWidgetObject); WidgetClass == nullptr)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("Notebook Widget class %s does not resolve to a UClass."),
 				*DescribePath(WidgetPath)));
 		}
 		else if (!WidgetClass->IsChildOf(UPlayerNotebookWidget::StaticClass()))
