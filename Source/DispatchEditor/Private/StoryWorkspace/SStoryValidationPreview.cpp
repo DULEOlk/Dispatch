@@ -1,9 +1,17 @@
 #include "StoryWorkspace/SStoryValidationPreview.h"
 
+#include "Quest/ClueDefinition.h"
+#include "Quest/InferenceDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
+#include "Story/Rules/StoryRuleTypes.h"
 #include "StoryWorkspace/StoryContentCatalogEditorService.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SComboBox.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SSplitter.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
@@ -14,10 +22,6 @@
 
 namespace
 {
-const FText PreviewPrompt = LOCTEXT(
-	"PreviewPrompt",
-	"选择支持预览的内容后可启动");
-
 FText GetSeverityText(const EStoryContentValidationSeverity Severity)
 {
 	switch (Severity)
@@ -31,17 +35,72 @@ FText GetSeverityText(const EStoryContentValidationSeverity Severity)
 		return LOCTEXT("Info", "信息");
 	}
 }
+
+bool IsActivePreviewState(const EStoryUIPreviewState State)
+{
+	return State == EStoryUIPreviewState::Starting
+		|| State == EStoryUIPreviewState::Running
+		|| State == EStoryUIPreviewState::Stopping;
+}
+
+template <typename DefinitionType>
+void AddCatalogChoices(
+	const TArray<TSoftObjectPtr<DefinitionType>>& Definitions,
+	const TCHAR* DefinitionKind,
+	TArray<TSharedPtr<FSoftObjectPath>>& OutChoices,
+	TArray<FText>& OutErrors)
+{
+	TSet<FSoftObjectPath> SeenPaths;
+	for (int32 Index = 0; Index < Definitions.Num(); ++Index)
+	{
+		const FSoftObjectPath Path = Definitions[Index].ToSoftObjectPath();
+		if (Path.IsNull())
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(
+				TEXT("Catalog %s entry %d is null; register a valid formal asset or remove the entry."),
+				DefinitionKind,
+				Index)));
+			continue;
+		}
+		if (SeenPaths.Contains(Path))
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(
+				TEXT("Catalog %s entry %d duplicates %s; keep one authoritative registration."),
+				DefinitionKind,
+				Index,
+				*Path.ToString())));
+			continue;
+		}
+		if (Definitions[Index].LoadSynchronous() == nullptr)
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(
+				TEXT("Catalog %s entry %s could not be loaded; repair or remove the registration."),
+				DefinitionKind,
+				*Path.ToString())));
+			continue;
+		}
+
+		SeenPaths.Add(Path);
+		OutChoices.Add(MakeShared<FSoftObjectPath>(Path));
+	}
+}
 }
 
 void SStoryValidationPreview::Construct(const FArguments& InArgs)
 {
 	Campaign = InArgs._Campaign;
+	PreviewCoordinator = InArgs._PreviewCoordinator;
+	if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = PreviewCoordinator.Pin())
+	{
+		PreviewState = Coordinator->GetState();
+	}
+
 	ChildSlot
 	[
 		SNew(SSplitter)
 		.Orientation(Orient_Vertical)
 		+ SSplitter::Slot()
-		.Value(0.7f)
+		.Value(0.42f)
 		[
 			SNew(SBorder)
 			.Padding(6.0f)
@@ -65,11 +124,10 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 			]
 		]
 		+ SSplitter::Slot()
-		.Value(0.3f)
+		.Value(0.58f)
 		[
-			SAssignNew(PreviewArea, SBorder)
+			SNew(SBorder)
 			.Padding(8.0f)
-			.IsEnabled(false)
 			[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot()
@@ -79,29 +137,151 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
-				.Padding(0.0f, 6.0f)
+				.Padding(0.0f, 5.0f, 0.0f, 0.0f)
 				[
-					SNew(STextBlock).Text(PreviewPrompt)
+					SNew(STextBlock).Text(LOCTEXT("PreviewType", "预览类型：线索笔记"))
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("DayLabel", "Day"))
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SAssignNew(DayComboBox, SComboBox<FPathItem>)
+					.OptionsSource(&DayChoices)
+					.OnGenerateWidget(this, &SStoryValidationPreview::GenerateDayComboItem)
+					.OnSelectionChanged_Lambda(
+						[this](const FPathItem Item, ESelectInfo::Type)
+						{
+							SelectDayPath(Item.IsValid() ? *Item : FSoftObjectPath());
+						})
+					[
+						SNew(STextBlock).Text(this, &SStoryValidationPreview::GetSelectedDayText)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("ClueLabel", "Clues（至少选择两个）"))
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SNew(SBox)
+					.HeightOverride(120.0f)
+					[
+						SAssignNew(ClueListView, SListView<FPathItem>)
+						.ListItemsSource(&ClueChoices)
+						.OnGenerateRow(this, &SStoryValidationPreview::GenerateClueRow)
+						.SelectionMode(ESelectionMode::None)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("InferenceLabel", "匹配的 Catalog Inferences（只读）"))
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SNew(SBox)
+					.HeightOverride(72.0f)
+					[
+						SAssignNew(InferenceListView, SListView<FPathItem>)
+						.ListItemsSource(&MatchedInferences)
+						.OnGenerateRow(this, &SStoryValidationPreview::GenerateInferenceRow)
+						.SelectionMode(ESelectionMode::None)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("RequestValidationLabel", "预览请求验证"))
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SNew(SBox)
+					.HeightOverride(90.0f)
+					[
+						SAssignNew(PreviewErrorListView, SListView<FTextItem>)
+						.ListItemsSource(&PreviewValidationErrors)
+						.OnGenerateRow(this, &SStoryValidationPreview::GeneratePreviewErrorRow)
+						.SelectionMode(ESelectionMode::None)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 7.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock)
+					.Text(this, &SStoryValidationPreview::GetPreviewStatusText)
+					.AutoWrapText(true)
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(SButton)
+					.Text(this, &SStoryValidationPreview::GetPreviewButtonLabel)
+					.IsEnabled(this, &SStoryValidationPreview::CanUsePreviewButton)
+					.OnClicked(this, &SStoryValidationPreview::HandlePreviewButtonClicked)
 				]
 			]
 		]
 	];
 
 	RefreshValidation();
+	RefreshPreviewData();
 	PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(
 		SharedThis(this), &SStoryValidationPreview::HandleObjectPropertyChanged);
+	if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = PreviewCoordinator.Pin())
+	{
+		PreviewStateChangedHandle = Coordinator->OnPreviewStateChanged().AddSP(
+			SharedThis(this), &SStoryValidationPreview::HandlePreviewStateChanged);
+	}
 }
 
 SStoryValidationPreview::~SStoryValidationPreview()
 {
+	const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator =
+		PreviewCoordinator.Pin();
 	if (PropertyChangedHandle.IsValid())
 	{
 		FCoreUObjectDelegates::OnObjectPropertyChanged.Remove(PropertyChangedHandle);
 		PropertyChangedHandle.Reset();
 	}
+	if (PreviewStateChangedHandle.IsValid())
+	{
+		if (Coordinator.IsValid())
+		{
+			Coordinator->OnPreviewStateChanged().Remove(PreviewStateChangedHandle);
+		}
+		PreviewStateChangedHandle.Reset();
+	}
+	if (Coordinator.IsValid())
+	{
+		Coordinator->StopPreview();
+	}
+
 	ValidationListView.Reset();
-	PreviewArea.Reset();
+	DayComboBox.Reset();
+	ClueListView.Reset();
+	InferenceListView.Reset();
+	PreviewErrorListView.Reset();
 	ValidationMessages.Reset();
+	DayChoices.Reset();
+	ClueChoices.Reset();
+	InferenceChoices.Reset();
+	MatchedInferences.Reset();
+	PreviewValidationErrors.Reset();
+	SelectedCluePaths.Reset();
 }
 
 TSharedRef<ITableRow> SStoryValidationPreview::GenerateValidationRow(
@@ -137,6 +317,68 @@ TSharedRef<ITableRow> SStoryValidationPreview::GenerateValidationRow(
 		];
 }
 
+TSharedRef<ITableRow> SStoryValidationPreview::GenerateClueRow(
+	const FPathItem Item,
+	const TSharedRef<STableViewBase>& OwnerTable)
+{
+	return SNew(STableRow<FPathItem>, OwnerTable)
+		.Padding(2.0f)
+		[
+			SNew(SCheckBox)
+			.IsChecked_Lambda([this, Item]()
+			{
+				return Item.IsValid() && IsClueCheckedPath(*Item)
+					? ECheckBoxState::Checked
+					: ECheckBoxState::Unchecked;
+			})
+			.OnCheckStateChanged_Lambda([this, Item](const ECheckBoxState NewState)
+			{
+				if (Item.IsValid())
+				{
+					SetClueCheckedPath(*Item, NewState == ECheckBoxState::Checked);
+				}
+			})
+			[
+				SNew(STextBlock).Text(Item.IsValid()
+					? GetDefinitionLabel(*Item)
+					: FText::GetEmpty())
+			]
+		];
+}
+
+TSharedRef<ITableRow> SStoryValidationPreview::GenerateInferenceRow(
+	const FPathItem Item,
+	const TSharedRef<STableViewBase>& OwnerTable)
+{
+	return SNew(STableRow<FPathItem>, OwnerTable)
+		.Padding(2.0f)
+		[
+			SNew(STextBlock)
+			.Text(Item.IsValid() ? GetDefinitionLabel(*Item) : FText::GetEmpty())
+			.AutoWrapText(true)
+		];
+}
+
+TSharedRef<ITableRow> SStoryValidationPreview::GeneratePreviewErrorRow(
+	const FTextItem Item,
+	const TSharedRef<STableViewBase>& OwnerTable)
+{
+	return SNew(STableRow<FTextItem>, OwnerTable)
+		.Padding(2.0f)
+		[
+			SNew(STextBlock)
+			.Text(Item.IsValid() ? *Item : FText::GetEmpty())
+			.AutoWrapText(true)
+		];
+}
+
+TSharedRef<SWidget> SStoryValidationPreview::GenerateDayComboItem(const FPathItem Item) const
+{
+	return SNew(STextBlock).Text(Item.IsValid()
+		? GetDefinitionLabel(*Item)
+		: FText::GetEmpty());
+}
+
 void SStoryValidationPreview::RefreshValidation()
 {
 	ValidationMessages.Reset();
@@ -152,10 +394,150 @@ void SStoryValidationPreview::RefreshValidation()
 	}
 }
 
+void SStoryValidationPreview::RefreshPreviewData()
+{
+	DayChoices.Reset();
+	ClueChoices.Reset();
+	InferenceChoices.Reset();
+	MatchedInferences.Reset();
+	CatalogPreviewErrors.Reset();
+
+	const UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
+	const UStoryContentCatalog* Catalog =
+		ValidCampaign != nullptr ? ValidCampaign->ContentCatalog.Get() : nullptr;
+	if (Catalog == nullptr)
+	{
+		CatalogPreviewErrors.Add(FText::FromString(
+			TEXT("Campaign has no authoritative ContentCatalog; assign one before previewing.")));
+	}
+	else
+	{
+		AddCatalogChoices(Catalog->Days, TEXT("Day"), DayChoices, CatalogPreviewErrors);
+		AddCatalogChoices(Catalog->Clues, TEXT("Clue"), ClueChoices, CatalogPreviewErrors);
+		AddCatalogChoices(
+			Catalog->Inferences, TEXT("Inference"), InferenceChoices, CatalogPreviewErrors);
+	}
+
+	const bool bSelectedDayStillRegistered = DayChoices.ContainsByPredicate(
+		[this](const FPathItem& Item)
+		{
+			return Item.IsValid() && *Item == SelectedDayPath;
+		});
+	if (!bSelectedDayStillRegistered)
+	{
+		SelectedDayPath.Reset();
+	}
+
+	TSet<FSoftObjectPath> RegisteredCluePaths;
+	for (const FPathItem& Item : ClueChoices)
+	{
+		if (Item.IsValid())
+		{
+			RegisteredCluePaths.Add(*Item);
+		}
+	}
+	for (auto It = SelectedCluePaths.CreateIterator(); It; ++It)
+	{
+		if (!RegisteredCluePaths.Contains(*It))
+		{
+			It.RemoveCurrent();
+		}
+	}
+
+	if (DayComboBox.IsValid())
+	{
+		DayComboBox->RefreshOptions();
+		const FPathItem* SelectedItem = DayChoices.FindByPredicate(
+			[this](const FPathItem& Item)
+			{
+				return Item.IsValid() && *Item == SelectedDayPath;
+			});
+		DayComboBox->SetSelectedItem(SelectedItem != nullptr ? *SelectedItem : nullptr);
+	}
+
+	RebuildMatchedInferences();
+	RefreshRequestValidation();
+	RequestPreviewListRefreshes();
+}
+
+void SStoryValidationPreview::RefreshRequestValidation()
+{
+	PreviewValidationErrors.Reset();
+	TArray<FText> RequestErrors;
+	bCurrentRequestValid = BuildRequest().Validate(RequestErrors);
+	for (const FText& CatalogError : CatalogPreviewErrors)
+	{
+		PreviewValidationErrors.Add(MakeShared<FText>(CatalogError));
+	}
+	for (const FText& RequestError : RequestErrors)
+	{
+		PreviewValidationErrors.Add(MakeShared<FText>(RequestError));
+	}
+	if (PreviewErrorListView.IsValid())
+	{
+		PreviewErrorListView->RequestListRefresh();
+	}
+}
+
+void SStoryValidationPreview::RebuildMatchedInferences()
+{
+	MatchedInferences.Reset();
+	for (const FPathItem& Item : InferenceChoices)
+	{
+		if (!Item.IsValid())
+		{
+			continue;
+		}
+		const UInferenceDefinition* Inference =
+			Cast<UInferenceDefinition>(Item->TryLoad());
+		if (Inference == nullptr || Inference->RequiredClues.Num() < 2)
+		{
+			continue;
+		}
+
+		bool bAllRequiredCluesSelected = true;
+		for (const TSoftObjectPtr<UClueDefinition>& RequiredClue : Inference->RequiredClues)
+		{
+			const FSoftObjectPath RequiredPath = RequiredClue.ToSoftObjectPath();
+			if (RequiredPath.IsNull() || !SelectedCluePaths.Contains(RequiredPath))
+			{
+				bAllRequiredCluesSelected = false;
+				break;
+			}
+		}
+		if (bAllRequiredCluesSelected)
+		{
+			MatchedInferences.Add(Item);
+		}
+	}
+}
+
+void SStoryValidationPreview::RequestPreviewListRefreshes()
+{
+	if (ClueListView.IsValid())
+	{
+		ClueListView->RequestListRefresh();
+	}
+	if (InferenceListView.IsValid())
+	{
+		InferenceListView->RequestListRefresh();
+	}
+	if (PreviewErrorListView.IsValid())
+	{
+		PreviewErrorListView->RequestListRefresh();
+	}
+}
+
 void SStoryValidationPreview::HandleObjectPropertyChanged(
 	UObject* Object,
 	FPropertyChangedEvent& PropertyChangedEvent)
 {
+	if (Object == GetMutableDefault<UStoryWorkspaceEditorSettings>())
+	{
+		RefreshRequestValidation();
+		return;
+	}
+
 	const UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
 	if (Object == nullptr || ValidCampaign == nullptr)
 	{
@@ -168,26 +550,240 @@ void SStoryValidationPreview::HandleObjectPropertyChanged(
 		|| (Catalog != nullptr && Catalog->ContainsContent(Object)))
 	{
 		RefreshValidation();
+		RefreshPreviewData();
 	}
+}
+
+void SStoryValidationPreview::HandlePreviewStateChanged(
+	const EStoryUIPreviewState NewState)
+{
+	PreviewState = NewState;
+}
+
+bool SStoryValidationPreview::SelectDayPath(const FSoftObjectPath& DayPath)
+{
+	const bool bIsRegistered = DayChoices.ContainsByPredicate(
+		[&DayPath](const FPathItem& Item)
+		{
+			return Item.IsValid() && *Item == DayPath;
+		});
+	if (!bIsRegistered)
+	{
+		return false;
+	}
+
+	SelectedDayPath = DayPath;
+	RebuildMatchedInferences();
+	RefreshRequestValidation();
+	RequestPreviewListRefreshes();
+	return true;
+}
+
+bool SStoryValidationPreview::SetClueCheckedPath(
+	const FSoftObjectPath& CluePath,
+	const bool bChecked)
+{
+	const bool bIsRegistered = ClueChoices.ContainsByPredicate(
+		[&CluePath](const FPathItem& Item)
+		{
+			return Item.IsValid() && *Item == CluePath;
+		});
+	if (!bIsRegistered)
+	{
+		return false;
+	}
+
+	if (bChecked)
+	{
+		SelectedCluePaths.Add(CluePath);
+	}
+	else
+	{
+		SelectedCluePaths.Remove(CluePath);
+	}
+	RebuildMatchedInferences();
+	RefreshRequestValidation();
+	RequestPreviewListRefreshes();
+	return true;
+}
+
+bool SStoryValidationPreview::IsClueCheckedPath(const FSoftObjectPath& CluePath) const
+{
+	return SelectedCluePaths.Contains(CluePath);
+}
+
+FStoryCluePreviewRequest SStoryValidationPreview::BuildRequest() const
+{
+	FStoryCluePreviewRequest Request;
+	Request.Campaign = Campaign.Get();
+	Request.Day = TSoftObjectPtr<UDayDefinition>(SelectedDayPath);
+	for (const FPathItem& Item : ClueChoices)
+	{
+		if (Item.IsValid() && SelectedCluePaths.Contains(*Item))
+		{
+			Request.CollectedClues.Add(TSoftObjectPtr<UClueDefinition>(*Item));
+		}
+	}
+
+	const UStoryWorkspaceEditorSettings* Settings =
+		GetDefault<UStoryWorkspaceEditorSettings>();
+	Request.NotebookWidgetClass = Settings->NotebookWidgetClass;
+	Request.PreviewMap = Settings->PreviewMap;
+	return Request;
+}
+
+bool SStoryValidationPreview::CanStartPreview() const
+{
+	return PreviewCoordinator.IsValid()
+		&& (PreviewState == EStoryUIPreviewState::Stopped
+			|| PreviewState == EStoryUIPreviewState::Failed)
+		&& bCurrentRequestValid;
+}
+
+bool SStoryValidationPreview::CanUsePreviewButton() const
+{
+	return IsActivePreviewState(PreviewState)
+		? PreviewCoordinator.IsValid()
+		: CanStartPreview();
+}
+
+FReply SStoryValidationPreview::HandlePreviewButtonClicked()
+{
+	const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator =
+		PreviewCoordinator.Pin();
+	if (!Coordinator.IsValid())
+	{
+		return FReply::Handled();
+	}
+
+	if (IsActivePreviewState(PreviewState))
+	{
+		Coordinator->StopPreview();
+	}
+	else
+	{
+		RefreshRequestValidation();
+		if (bCurrentRequestValid)
+		{
+			Coordinator->StartCluePreview(BuildRequest());
+		}
+	}
+	return FReply::Handled();
+}
+
+FText SStoryValidationPreview::GetPreviewButtonLabel() const
+{
+	return IsActivePreviewState(PreviewState)
+		? LOCTEXT("StopPreview", "停止预览")
+		: LOCTEXT("StartPreview", "启动隔离预览");
+}
+
+FText SStoryValidationPreview::GetPreviewStatusText() const
+{
+	switch (PreviewState)
+	{
+	case EStoryUIPreviewState::Starting:
+		return LOCTEXT("PreviewStarting", "正在启动隔离预览");
+	case EStoryUIPreviewState::Running:
+		return LOCTEXT("PreviewRunning", "隔离预览运行中");
+	case EStoryUIPreviewState::Stopping:
+		return LOCTEXT("PreviewStopping", "正在停止预览");
+	case EStoryUIPreviewState::Failed:
+		if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator =
+			PreviewCoordinator.Pin())
+		{
+			return FText::Format(
+				LOCTEXT("PreviewFailedWithError", "预览失败：{0}"),
+				Coordinator->GetLastError());
+		}
+		return LOCTEXT("PreviewFailed", "预览失败");
+	case EStoryUIPreviewState::Stopped:
+	default:
+		return PreviewCoordinator.IsValid()
+			? LOCTEXT("PreviewStopped", "预览已停止")
+			: LOCTEXT("PreviewUnavailable", "预览协调器不可用");
+	}
+}
+
+FText SStoryValidationPreview::GetSelectedDayText() const
+{
+	return SelectedDayPath.IsNull()
+		? LOCTEXT("NoDaySelected", "请选择 Catalog Day")
+		: GetDefinitionLabel(SelectedDayPath);
+}
+
+FText SStoryValidationPreview::GetDefinitionLabel(const FSoftObjectPath& Path) const
+{
+	if (const UDayDefinition* Day = Cast<UDayDefinition>(Path.TryLoad()))
+	{
+		return FText::FromString(FString::Printf(
+			TEXT("Day %d — %s (%s)"),
+			Day->DayNumber,
+			*Day->DayTitle.ToString(),
+			*Path.ToString()));
+	}
+	if (const UClueDefinition* Clue = Cast<UClueDefinition>(Path.ResolveObject()))
+	{
+		return FText::FromString(FString::Printf(
+			TEXT("%s — %s (%s)"),
+			*Clue->ClueID.ToString(),
+			*Clue->Title.ToString(),
+			*Path.ToString()));
+	}
+	if (const UInferenceDefinition* Inference =
+		Cast<UInferenceDefinition>(Path.ResolveObject()))
+	{
+		return FText::FromString(FString::Printf(
+			TEXT("%s — %s (%s)"),
+			*Inference->InferenceID.ToString(),
+			*Inference->Title.ToString(),
+			*Path.ToString()));
+	}
+	return FText::FromString(Path.ToString());
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
-FText SStoryValidationPreview::GetPreviewPromptForTesting() const
+FSoftObjectPath SStoryValidationPreview::GetMatchedInferencePathForTesting(
+	const int32 Index) const
 {
-	return PreviewPrompt;
+	return MatchedInferences.IsValidIndex(Index) && MatchedInferences[Index].IsValid()
+		? *MatchedInferences[Index]
+		: FSoftObjectPath();
 }
 
-bool SStoryValidationPreview::IsPreviewEnabledForTesting() const
+bool SStoryValidationPreview::SelectDayForTesting(UDayDefinition* Day)
 {
-	return PreviewArea.IsValid() && PreviewArea->IsEnabled();
+	return SelectDayPath(FSoftObjectPath(Day));
 }
 
-void SStoryValidationPreview::SetPreviewEnabledForTesting(const bool bEnabled)
+bool SStoryValidationPreview::SetClueCheckedForTesting(
+	UClueDefinition* Clue,
+	const bool bChecked)
 {
-	if (PreviewArea.IsValid())
-	{
-		PreviewArea->SetEnabled(bEnabled);
-	}
+	return SetClueCheckedPath(FSoftObjectPath(Clue), bChecked);
+}
+
+bool SStoryValidationPreview::IsClueCheckedForTesting(
+	const UClueDefinition* Clue) const
+{
+	return IsClueCheckedPath(FSoftObjectPath(Clue));
+}
+
+bool SStoryValidationPreview::HasPreviewValidationErrorContainingForTesting(
+	const FString& Needle) const
+{
+	return PreviewValidationErrors.ContainsByPredicate(
+		[&Needle](const FTextItem& Error)
+		{
+			return Error.IsValid() && Error->ToString().Contains(Needle);
+		});
+}
+
+const void* SStoryValidationPreview::GetPreviewCoordinatorIdentityForTesting() const
+{
+	const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator =
+		PreviewCoordinator.Pin();
+	return Coordinator.Get();
 }
 #endif
 

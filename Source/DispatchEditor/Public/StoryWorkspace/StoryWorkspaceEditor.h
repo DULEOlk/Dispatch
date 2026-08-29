@@ -6,6 +6,7 @@
 
 class FTabManager;
 class FStoryWorkspaceEditorSurface;
+class FStoryUIPreviewCoordinator;
 class IToolkitHost;
 class SWidget;
 class UStoryCampaignDefinition;
@@ -41,6 +42,11 @@ public:
 	// never initializes an FAssetEditorToolkit or talks to UAssetEditorSubsystem.
 	static TSharedPtr<SWidget> RestoreDefaultLayoutForPureTestSeam(
 		const TSharedRef<FTabManager>& InTabManager);
+
+	// Uses the same owned-preview stop path as the real toolkit destructor,
+	// without initializing an FAssetEditorToolkit or entering PIE.
+	static void ShutdownPreviewCoordinatorForTesting(
+		TSharedPtr<FStoryUIPreviewCoordinator>& InOutCoordinator);
 #endif
 
 private:
@@ -49,5 +55,6 @@ private:
 		const TSharedPtr<IToolkitHost>& InToolkitHost);
 
 	TWeakPtr<FTabManager> RegisteredTabManager;
+	TSharedPtr<FStoryUIPreviewCoordinator> PreviewCoordinator;
 	TSharedPtr<FStoryWorkspaceEditorSurface> WorkspaceSurface;
 };

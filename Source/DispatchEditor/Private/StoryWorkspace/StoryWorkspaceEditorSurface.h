@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class FTabManager;
+class FStoryUIPreviewCoordinator;
 class FWorkspaceItem;
 class SDockTab;
 class SStoryContentLibrary;
@@ -21,7 +22,9 @@ class FSpawnTabArgs;
 class FStoryWorkspaceEditorSurface final
 {
 public:
-	explicit FStoryWorkspaceEditorSurface(UStoryCampaignDefinition* InCampaign);
+	explicit FStoryWorkspaceEditorSurface(
+		UStoryCampaignDefinition* InCampaign,
+		TSharedPtr<FStoryUIPreviewCoordinator> InPreviewCoordinator = nullptr);
 	~FStoryWorkspaceEditorSurface();
 
 	void RegisterTabSpawners(
@@ -31,6 +34,7 @@ public:
 
 	UStoryCampaignDefinition* GetCampaign() const;
 	TSharedPtr<SStoryContentLibrary> GetContentWidget() const;
+	TSharedPtr<SStoryValidationPreview> GetValidationWidget() const;
 	bool AreAllWorkspaceWidgetsConstructed() const;
 
 	void AddReferencedObjects(FReferenceCollector& Collector);
@@ -49,9 +53,10 @@ private:
 	void ReleaseWidgets();
 
 	TObjectPtr<UStoryCampaignDefinition> Campaign = nullptr;
+	TWeakPtr<FStoryUIPreviewCoordinator> PreviewCoordinator;
 	TWeakPtr<FTabManager> RegisteredTabManager;
 	TSharedPtr<SStoryContentLibrary> ContentWidget;
 	TSharedPtr<SStoryWorkspaceSummary> NarrativeWidget;
 	TSharedPtr<SStoryWorkspaceSummary> FlowWidget;
-	TSharedPtr<SStoryValidationPreview> ValidationWidget;
+	TWeakPtr<SStoryValidationPreview> ValidationWidget;
 };

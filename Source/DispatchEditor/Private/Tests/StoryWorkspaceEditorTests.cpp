@@ -12,17 +12,22 @@
 #include "Framework/Docking/TabManager.h"
 #include "IAssetTools.h"
 #include "Modules/ModuleManager.h"
+#include "Quest/ClueDefinition.h"
+#include "Quest/InferenceDefinition.h"
 #include "Quest/LetterDefinition.h"
 #include "StateTree.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
+#include "Story/Rules/StoryRuleTypes.h"
 #include "StoryWorkspace/SStoryContentLibrary.h"
 #include "StoryWorkspace/SStoryValidationPreview.h"
 #include "StoryWorkspace/SStoryWorkspaceSummary.h"
 #include "StoryWorkspace/StoryContentCatalogEditorService.h"
+#include "StoryWorkspace/StoryUIPreviewCoordinator.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSurface.h"
 #include "StoryWorkspace/StoryWorkspaceEditor.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/GarbageCollection.h"
 #include "UObject/StrongObjectPtr.h"
@@ -85,8 +90,12 @@ struct FFakeCampaignAssetActionRegistry
 class FStoryWorkspacePureTestSeam final : public FGCObject
 {
 public:
-	explicit FStoryWorkspacePureTestSeam(UStoryCampaignDefinition* InCampaign)
-		: Surface(MakeUnique<FStoryWorkspaceEditorSurface>(InCampaign))
+	explicit FStoryWorkspacePureTestSeam(
+		UStoryCampaignDefinition* InCampaign,
+		TSharedPtr<FStoryUIPreviewCoordinator> InPreviewCoordinator = nullptr)
+		: Surface(MakeUnique<FStoryWorkspaceEditorSurface>(
+			InCampaign,
+			MoveTemp(InPreviewCoordinator)))
 	{
 	}
 
@@ -124,6 +133,11 @@ public:
 		return Surface->GetContentWidget();
 	}
 
+	TSharedPtr<SStoryValidationPreview> GetValidationWidget() const
+	{
+		return Surface->GetValidationWidget();
+	}
+
 	UStoryCampaignDefinition* GetCampaign() const
 	{
 		return Surface->GetCampaign();
@@ -147,6 +161,78 @@ public:
 private:
 	TWeakPtr<FTabManager> TabManager;
 	TUniquePtr<FStoryWorkspaceEditorSurface> Surface;
+};
+
+void AddPreviewWritingSection(UDayDefinition* Day, const FName SectionID)
+{
+	FDailyWritingSection Section;
+	Section.SectionID = SectionID;
+	Section.Heading = FText::FromName(SectionID);
+	FDailyWritingOption Option;
+	Option.OptionID = FName(*FString::Printf(TEXT("%s.Default"), *SectionID.ToString()));
+	Option.Text = FText::FromString(TEXT("Default"));
+	Option.bDefaultOption = true;
+	Section.Options.Add(Option);
+	Day->DailyWriting.Sections.Add(Section);
+}
+
+void MakeValidPreviewDay(UDayDefinition* Day, const int32 DayNumber)
+{
+	Day->DayNumber = DayNumber;
+	Day->DayTitle = FText::FromString(TEXT("Preview Day"));
+	Day->bAllowLegacyDayWithoutWriting = false;
+	AddPreviewWritingSection(Day, TEXT("Event"));
+	AddPreviewWritingSection(Day, TEXT("People"));
+	AddPreviewWritingSection(Day, TEXT("Judgement"));
+}
+
+void MakeValidPreviewClue(UClueDefinition* Clue, const FName ClueID, const TCHAR* Title)
+{
+	Clue->ClueID = ClueID;
+	Clue->Title = FText::FromString(Title);
+}
+
+struct FValidationPreviewFixture
+{
+	TStrongObjectPtr<UStoryCampaignDefinition> Campaign =
+		TStrongObjectPtr<UStoryCampaignDefinition>(NewObject<UStoryCampaignDefinition>());
+	TStrongObjectPtr<UStoryContentCatalog> Catalog =
+		TStrongObjectPtr<UStoryContentCatalog>(NewObject<UStoryContentCatalog>());
+	TStrongObjectPtr<UDayDefinition> Day =
+		TStrongObjectPtr<UDayDefinition>(NewObject<UDayDefinition>());
+	TStrongObjectPtr<UDayDefinition> ForeignDay =
+		TStrongObjectPtr<UDayDefinition>(NewObject<UDayDefinition>());
+	TStrongObjectPtr<UClueDefinition> ClueA =
+		TStrongObjectPtr<UClueDefinition>(NewObject<UClueDefinition>());
+	TStrongObjectPtr<UClueDefinition> ClueB =
+		TStrongObjectPtr<UClueDefinition>(NewObject<UClueDefinition>());
+	TStrongObjectPtr<UClueDefinition> ClueD =
+		TStrongObjectPtr<UClueDefinition>(NewObject<UClueDefinition>());
+	TStrongObjectPtr<UClueDefinition> ForeignClue =
+		TStrongObjectPtr<UClueDefinition>(NewObject<UClueDefinition>());
+	TStrongObjectPtr<UInferenceDefinition> InferenceAB =
+		TStrongObjectPtr<UInferenceDefinition>(NewObject<UInferenceDefinition>());
+
+	FValidationPreviewFixture()
+	{
+		Campaign->ContentCatalog = Catalog.Get();
+		MakeValidPreviewDay(Day.Get(), 7);
+		MakeValidPreviewDay(ForeignDay.Get(), 8);
+		MakeValidPreviewClue(ClueA.Get(), TEXT("Clue.Preview.A"), TEXT("Preview A"));
+		MakeValidPreviewClue(ClueB.Get(), TEXT("Clue.Preview.B"), TEXT("Preview B"));
+		MakeValidPreviewClue(ClueD.Get(), TEXT("Clue.Preview.D"), TEXT("Preview D"));
+		MakeValidPreviewClue(
+			ForeignClue.Get(), TEXT("Clue.Preview.Foreign"), TEXT("Foreign"));
+		InferenceAB->InferenceID = TEXT("Inference.Preview.AB");
+		InferenceAB->Title = FText::FromString(TEXT("Preview A + B"));
+		InferenceAB->RequiredClues = {ClueA.Get(), ClueB.Get()};
+		Catalog->Days = {Day.Get()};
+		Catalog->Clues = {ClueA.Get(), ClueB.Get(), ClueD.Get()};
+		Catalog->Inferences = {InferenceAB.Get()};
+		Catalog->Days.Add(nullptr);
+		Catalog->Clues.Add(nullptr);
+		Catalog->Inferences.Add(nullptr);
+	}
 };
 }
 
@@ -290,8 +376,21 @@ bool FStoryWorkspacePureTestSeamTest::RunTest(const FString& Parameters)
 	TSharedRef<SDockTab> OwnerTab = SNew(SDockTab).TabRole(ETabRole::MajorTab);
 	TSharedRef<FTabManager> LocalTabManager =
 		FGlobalTabmanager::Get()->NewTabManager(OwnerTab);
+	const TSharedRef<FStoryUIPreviewCoordinator> PreviewCoordinator =
+		MakeShared<FStoryUIPreviewCoordinator>();
+	const TSharedRef<FStoryUIPreviewCoordinator> OtherPreviewCoordinator =
+		MakeShared<FStoryUIPreviewCoordinator>();
+	TestNotEqual(TEXT("Separate toolkit seams can own unique coordinators"),
+		&PreviewCoordinator.Get(), &OtherPreviewCoordinator.Get());
+	UStoryWorkspaceEditorSettings* MutableSettings =
+		GetMutableDefault<UStoryWorkspaceEditorSettings>();
+	const FSoftObjectPath OriginalPreviewMap = MutableSettings->PreviewMap;
+	const TSoftClassPtr<UPlayerNotebookWidget> OriginalNotebookClass =
+		MutableSettings->NotebookWidgetClass;
+	MutableSettings->PreviewMap.Reset();
+	MutableSettings->NotebookWidgetClass.Reset();
 	TSharedPtr<FStoryWorkspacePureTestSeam> TestSeam =
-		MakeShared<FStoryWorkspacePureTestSeam>(Campaign);
+		MakeShared<FStoryWorkspacePureTestSeam>(Campaign, PreviewCoordinator);
 	TestSeam->RegisterTabSpawners(LocalTabManager);
 	TestEqual(TEXT("Pure seam retains the exact edited Campaign"),
 		TestSeam->GetCampaign(), Campaign);
@@ -316,6 +415,43 @@ bool FStoryWorkspacePureTestSeamTest::RunTest(const FString& Parameters)
 		ContentWidget.IsValid());
 	TestEqual(TEXT("Content Library reads the exact assigned Catalog"),
 		ContentWidget->GetDisplayedItemCount(), 1);
+	TWeakPtr<SStoryValidationPreview> ValidationWidget =
+		TestSeam->GetValidationWidget();
+	TestTrue(TEXT("Validation tab creates the formal preview panel"),
+		ValidationWidget.IsValid());
+	TestEqual(TEXT("Surface passes the toolkit-owned coordinator by identity"),
+		ValidationWidget.Pin()->GetPreviewCoordinatorIdentityForTesting(),
+		static_cast<const void*>(&PreviewCoordinator.Get()));
+	const void* ValidationWidgetIdentity = ValidationWidget.Pin().Get();
+	TestTrue(TEXT("Production Validation tab binds the property-change delegate"),
+		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(
+			ValidationWidgetIdentity));
+	TestTrue(TEXT("Production Validation tab binds the coordinator delegate"),
+		PreviewCoordinator->OnPreviewStateChanged().IsBoundToObject(
+			ValidationWidgetIdentity));
+	TSharedPtr<SDockTab> ValidationTab = LocalTabManager->FindExistingLiveTab(
+		FStoryWorkspaceEditor::ValidationPreviewTabId);
+	TestTrue(TEXT("Production layout exposes the live Validation tab"),
+		ValidationTab.IsValid());
+	TestTrue(TEXT("Production Validation tab accepts a close request"),
+		ValidationTab.IsValid() && ValidationTab->RequestCloseTab());
+	ValidationTab.Reset();
+	TestFalse(TEXT("Closing the production Validation tab expires the surface weak widget"),
+		ValidationWidget.IsValid());
+	TestFalse(TEXT("Closing the production Validation tab releases the surface lookup"),
+		TestSeam->GetValidationWidget().IsValid());
+	TestFalse(TEXT("Closing the production Validation tab removes its property delegate"),
+		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(
+			ValidationWidgetIdentity));
+	TestFalse(TEXT("Closing the production Validation tab removes its coordinator delegate"),
+		PreviewCoordinator->OnPreviewStateChanged().IsBoundToObject(
+			ValidationWidgetIdentity));
+	TestEqual(TEXT("Closing the production Validation tab runs the stopped coordinator path"),
+		PreviewCoordinator->GetState(), EStoryUIPreviewState::Stopped);
+	TestFalse(TEXT("Closing the production Validation tab leaves no owned preview"),
+		PreviewCoordinator->IsPreviewRunning());
+	MutableSettings->PreviewMap = OriginalPreviewMap;
+	MutableSettings->NotebookWidgetClass = OriginalNotebookClass;
 
 	Campaign = nullptr;
 	CollectGarbage(RF_NoFlags);
@@ -416,36 +552,235 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 {
-	TStrongObjectPtr<UStoryCampaignDefinition> Campaign(NewObject<UStoryCampaignDefinition>());
-	TStrongObjectPtr<UStoryContentCatalog> Catalog(NewObject<UStoryContentCatalog>());
-	TSharedPtr<SStoryValidationPreview> Widget;
-	SAssignNew(Widget, SStoryValidationPreview).Campaign(Campaign.Get());
+	FValidationPreviewFixture Fixture;
+	UStoryWorkspaceEditorSettings* MutableSettings =
+		GetMutableDefault<UStoryWorkspaceEditorSettings>();
+	const FSoftObjectPath OriginalPreviewMap = MutableSettings->PreviewMap;
+	const TSoftClassPtr<UPlayerNotebookWidget> OriginalNotebookClass =
+		MutableSettings->NotebookWidgetClass;
+	const FSoftObjectPath DefaultPreviewMap =
+		UStoryWorkspaceEditorSettings::GetDefaultPreviewMapPath();
+	const FSoftObjectPath DefaultNotebookClassPath =
+		UStoryWorkspaceEditorSettings::GetDefaultNotebookWidgetClassPath();
+	TestEqual(TEXT("Preview map has the formal project default"),
+		DefaultPreviewMap,
+		FSoftObjectPath(TEXT(
+			"/Game/Developers/StoryPreview/L_StoryUIPreview.L_StoryUIPreview")));
+	TestEqual(TEXT("Notebook Widget has the real blueprint default"),
+		DefaultNotebookClassPath,
+		FSoftObjectPath(TEXT(
+			"/Game/BluePrints/Widget/Menu/WBP_PlayerNotebook.WBP_PlayerNotebook_C")));
+	MutableSettings->PreviewMap = DefaultPreviewMap;
+	MutableSettings->NotebookWidgetClass =
+		TSoftClassPtr<UPlayerNotebookWidget>(DefaultNotebookClassPath);
 
-	TestEqual(TEXT("Missing Catalog and flow produce two current validation messages"),
-		Widget->GetValidationMessageCountForTesting(), 2);
-	TestEqual(TEXT("Preview shell uses the exact deferred prompt"),
-		Widget->GetPreviewPromptForTesting().ToString(),
-		FString(TEXT("选择支持预览的内容后可启动")));
-	TestFalse(TEXT("Preview is intentionally disabled"), Widget->IsPreviewEnabledForTesting());
-	Widget->SetPreviewEnabledForTesting(true);
-	TestTrue(TEXT("Preview query reads the live Slate enabled state"),
-		Widget->IsPreviewEnabledForTesting());
-	Widget->SetPreviewEnabledForTesting(false);
-	TestFalse(TEXT("Preview can be returned to its deferred disabled state"),
-		Widget->IsPreviewEnabledForTesting());
+	const TSharedRef<FStoryUIPreviewCoordinator> Coordinator =
+		MakeShared<FStoryUIPreviewCoordinator>();
+	TSharedPtr<SStoryValidationPreview> Widget;
+	SAssignNew(Widget, SStoryValidationPreview)
+		.Campaign(Fixture.Campaign.Get())
+		.PreviewCoordinator(Coordinator);
+
+	TestEqual(TEXT("Day choices come only from Catalog Days"),
+		Widget->GetDayChoiceCountForTesting(), 1);
+	TestEqual(TEXT("Clue choices come only from Catalog Clues"),
+		Widget->GetClueChoiceCountForTesting(), 3);
+	TestFalse(TEXT("A Day outside the Catalog cannot be selected"),
+		Widget->SelectDayForTesting(Fixture.ForeignDay.Get()));
+	TestFalse(TEXT("A Clue outside the Catalog cannot be checked"),
+		Widget->SetClueCheckedForTesting(Fixture.ForeignClue.Get(), true));
+	TestFalse(TEXT("No Day and no Clues cannot start"),
+		Widget->CanStartPreviewForTesting());
+	TestTrue(TEXT("Null Catalog Day entries produce an actionable error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Catalog Day entry")));
+	TestTrue(TEXT("Null Catalog Clue entries produce an actionable error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Catalog Clue entry")));
+	TestTrue(TEXT("Null Catalog Inference entries produce an actionable error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Catalog Inference entry")));
+	TestTrue(TEXT("Incomplete selection reports the missing Day"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Day <None> is required")));
+	TestTrue(TEXT("Incomplete selection reports the minimum Clue count"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("at least two clues")));
+	MutableSettings->PreviewMap.Reset();
+	MutableSettings->NotebookWidgetClass.Reset();
+	FPropertyChangedEvent InvalidIncompleteSettingsChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		MutableSettings, InvalidIncompleteSettingsChange);
+	TestTrue(TEXT("Incomplete selection still exposes the authoritative Widget error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Notebook Widget class <None> is required")));
+	TestTrue(TEXT("Incomplete selection still exposes the authoritative map error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Preview map <None> is required")));
+	MutableSettings->PreviewMap = DefaultPreviewMap;
+	MutableSettings->NotebookWidgetClass =
+		TSoftClassPtr<UPlayerNotebookWidget>(DefaultNotebookClassPath);
+	FPropertyChangedEvent RestoredIncompleteSettingsChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		MutableSettings, RestoredIncompleteSettingsChange);
+	Fixture.Catalog->Days.Remove(nullptr);
+	Fixture.Catalog->Clues.Remove(nullptr);
+	FPropertyChangedEvent RepairedCatalogChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		Fixture.Catalog.Get(), RepairedCatalogChange);
+	UStoryContentCatalog* const OriginalCampaignCatalog =
+		Fixture.Campaign->ContentCatalog;
+	const TArray<TSoftObjectPtr<UDayDefinition>> OriginalCatalogDays =
+		Fixture.Catalog->Days;
+	const TArray<TSoftObjectPtr<UClueDefinition>> OriginalCatalogClues =
+		Fixture.Catalog->Clues;
+	const TArray<TSoftObjectPtr<UInferenceDefinition>> OriginalCatalogInferences =
+		Fixture.Catalog->Inferences;
+	Fixture.Campaign->GetOutermost()->SetDirtyFlag(false);
+
+	TestTrue(TEXT("The one registered Day can be selected"),
+		Widget->SelectDayForTesting(Fixture.Day.Get()));
+	TestTrue(TEXT("The first registered Clue can be checked"),
+		Widget->SetClueCheckedForTesting(Fixture.ClueA.Get(), true));
+	TestFalse(TEXT("Fewer than two Clues disables Start"),
+		Widget->CanStartPreviewForTesting());
+	TestTrue(TEXT("The second registered Clue can be checked"),
+		Widget->SetClueCheckedForTesting(Fixture.ClueB.Get(), true));
+	MutableSettings->PreviewMap.Reset();
+	MutableSettings->NotebookWidgetClass.Reset();
+	FPropertyChangedEvent InvalidSettingsChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		MutableSettings, InvalidSettingsChange);
+	TestTrue(TEXT("Complete selection exposes the missing Widget error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Notebook Widget class <None> is required")));
+	TestTrue(TEXT("Complete selection exposes the missing map error"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Preview map <None> is required")));
+	MutableSettings->PreviewMap = DefaultPreviewMap;
+	MutableSettings->NotebookWidgetClass =
+		TSoftClassPtr<UPlayerNotebookWidget>(DefaultNotebookClassPath);
+	FPropertyChangedEvent RestoredSettingsChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		MutableSettings, RestoredSettingsChange);
+	TestTrue(TEXT("An unused invalid Catalog entry remains visible"),
+		Widget->HasPreviewValidationErrorContainingForTesting(
+			TEXT("Catalog Inference entry")));
+	TestTrue(TEXT("A complete valid Catalog request enables Start"),
+		Widget->CanStartPreviewForTesting());
+	TestEqual(TEXT("The selected pair exposes the matching Catalog Inference"),
+		Widget->GetMatchedInferenceCountForTesting(), 1);
+	TestEqual(TEXT("The matching Inference is the registered formal asset"),
+		Widget->GetMatchedInferencePathForTesting(0),
+		FSoftObjectPath(Fixture.InferenceAB.Get()));
+
+	const FStoryCluePreviewRequest Request = Widget->BuildRequestForTesting();
+	TArray<FText> RequestErrors;
+	TestTrue(TEXT("The panel builds a complete authoritative request"),
+		Request.Validate(RequestErrors));
+	TestEqual(TEXT("Request retains the selected Catalog Day"),
+		Request.Day.ToSoftObjectPath(), FSoftObjectPath(Fixture.Day.Get()));
+	TestEqual(TEXT("Request retains exactly two distinct checked Clues"),
+		Request.CollectedClues.Num(), 2);
+	TestEqual(TEXT("Stopped panel uses the exact Start label"),
+		Widget->GetPreviewButtonLabelForTesting().ToString(),
+		FString(TEXT("启动隔离预览")));
+
+	Widget->HandlePreviewStateChangedForTesting(EStoryUIPreviewState::Starting);
+	TestTrue(TEXT("Starting status is rendered"),
+		Widget->GetPreviewStatusTextForTesting().ToString().Contains(TEXT("启动")));
+	TestEqual(TEXT("Starting panel offers Stop"),
+		Widget->GetPreviewButtonLabelForTesting().ToString(),
+		FString(TEXT("停止预览")));
+	Widget->HandlePreviewStateChangedForTesting(EStoryUIPreviewState::Running);
+	TestTrue(TEXT("Running status is rendered"),
+		Widget->GetPreviewStatusTextForTesting().ToString().Contains(TEXT("运行")));
+	Widget->HandlePreviewStateChangedForTesting(EStoryUIPreviewState::Stopping);
+	TestTrue(TEXT("Stopping status is rendered"),
+		Widget->GetPreviewStatusTextForTesting().ToString().Contains(TEXT("停止")));
+
+	FStoryCluePreviewRequest InvalidRequest;
+	TestFalse(TEXT("Invalid coordinator request enters a non-PIE failure"),
+		Coordinator->StartCluePreview(InvalidRequest));
+	const FString CoordinatorError = Coordinator->GetLastError().ToString();
+	TestEqual(TEXT("Coordinator failure is rendered by the panel"),
+		Widget->GetPreviewStatusTextForTesting().ToString(),
+		FString::Printf(TEXT("预览失败：%s"), *CoordinatorError));
+	TestEqual(TEXT("Failed panel returns to the Start action"),
+		Widget->GetPreviewButtonLabelForTesting().ToString(),
+		FString(TEXT("启动隔离预览")));
 
 	const void* WidgetIdentity = Widget.Get();
 	TestTrue(TEXT("Live validation widget observes relevant property changes"),
 		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(WidgetIdentity));
-	Campaign->ContentCatalog = Catalog.Get();
-	FPropertyChangedEvent CampaignChange(nullptr);
-	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Campaign.Get(), CampaignChange);
-	TestEqual(TEXT("Campaign changes rebuild validation through the service"),
-		Widget->GetValidationMessageCountForTesting(), 1);
+	TestTrue(TEXT("Live preview widget observes coordinator state changes"),
+		Coordinator->OnPreviewStateChanged().IsBoundToObject(WidgetIdentity));
+	TestEqual(TEXT("Selection never replaces the Campaign Catalog"),
+		Fixture.Campaign->ContentCatalog.Get(), OriginalCampaignCatalog);
+	TestTrue(TEXT("Selection never modifies Catalog Days"),
+		Fixture.Catalog->Days == OriginalCatalogDays);
+	TestTrue(TEXT("Selection never modifies Catalog Clues"),
+		Fixture.Catalog->Clues == OriginalCatalogClues);
+	TestTrue(TEXT("Inference matching never modifies Catalog Inferences"),
+		Fixture.Catalog->Inferences == OriginalCatalogInferences);
+	TestFalse(TEXT("Selection and validation do not dirty formal packages"),
+		Fixture.Campaign->GetOutermost()->IsDirty());
 
+	const int32 OriginalDayNumber = Fixture.Day->DayNumber;
+	const FName OriginalClueAID = Fixture.ClueA->ClueID;
+	const TArray<TSoftObjectPtr<UClueDefinition>> OriginalInferenceClues =
+		Fixture.InferenceAB->RequiredClues;
+	Fixture.Catalog->Clues.Remove(Fixture.ClueB.Get());
+	FPropertyChangedEvent CatalogChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		Fixture.Catalog.Get(), CatalogChange);
+	TestEqual(TEXT("Catalog refresh preserves the selected Day"),
+		Widget->BuildRequestForTesting().Day.ToSoftObjectPath(),
+		FSoftObjectPath(Fixture.Day.Get()));
+	TestTrue(TEXT("Catalog refresh preserves the still-registered Clue A"),
+		Widget->IsClueCheckedForTesting(Fixture.ClueA.Get()));
+	TestEqual(TEXT("Catalog refresh removes an unregistered Clue choice"),
+		Widget->GetClueChoiceCountForTesting(), 2);
+	TestFalse(TEXT("Catalog refresh prunes an unregistered checked Clue"),
+		Widget->IsClueCheckedForTesting(Fixture.ClueB.Get()));
+	TestFalse(TEXT("Pruned selection disables Start"),
+		Widget->CanStartPreviewForTesting());
+	TestEqual(TEXT("Pruned selection hides the no-longer-satisfied Inference"),
+		Widget->GetMatchedInferenceCountForTesting(), 0);
+	TestEqual(TEXT("Selection refresh does not mutate coordinator failure state"),
+		Coordinator->GetState(), EStoryUIPreviewState::Failed);
+	TestEqual(TEXT("Selection refresh preserves the coordinator's actionable error"),
+		Coordinator->GetLastError().ToString(), CoordinatorError);
+	TestEqual(TEXT("Selection never modifies Day fields"),
+		Fixture.Day->DayNumber, OriginalDayNumber);
+	TestEqual(TEXT("Selection never modifies Clue fields"),
+		Fixture.ClueA->ClueID, OriginalClueAID);
+	TestTrue(TEXT("Inference matching is read-only"),
+		Fixture.InferenceAB->RequiredClues == OriginalInferenceClues);
+
+	MutableSettings->PreviewMap = OriginalPreviewMap;
+	MutableSettings->NotebookWidgetClass = OriginalNotebookClass;
+	FPropertyChangedEvent OriginalSettingsChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
+		MutableSettings, OriginalSettingsChange);
 	Widget.Reset();
 	TestFalse(TEXT("Destroyed validation widget removes its property delegate"),
 		FCoreUObjectDelegates::OnObjectPropertyChanged.IsBoundToObject(WidgetIdentity));
+	TestFalse(TEXT("Destroyed validation widget removes its coordinator delegate"),
+		Coordinator->OnPreviewStateChanged().IsBoundToObject(WidgetIdentity));
+	TestFalse(TEXT("Destroyed validation widget leaves the stopped coordinator stopped"),
+		Coordinator->IsPreviewRunning());
+
+	Coordinator->StopPreview();
+	TestFalse(TEXT("Explicit stopped-coordinator lifecycle stays stopped"),
+		Coordinator->IsPreviewRunning());
+	TSharedPtr<FStoryUIPreviewCoordinator> ToolkitOwnedCoordinator = Coordinator;
+	FStoryWorkspaceEditor::ShutdownPreviewCoordinatorForTesting(
+		ToolkitOwnedCoordinator);
+	TestFalse(TEXT("Toolkit close releases its coordinator"),
+		ToolkitOwnedCoordinator.IsValid());
+	TestFalse(TEXT("Toolkit close preserves the stopped coordinator lifecycle"),
+		Coordinator->IsPreviewRunning());
 	return true;
 }
 #endif

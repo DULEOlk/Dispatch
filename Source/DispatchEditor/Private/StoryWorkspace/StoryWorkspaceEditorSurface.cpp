@@ -27,8 +27,10 @@ void ConfigureTabSpawner(
 }
 
 FStoryWorkspaceEditorSurface::FStoryWorkspaceEditorSurface(
-	UStoryCampaignDefinition* InCampaign)
+	UStoryCampaignDefinition* InCampaign,
+	TSharedPtr<FStoryUIPreviewCoordinator> InPreviewCoordinator)
 	: Campaign(InCampaign)
+	, PreviewCoordinator(MoveTemp(InPreviewCoordinator))
 {
 }
 
@@ -106,6 +108,11 @@ TSharedPtr<SStoryContentLibrary> FStoryWorkspaceEditorSurface::GetContentWidget(
 	return ContentWidget;
 }
 
+TSharedPtr<SStoryValidationPreview> FStoryWorkspaceEditorSurface::GetValidationWidget() const
+{
+	return ValidationWidget.Pin();
+}
+
 bool FStoryWorkspaceEditorSurface::AreAllWorkspaceWidgetsConstructed() const
 {
 	return ContentWidget.IsValid()
@@ -163,11 +170,17 @@ FStoryWorkspaceEditorSurface::GetOrCreateFlowWidget()
 TSharedRef<SStoryValidationPreview>
 FStoryWorkspaceEditorSurface::GetOrCreateValidationWidget()
 {
-	if (!ValidationWidget.IsValid())
+	if (const TSharedPtr<SStoryValidationPreview> ExistingWidget = ValidationWidget.Pin())
 	{
-		SAssignNew(ValidationWidget, SStoryValidationPreview).Campaign(Campaign);
+		return ExistingWidget.ToSharedRef();
 	}
-	return ValidationWidget.ToSharedRef();
+
+	const TSharedRef<SStoryValidationPreview> NewWidget =
+		SNew(SStoryValidationPreview)
+		.Campaign(Campaign)
+		.PreviewCoordinator(PreviewCoordinator.Pin());
+	ValidationWidget = NewWidget;
+	return NewWidget;
 }
 
 TSharedRef<SDockTab> FStoryWorkspaceEditorSurface::SpawnContentTab(

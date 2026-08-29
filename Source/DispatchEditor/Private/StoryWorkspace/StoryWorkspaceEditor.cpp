@@ -3,6 +3,7 @@
 #include "Editor.h"
 #include "Framework/Docking/TabManager.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
+#include "StoryWorkspace/StoryUIPreviewCoordinator.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSurface.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
@@ -39,6 +40,14 @@ TSharedRef<FTabManager::FLayout> CreateStoryWorkspaceDefaultLayout()
 						ETabState::OpenedTab)
 					->SetForegroundTab(FStoryWorkspaceEditor::NarrativeTabId)));
 }
+
+void StopOwnedPreview(const TSharedPtr<FStoryUIPreviewCoordinator>& Coordinator)
+{
+	if (Coordinator.IsValid())
+	{
+		Coordinator->StopPreview();
+	}
+}
 }
 
 bool FStoryWorkspaceEditor::OpenEditor(
@@ -69,7 +78,9 @@ FStoryWorkspaceEditor::~FStoryWorkspaceEditor()
 	{
 		UnregisterTabSpawners(RegisteredManager.ToSharedRef());
 	}
+	StopOwnedPreview(PreviewCoordinator);
 	WorkspaceSurface.Reset();
+	PreviewCoordinator.Reset();
 }
 
 bool FStoryWorkspaceEditor::Initialize(
@@ -80,7 +91,10 @@ bool FStoryWorkspaceEditor::Initialize(
 	{
 		return false;
 	}
-	WorkspaceSurface = MakeShared<FStoryWorkspaceEditorSurface>(InCampaign);
+	PreviewCoordinator = MakeShared<FStoryUIPreviewCoordinator>();
+	WorkspaceSurface = MakeShared<FStoryWorkspaceEditorSurface>(
+		InCampaign,
+		PreviewCoordinator);
 
 	const TSharedRef<FTabManager::FLayout> Layout =
 		CreateStoryWorkspaceDefaultLayout();
@@ -164,6 +178,13 @@ TSharedPtr<SWidget> FStoryWorkspaceEditor::RestoreDefaultLayoutForPureTestSeam(
 	return InTabManager->RestoreFrom(
 		CreateStoryWorkspaceDefaultLayout(),
 		nullptr);
+}
+
+void FStoryWorkspaceEditor::ShutdownPreviewCoordinatorForTesting(
+	TSharedPtr<FStoryUIPreviewCoordinator>& InOutCoordinator)
+{
+	StopOwnedPreview(InOutCoordinator);
+	InOutCoordinator.Reset();
 }
 #endif
 
