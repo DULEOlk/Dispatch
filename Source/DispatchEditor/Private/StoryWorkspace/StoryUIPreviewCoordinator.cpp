@@ -136,6 +136,10 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 	Params.GlobalMapOverride = Request.PreviewMap.GetLongPackageName();
 	Params.bAllowOnlineSubsystem = false;
 	OwnedPlaySettings.Reset(NewObject<ULevelEditorPlaySettings>(GetTransientPackage()));
+	OwnedPlaySettings->SetPlayNetMode(EPlayNetMode::PIE_Standalone);
+	OwnedPlaySettings->SetRunUnderOneProcess(true);
+	OwnedPlaySettings->SetPlayNumberOfClients(1);
+	OwnedPlaySettings->bLaunchSeparateServer = false;
 	Params.EditorPlaySettings = OwnedPlaySettings.Get();
 	GUnrealEd->RequestPlaySession(Params);
 
@@ -240,6 +244,15 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 		return;
 	}
 
+	TArray<FText> PostStartValidationErrors;
+	if (!PendingRequest->Validate(PostStartValidationErrors))
+	{
+		FailActivePreview(FText::FromString(FString::Printf(
+			TEXT("Story UI preview inputs changed after the PIE request was queued:\n%s"),
+			*JoinValidationErrors(PostStartValidationErrors).ToString())));
+		return;
+	}
+
 	const FPlayablePIEContext PIEContext = FindPlayablePIEContext();
 	UGameInstance* PIEGameInstance = PIEContext.GameInstance;
 	if (PIEGameInstance == nullptr || PIEContext.PlayerController == nullptr)
@@ -273,8 +286,20 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	for (const TSoftObjectPtr<UClueDefinition>& ClueReference : PendingRequest->CollectedClues)
 	{
 		UClueDefinition* Clue = ClueReference.LoadSynchronous();
-		if (Clue == nullptr || !PIEClues->CollectClueWithContext(
-			Clue->GetStoryContentID(),
+		const FName ClueID = Clue != nullptr ? Clue->GetStoryContentID() : NAME_None;
+		UClueDefinition* ResolvedClue = Clue != nullptr
+			? PIEClues->FindClueDefinitionAsset(ClueID)
+			: nullptr;
+		if (Clue == nullptr || ResolvedClue != Clue)
+		{
+			FailActivePreview(FText::FromString(FString::Printf(
+				TEXT("Story UI preview selected clue %s no longer resolves to that exact asset in Campaign ContentCatalog %s."),
+				*ClueReference.ToSoftObjectPath().ToString(),
+				*Catalog->GetPathName())));
+			return;
+		}
+		if (!PIEClues->CollectClueWithContext(
+			ClueID,
 			Day->DayNumber,
 			TEXT("Editor.UIPreview"),
 			NAME_None))
@@ -364,11 +389,14 @@ void FStoryUIPreviewCoordinator::FailActivePreview(const FText& Error)
 {
 	LastError = Error;
 	bRunFailed = true;
-	SetState(EStoryUIPreviewState::Failed);
+	bStopRequested = true;
 	if (bOwnsPreviewRun && GUnrealEd != nullptr && OwnsActivePlaySession())
 	{
+		SetState(EStoryUIPreviewState::Stopping);
 		GUnrealEd->RequestEndPlayMap();
+		return;
 	}
+	ClearOwnedRun(true);
 }
 
 void FStoryUIPreviewCoordinator::FailWithoutEndingPlaySession(const FText& Error)

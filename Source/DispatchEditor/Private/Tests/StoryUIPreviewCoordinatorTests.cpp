@@ -131,6 +131,7 @@ struct FPreviewTestContext
 	UDayDefinition* Day = nullptr;
 	UClueDefinition* ClueA = nullptr;
 	UClueDefinition* ClueB = nullptr;
+	UClueDefinition* ConflictingClueB = nullptr;
 	TUniquePtr<FStoryUIPreviewCoordinator> Coordinator;
 	TArray<EStoryUIPreviewState> ObservedStates;
 	UStoryContentCatalog* ExpectedCampaignCatalog = nullptr;
@@ -164,11 +165,14 @@ struct FPreviewTestContext
 			Package, TEXT("ClueA"), RF_Public | RF_Standalone | RF_Transient);
 		ClueB = NewObject<UClueDefinition>(
 			Package, TEXT("ClueB"), RF_Public | RF_Standalone | RF_Transient);
+		ConflictingClueB = NewObject<UClueDefinition>(
+			Package, TEXT("ConflictingClueB"), RF_Public | RF_Standalone | RF_Transient);
 
 		Campaign->ContentCatalog = Catalog;
 		MakeValidDay(Day);
 		MakeValidClue(ClueA, TEXT("Clue.Preview.A"), TEXT("Preview A"));
 		MakeValidClue(ClueB, TEXT("Clue.Preview.B"), TEXT("Preview B"));
+		MakeValidClue(ConflictingClueB, TEXT("Clue.Preview.B"), TEXT("Conflicting Preview B"));
 		Catalog->Days = {Day};
 		Catalog->Clues = {ClueA, ClueB};
 		Package->SetDirtyFlag(false);
@@ -331,6 +335,10 @@ DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 
 bool FInspectPreviewCommand::Update()
 {
+	Test->TestEqual(
+		TEXT("Story preview creates exactly one PIE GameInstance"),
+		FindAllPIEGameInstances().Num(),
+		1);
 	UGameInstance* PIEGameInstance = FindPIEGameInstance();
 	Test->TestNotNull(TEXT("A PIE GameInstance exists"), PIEGameInstance);
 	if (PIEGameInstance == nullptr)
@@ -490,7 +498,7 @@ bool FStartFailingPreviewCommand::Update()
 	Test->TestTrue(
 		TEXT("Failure fixture preview request starts"),
 		Context->Coordinator->StartCluePreview(Context->MakeValidRequest()));
-	Context->Catalog->Clues.Remove(Context->ClueB);
+	Context->Catalog->Clues = {Context->ClueA, Context->ConflictingClueB};
 	return true;
 }
 
@@ -502,6 +510,14 @@ DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(
 
 bool FWaitForFailedPreviewCleanupCommand::Update()
 {
+	if (Context->Coordinator->GetState() == EStoryUIPreviewState::Running)
+	{
+		Test->AddError(TEXT(
+			"Coordinator seeded a different catalog clue that reused the selected clue ID."));
+		Context->Catalog->Clues = {Context->ClueA, Context->ClueB};
+		return true;
+	}
+
 	const bool bEditorSessionIdle = GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress();
 	if (!Context->Coordinator->IsPreviewRunning() && bEditorSessionIdle)
 	{
@@ -516,6 +532,14 @@ bool FWaitForFailedPreviewCleanupCommand::Update()
 		Test->TestNull(
 			TEXT("Failed EndPIE clears the active notebook"),
 			Context->Coordinator->GetActiveNotebookForTesting());
+		const TArray<EStoryUIPreviewState> ExpectedFailureStates = {
+			EStoryUIPreviewState::Starting,
+			EStoryUIPreviewState::Stopping,
+			EStoryUIPreviewState::Failed
+		};
+		Test->TestTrue(
+			TEXT("Post-start failure remains Stopping until EndPIE completes"),
+			Context->ObservedStates == ExpectedFailureStates);
 
 		Context->Catalog->Clues = {Context->ClueA, Context->ClueB};
 		Test->TestTrue(
@@ -738,6 +762,51 @@ bool FStoryUIPreviewCoordinatorRefusalTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Invalid request never becomes owned"), Coordinator.IsPreviewRunning());
 	TestTrue(TEXT("Invalid request reports an actionable error"), !Coordinator.GetLastError().IsEmpty());
 	TestFalse(TEXT("Invalid request does not queue PIE"), GUnrealEd->IsPlaySessionInProgress());
+
+	{
+		ULevelEditorPlaySettings* DefaultPlaySettings = GetMutableDefault<ULevelEditorPlaySettings>();
+		EPlayNetMode OriginalPlayNetMode = EPlayNetMode::PIE_Standalone;
+		bool bOriginalRunUnderOneProcess = true;
+		int32 OriginalPlayNumberOfClients = 1;
+		DefaultPlaySettings->GetPlayNetMode(OriginalPlayNetMode);
+		DefaultPlaySettings->GetRunUnderOneProcess(bOriginalRunUnderOneProcess);
+		DefaultPlaySettings->GetPlayNumberOfClients(OriginalPlayNumberOfClients);
+		const bool bOriginalLaunchSeparateServer = DefaultPlaySettings->bLaunchSeparateServer;
+
+		DefaultPlaySettings->SetPlayNetMode(EPlayNetMode::PIE_Client);
+		DefaultPlaySettings->SetRunUnderOneProcess(false);
+		DefaultPlaySettings->SetPlayNumberOfClients(3);
+		DefaultPlaySettings->bLaunchSeparateServer = true;
+
+		FPreviewTestContext IsolationFixture;
+		TestTrue(
+			TEXT("Preview starts even when user PIE defaults request multiplayer"),
+			IsolationFixture.Coordinator->StartCluePreview(IsolationFixture.MakeValidRequest()));
+		const TOptional<FRequestPlaySessionParams> PreviewRequest = GUnrealEd->GetPlaySessionRequest();
+		ULevelEditorPlaySettings* PreviewSettings = PreviewRequest.IsSet()
+			? PreviewRequest->EditorPlaySettings
+			: nullptr;
+		TestNotNull(TEXT("Preview queued explicit play settings"), PreviewSettings);
+		if (PreviewSettings != nullptr)
+		{
+			EPlayNetMode ActualPlayNetMode = EPlayNetMode::PIE_Client;
+			bool bActualRunUnderOneProcess = false;
+			int32 ActualPlayNumberOfClients = 0;
+			PreviewSettings->GetPlayNetMode(ActualPlayNetMode);
+			PreviewSettings->GetRunUnderOneProcess(bActualRunUnderOneProcess);
+			PreviewSettings->GetPlayNumberOfClients(ActualPlayNumberOfClients);
+			TestEqual(TEXT("Preview forces standalone net mode"), ActualPlayNetMode, EPlayNetMode::PIE_Standalone);
+			TestTrue(TEXT("Preview forces one-process PIE"), bActualRunUnderOneProcess);
+			TestEqual(TEXT("Preview forces exactly one client"), ActualPlayNumberOfClients, 1);
+			TestFalse(TEXT("Preview never launches a separate server"), PreviewSettings->bLaunchSeparateServer);
+		}
+		IsolationFixture.Coordinator->StopPreview();
+
+		DefaultPlaySettings->SetPlayNetMode(OriginalPlayNetMode);
+		DefaultPlaySettings->SetRunUnderOneProcess(bOriginalRunUnderOneProcess);
+		DefaultPlaySettings->SetPlayNumberOfClients(OriginalPlayNumberOfClients);
+		DefaultPlaySettings->bLaunchSeparateServer = bOriginalLaunchSeparateServer;
+	}
 
 	FPreviewTestContext Fixture;
 	FRequestPlaySessionParams UnrelatedParams;

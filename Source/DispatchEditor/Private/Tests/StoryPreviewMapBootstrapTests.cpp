@@ -6,6 +6,7 @@
 #include "DispatchEditorModule.h"
 #include "Editor.h"
 #include "Engine/World.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
@@ -29,9 +30,35 @@ FString MakeFixtureObjectPath(const TCHAR* Label)
 
 void CleanupFixtureWorld(UWorld* World, const bool bWasSaved)
 {
+	FString FixtureLeafDirectory;
+	if (World != nullptr && World->GetPackage() != nullptr)
+	{
+		const FString MapFilename = FPackageName::LongPackageNameToFilename(
+			World->GetPackage()->GetName(), FPackageName::GetMapPackageExtension());
+		FixtureLeafDirectory = FPaths::ConvertRelativePathToFull(FPaths::GetPath(MapFilename));
+	}
+
 	if (World != nullptr)
 	{
 		FStoryPreviewMapBootstrap::CleanupCreatedWorldForTesting(World, bWasSaved);
+	}
+
+	const FString FixtureRoot = FPaths::ConvertRelativePathToFull(
+		FPaths::ProjectContentDir() / TEXT("Developers/StoryWorkspaceTests/PreviewMap"));
+	if (!FixtureLeafDirectory.IsEmpty()
+		&& FPaths::IsUnderDirectory(FixtureLeafDirectory, FixtureRoot)
+		&& IFileManager::Get().DirectoryExists(*FixtureLeafDirectory))
+	{
+		TArray<FString> DirectChildren;
+		IFileManager::Get().FindFiles(
+			DirectChildren,
+			*(FixtureLeafDirectory / TEXT("*")),
+			true,
+			true);
+		if (DirectChildren.IsEmpty())
+		{
+			IFileManager::Get().DeleteDirectory(*FixtureLeafDirectory, false, false);
+		}
 	}
 }
 
@@ -131,6 +158,8 @@ bool FStoryPreviewMapBootstrapTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Fixture cleanup shuts down the created world's subsystems"),
 		First != nullptr && First->IsInitialized());
 	TestFalse(TEXT("Fixture cleanup removes only the exact map file"), FPaths::FileExists(Filename));
+	TestFalse(TEXT("Fixture cleanup removes the exact empty GUID leaf directory"),
+		FPaths::DirectoryExists(FPaths::GetPath(Filename)));
 	return true;
 }
 
