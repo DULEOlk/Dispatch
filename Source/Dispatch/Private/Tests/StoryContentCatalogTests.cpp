@@ -84,6 +84,8 @@ bool FStoryContentCatalogTest::RunTest(const FString& Parameters)
 	Catalog->Inferences = {InferenceAB};
 	TestTrue(TEXT("Registered clue is contained"), Catalog->ContainsContent(ClueA));
 	TestEqual(TEXT("ID lookup returns clue"), Catalog->FindContentByID(TEXT("Clue.A")), static_cast<UObject*>(ClueA));
+	TestEqual(TEXT("Catalog owns the runtime inference pair resolution"),
+		Catalog->FindInferenceForPair(TEXT("Clue.B"), TEXT("Clue.A")), InferenceAB);
 
 	TArray<TSoftObjectPtr<UObject>> AllContent;
 	Catalog->GetAllContent(AllContent);
@@ -106,6 +108,22 @@ bool FStoryContentCatalogTest::RunTest(const FString& Parameters)
 	UnregisteredReferenceCatalog->Clues = {ClueA};
 	UnregisteredReferenceCatalog->Inferences = {InferenceAB};
 	TestFalse(TEXT("Inference requiring an unregistered clue fails"), UnregisteredReferenceCatalog->ValidateDefinition(Errors));
+
+	UInferenceDefinition* DuplicatePairInference =
+		MakeInference(TEXT("Inference.AB.Second"), ClueB, ClueA);
+	UStoryContentCatalog* AmbiguousInferenceCatalog = NewObject<UStoryContentCatalog>();
+	AmbiguousInferenceCatalog->Clues = {ClueA, ClueB};
+	AmbiguousInferenceCatalog->Inferences = {InferenceAB, DuplicatePairInference};
+	TestFalse(TEXT("Two inferences for the same unordered clue pair are rejected"),
+		AmbiguousInferenceCatalog->ValidateDefinition(Errors));
+	TestTrue(TEXT("Ambiguous pair validation explains that only the first can resolve"),
+		Errors.ContainsByPredicate([](const FText& Error)
+		{
+			return Error.ToString().Contains(TEXT("same clue pair"));
+		}));
+	TestEqual(TEXT("Ambiguous runtime data deterministically keeps the first Catalog inference"),
+		AmbiguousInferenceCatalog->FindInferenceForPair(TEXT("Clue.A"), TEXT("Clue.B")),
+		InferenceAB);
 
 	UCommissionDefinition* ReferencedCommission = MakeCommission(TEXT("Commission.Referenced"));
 	UDialogueDefinition* CommissionDialogue = MakeOpenCommissionDialogue(ReferencedCommission);

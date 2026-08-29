@@ -1,5 +1,7 @@
 #include "Story/Content/StoryContentCatalog.h"
 
+#include "Quest/ClueDefinition.h"
+#include "Quest/InferenceDefinition.h"
 #include "Story/Content/StoryContentDefinition.h"
 
 #if WITH_EDITOR
@@ -20,6 +22,15 @@ void AppendContent(TArray<TSoftObjectPtr<UObject>>& OutContent, const TArray<TSo
 FString DescribeContent(const TSoftObjectPtr<UObject>& Content)
 {
 	return Content.IsNull() ? TEXT("<null>") : Content.ToSoftObjectPath().ToString();
+}
+
+FString MakeInferencePairKey(const FName FirstClueID, const FName SecondClueID)
+{
+	const FString First = FirstClueID.ToString();
+	const FString Second = SecondClueID.ToString();
+	return First.Compare(Second, ESearchCase::IgnoreCase) <= 0
+		? First + TEXT("|") + Second
+		: Second + TEXT("|") + First;
 }
 }
 
@@ -55,6 +66,26 @@ UObject* UStoryContentCatalog::FindContentByID(const FName ContentID) const
 		}
 	}
 
+	return nullptr;
+}
+
+UInferenceDefinition* UStoryContentCatalog::FindInferenceForPair(
+	const FName FirstClueID,
+	const FName SecondClueID) const
+{
+	if (FirstClueID.IsNone() || SecondClueID.IsNone() || FirstClueID == SecondClueID)
+	{
+		return nullptr;
+	}
+
+	for (const TSoftObjectPtr<UInferenceDefinition>& InferenceReference : Inferences)
+	{
+		UInferenceDefinition* Inference = InferenceReference.LoadSynchronous();
+		if (Inference != nullptr && Inference->MatchesClues(FirstClueID, SecondClueID))
+		{
+			return Inference;
+		}
+	}
 	return nullptr;
 }
 
@@ -162,6 +193,37 @@ bool UStoryContentCatalog::ValidateDefinition(TArray<FText>& OutErrors) const
 					*EntryDescription,
 					*DescribeContent(DirectReference))));
 			}
+		}
+	}
+
+	TMap<FString, FSoftObjectPath> RegisteredInferencePairs;
+	for (const TSoftObjectPtr<UInferenceDefinition>& InferenceReference : Inferences)
+	{
+		UInferenceDefinition* Inference = InferenceReference.LoadSynchronous();
+		if (Inference == nullptr || Inference->RequiredClues.Num() != 2)
+		{
+			continue;
+		}
+		const UClueDefinition* FirstClue = Inference->RequiredClues[0].LoadSynchronous();
+		const UClueDefinition* SecondClue = Inference->RequiredClues[1].LoadSynchronous();
+		if (FirstClue == nullptr || SecondClue == nullptr
+			|| FirstClue->ClueID.IsNone() || SecondClue->ClueID.IsNone()
+			|| FirstClue->ClueID == SecondClue->ClueID)
+		{
+			continue;
+		}
+
+		const FString PairKey = MakeInferencePairKey(FirstClue->ClueID, SecondClue->ClueID);
+		if (const FSoftObjectPath* ExistingPath = RegisteredInferencePairs.Find(PairKey))
+		{
+			OutErrors.Add(FText::FromString(FString::Printf(
+				TEXT("Catalog inference %s targets the same clue pair as %s; only the first Catalog inference can resolve at runtime."),
+				*InferenceReference.ToSoftObjectPath().ToString(),
+				*ExistingPath->ToString())));
+		}
+		else
+		{
+			RegisteredInferencePairs.Add(PairKey, InferenceReference.ToSoftObjectPath());
 		}
 	}
 

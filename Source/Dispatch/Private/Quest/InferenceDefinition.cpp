@@ -68,9 +68,9 @@ bool UInferenceDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
 	{
 		OutErrors.Add(FText::FromString(TEXT("Inference title is required.")));
 	}
-	if (RequiredClues.Num() < 2)
+	if (RequiredClues.Num() != 2)
 	{
-		OutErrors.Add(FText::FromString(TEXT("An inference requires at least two clues.")));
+		OutErrors.Add(FText::FromString(TEXT("A notebook inference requires exactly two clues.")));
 		return false;
 	}
 

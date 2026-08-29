@@ -29,6 +29,9 @@ bool FClueInferenceDefinitionTest::RunTest(const FString& Parameters)
 	UClueDefinition* B = NewObject<UClueDefinition>();
 	B->ClueID = TEXT("Clue.B");
 	B->Title = FText::FromString(TEXT("B"));
+	UClueDefinition* C = NewObject<UClueDefinition>();
+	C->ClueID = TEXT("Clue.C");
+	C->Title = FText::FromString(TEXT("C"));
 
 	UInferenceDefinition* AB = NewObject<UInferenceDefinition>();
 	AB->InferenceID = TEXT("Inference.AB");
@@ -45,6 +48,18 @@ bool FClueInferenceDefinitionTest::RunTest(const FString& Parameters)
 	Duplicate->RequiredClues = {A, A};
 	TestFalse(TEXT("Duplicate clue is rejected"), Duplicate->ValidateStoryContent(Errors));
 	TestFalse(TEXT("Duplicate clue rejection describes the problem"), Errors.IsEmpty());
+
+	UInferenceDefinition* ThreeClueInference = NewObject<UInferenceDefinition>();
+	ThreeClueInference->InferenceID = TEXT("Inference.ABC");
+	ThreeClueInference->Title = FText::FromString(TEXT("A plus B plus C"));
+	ThreeClueInference->RequiredClues = {A, B, C};
+	TestFalse(TEXT("Notebook inference definitions require exactly two clues"),
+		ThreeClueInference->ValidateStoryContent(Errors));
+	TestTrue(TEXT("Three-clue rejection explains the exact pair contract"),
+		Errors.ContainsByPredicate([](const FText& Error)
+		{
+			return Error.ToString().Contains(TEXT("exactly two"));
+		}));
 
 	const FStoryFactRecord Fact = AB->MakeProducedFactRecord(3);
 	TestEqual(TEXT("Fact type"), Fact.Key.Type, EStoryFactType::LeadUnlocked);

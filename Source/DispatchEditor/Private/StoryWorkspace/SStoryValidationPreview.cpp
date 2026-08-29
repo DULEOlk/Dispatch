@@ -482,32 +482,40 @@ void SStoryValidationPreview::RefreshRequestValidation()
 void SStoryValidationPreview::RebuildMatchedInferences()
 {
 	MatchedInferences.Reset();
-	for (const FPathItem& Item : InferenceChoices)
+	const UStoryCampaignDefinition* ValidCampaign = Campaign.Get();
+	const UStoryContentCatalog* Catalog =
+		ValidCampaign != nullptr ? ValidCampaign->ContentCatalog.Get() : nullptr;
+	if (Catalog == nullptr)
 	{
-		if (!Item.IsValid())
-		{
-			continue;
-		}
-		const UInferenceDefinition* Inference =
-			Cast<UInferenceDefinition>(Item->TryLoad());
-		if (Inference == nullptr || Inference->RequiredClues.Num() < 2)
-		{
-			continue;
-		}
+		return;
+	}
 
-		bool bAllRequiredCluesSelected = true;
-		for (const TSoftObjectPtr<UClueDefinition>& RequiredClue : Inference->RequiredClues)
+	TArray<UClueDefinition*> SelectedClues;
+	for (const FPathItem& ClueItem : ClueChoices)
+	{
+		if (ClueItem.IsValid() && SelectedCluePaths.Contains(*ClueItem))
 		{
-			const FSoftObjectPath RequiredPath = RequiredClue.ToSoftObjectPath();
-			if (RequiredPath.IsNull() || !SelectedCluePaths.Contains(RequiredPath))
+			if (UClueDefinition* Clue = Cast<UClueDefinition>(ClueItem->TryLoad()))
 			{
-				bAllRequiredCluesSelected = false;
-				break;
+				SelectedClues.Add(Clue);
 			}
 		}
-		if (bAllRequiredCluesSelected)
+	}
+
+	TSet<FSoftObjectPath> AddedInferencePaths;
+	for (int32 FirstIndex = 0; FirstIndex < SelectedClues.Num(); ++FirstIndex)
+	{
+		for (int32 SecondIndex = FirstIndex + 1; SecondIndex < SelectedClues.Num(); ++SecondIndex)
 		{
-			MatchedInferences.Add(Item);
+			UInferenceDefinition* Inference = Catalog->FindInferenceForPair(
+				SelectedClues[FirstIndex]->ClueID,
+				SelectedClues[SecondIndex]->ClueID);
+			const FSoftObjectPath InferencePath(Inference);
+			if (Inference != nullptr && !AddedInferencePaths.Contains(InferencePath))
+			{
+				AddedInferencePaths.Add(InferencePath);
+				MatchedInferences.Add(MakeShared<FSoftObjectPath>(InferencePath));
+			}
 		}
 	}
 }

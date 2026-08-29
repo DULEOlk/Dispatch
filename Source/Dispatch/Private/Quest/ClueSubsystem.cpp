@@ -129,20 +129,9 @@ UInferenceDefinition* UClueSubsystem::FindInferenceForPair(
 	const FName FirstClueID,
 	const FName SecondClueID) const
 {
-	if (FirstClueID.IsNone() || SecondClueID.IsNone() || FirstClueID == SecondClueID || !ContentCatalog)
-	{
-		return nullptr;
-	}
-
-	for (const TSoftObjectPtr<UInferenceDefinition>& InferenceReference : ContentCatalog->Inferences)
-	{
-		UInferenceDefinition* Inference = InferenceReference.LoadSynchronous();
-		if (Inference && Inference->MatchesClues(FirstClueID, SecondClueID))
-		{
-			return Inference;
-		}
-	}
-	return nullptr;
+	return ContentCatalog != nullptr
+		? ContentCatalog->FindInferenceForPair(FirstClueID, SecondClueID)
+		: nullptr;
 }
 
 bool UClueSubsystem::TryUnlockInferenceFromPair(

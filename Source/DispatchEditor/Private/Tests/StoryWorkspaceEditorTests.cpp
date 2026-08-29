@@ -212,6 +212,10 @@ struct FValidationPreviewFixture
 		TStrongObjectPtr<UClueDefinition>(NewObject<UClueDefinition>());
 	TStrongObjectPtr<UInferenceDefinition> InferenceAB =
 		TStrongObjectPtr<UInferenceDefinition>(NewObject<UInferenceDefinition>());
+	TStrongObjectPtr<UInferenceDefinition> InferenceABSecond =
+		TStrongObjectPtr<UInferenceDefinition>(NewObject<UInferenceDefinition>());
+	TStrongObjectPtr<UInferenceDefinition> InferenceABD =
+		TStrongObjectPtr<UInferenceDefinition>(NewObject<UInferenceDefinition>());
 
 	FValidationPreviewFixture()
 	{
@@ -226,9 +230,15 @@ struct FValidationPreviewFixture
 		InferenceAB->InferenceID = TEXT("Inference.Preview.AB");
 		InferenceAB->Title = FText::FromString(TEXT("Preview A + B"));
 		InferenceAB->RequiredClues = {ClueA.Get(), ClueB.Get()};
+		InferenceABSecond->InferenceID = TEXT("Inference.Preview.AB.Second");
+		InferenceABSecond->Title = FText::FromString(TEXT("Preview duplicate A + B"));
+		InferenceABSecond->RequiredClues = {ClueB.Get(), ClueA.Get()};
+		InferenceABD->InferenceID = TEXT("Inference.Preview.ABD");
+		InferenceABD->Title = FText::FromString(TEXT("Preview unsupported A + B + D"));
+		InferenceABD->RequiredClues = {ClueA.Get(), ClueB.Get(), ClueD.Get()};
 		Catalog->Days = {Day.Get()};
 		Catalog->Clues = {ClueA.Get(), ClueB.Get(), ClueD.Get()};
-		Catalog->Inferences = {InferenceAB.Get()};
+		Catalog->Inferences = {InferenceAB.Get(), InferenceABSecond.Get(), InferenceABD.Get()};
 		Catalog->Days.Add(nullptr);
 		Catalog->Clues.Add(nullptr);
 		Catalog->Inferences.Add(nullptr);
@@ -673,6 +683,15 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The matching Inference is the registered formal asset"),
 		Widget->GetMatchedInferencePathForTesting(0),
 		FSoftObjectPath(Fixture.InferenceAB.Get()));
+	TestTrue(TEXT("A third selected clue can be checked"),
+		Widget->SetClueCheckedForTesting(Fixture.ClueD.Get(), true));
+	TestEqual(TEXT("Editor preview lists only the first runtime-resolvable pair inference"),
+		Widget->GetMatchedInferenceCountForTesting(), 1);
+	TestEqual(TEXT("Three-clue and duplicate-pair definitions never appear as extra matches"),
+		Widget->GetMatchedInferencePathForTesting(0),
+		FSoftObjectPath(Fixture.InferenceAB.Get()));
+	TestTrue(TEXT("The third clue can be unchecked for the remaining request assertions"),
+		Widget->SetClueCheckedForTesting(Fixture.ClueD.Get(), false));
 
 	const FStoryCluePreviewRequest Request = Widget->BuildRequestForTesting();
 	TArray<FText> RequestErrors;

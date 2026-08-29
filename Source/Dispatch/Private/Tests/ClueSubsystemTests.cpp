@@ -133,6 +133,9 @@ bool FClueSubsystemCatalogResolutionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Catalog title wins"), Row.Title.ToString(), FString(TEXT("Catalog A")));
 	TestEqual(TEXT("Catalog inference matches reverse pair"),
 		Clues->FindInferenceForPair(TEXT("Clue.B"), TEXT("Clue.A")), InferenceAB);
+	TestEqual(TEXT("Subsystem uses the Catalog's exact inference resolver"),
+		Clues->FindInferenceForPair(TEXT("Clue.A"), TEXT("Clue.B")),
+		Catalog->FindInferenceForPair(TEXT("Clue.A"), TEXT("Clue.B")));
 	UInferenceDefinition* Unlocked = nullptr;
 	TestFalse(TEXT("Inference requires both collected clues"),
 		Clues->TryUnlockInferenceFromPair(TEXT("Clue.A"), TEXT("Clue.B"), 1, Unlocked));

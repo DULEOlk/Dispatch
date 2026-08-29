@@ -44,6 +44,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Story Content")
 	UObject* FindContentByID(FName ContentID) const;
 
+	/** Authoritative first-match resolver shared by runtime clue logic and editor previews. */
+	UFUNCTION(BlueprintPure, Category = "Story Content|Inference")
+	UInferenceDefinition* FindInferenceForPair(FName FirstClueID, FName SecondClueID) const;
+
 	UFUNCTION(BlueprintPure, Category = "Story Content")
 	bool ContainsContent(const UObject* Content) const;
 
