@@ -108,6 +108,15 @@ TArray<UGameInstance*> FindAllPIEGameInstances()
 	return Result;
 }
 
+bool IsEditorPlaySessionFullyIdle()
+{
+	return GUnrealEd == nullptr
+		|| (!GUnrealEd->IsPlaySessionInProgress()
+			&& !GUnrealEd->IsPlaySessionRequestQueued()
+			&& !GUnrealEd->GetPlayInEditorSessionInfo().IsSet()
+			&& FindAllPIEGameInstances().IsEmpty());
+}
+
 ULevelEditorPlaySettings* QueueSameValueExternalRequest(const FStoryCluePreviewRequest& Request)
 {
 	ULevelEditorPlaySettings* RequestSettings = NewObject<ULevelEditorPlaySettings>(GetTransientPackage());
@@ -312,7 +321,7 @@ DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 
 bool FStartPreviewCommand::Update()
 {
-	if (GUnrealEd == nullptr || GUnrealEd->IsPlaySessionInProgress())
+	if (GUnrealEd == nullptr || !IsEditorPlaySessionFullyIdle())
 	{
 		Test->AddError(TEXT("Lifecycle test requires an idle editor play session."));
 		return true;
@@ -475,7 +484,7 @@ DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(
 
 bool FWaitForPreviewStoppedCommand::Update()
 {
-	const bool bEditorSessionIdle = GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress();
+	const bool bEditorSessionIdle = IsEditorPlaySessionFullyIdle();
 	if (!Context->Coordinator->IsPreviewRunning() && bEditorSessionIdle)
 	{
 		Test->TestEqual(TEXT("EndPIE returns coordinator to Stopped"), Context->Coordinator->GetState(), EStoryUIPreviewState::Stopped);
@@ -556,7 +565,7 @@ bool FWaitForFailedPreviewCleanupCommand::Update()
 		return true;
 	}
 
-	const bool bEditorSessionIdle = GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress();
+	const bool bEditorSessionIdle = IsEditorPlaySessionFullyIdle();
 	if (!Context->Coordinator->IsPreviewRunning() && bEditorSessionIdle)
 	{
 		Test->TestEqual(
@@ -602,7 +611,7 @@ DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 
 bool FStartSameValueReplacementCommand::Update()
 {
-	if (GUnrealEd == nullptr || GUnrealEd->IsPlaySessionInProgress())
+	if (GUnrealEd == nullptr || !IsEditorPlaySessionFullyIdle())
 	{
 		Test->AddError(TEXT("Ownership replacement test requires an idle editor play session."));
 		return true;
@@ -633,6 +642,22 @@ bool FWaitForReplacementOwnershipFailureCommand::Update()
 	}
 	if (State == EStoryUIPreviewState::Failed)
 	{
+		const TOptional<FPlayInEditorSessionInfo> SessionInfo = GUnrealEd != nullptr
+			? GUnrealEd->GetPlayInEditorSessionInfo()
+			: TOptional<FPlayInEditorSessionInfo>();
+		const bool bExternalSessionIsActive = GUnrealEd != nullptr
+			&& GUnrealEd->IsPlayingSessionInEditor()
+			&& SessionInfo.IsSet()
+			&& SessionInfo->OriginalRequestParams.EditorPlaySettings == Context->ExternalRequestIdentity.Get();
+		if (!bExternalSessionIsActive)
+		{
+			if (FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds)
+			{
+				Test->AddError(TEXT("Timed out waiting for the unrelated replacement PIE session to become active."));
+			}
+			return FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds;
+		}
+
 		Test->TestFalse(TEXT("Ownership failure releases coordinator ownership before Failed listeners run"),
 			Context->Coordinator->IsPreviewRunning());
 		Test->TestTrue(TEXT("Ownership failure is actionable"),
@@ -641,7 +666,6 @@ bool FWaitForReplacementOwnershipFailureCommand::Update()
 		Test->TestTrue(TEXT("Reentrant StopPreview does not end the unrelated active session"),
 			GUnrealEd != nullptr && GUnrealEd->IsPlayingSessionInEditor());
 
-		const TOptional<FPlayInEditorSessionInfo> SessionInfo = GUnrealEd->GetPlayInEditorSessionInfo();
 		Test->TestTrue(TEXT("Unrelated active session keeps its exact request identity"),
 			SessionInfo.IsSet()
 			&& SessionInfo->OriginalRequestParams.EditorPlaySettings == Context->ExternalRequestIdentity.Get());
@@ -673,7 +697,7 @@ DEFINE_LATENT_AUTOMATION_COMMAND_THREE_PARAMETER(
 
 bool FWaitForReplacementSessionIdleCommand::Update()
 {
-	if (GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress())
+	if (IsEditorPlaySessionFullyIdle())
 	{
 		Test->TestEqual(TEXT("Unrelated EndPIE leaves the released coordinator Failed"),
 			Context->Coordinator->GetState(), EStoryUIPreviewState::Failed);
@@ -726,15 +750,13 @@ bool FWaitForActiveReplacementCommand::Update()
 		GUnrealEd->RequestEndPlayMap();
 		return true;
 	}
-	if (!GUnrealEd->IsPlaySessionInProgress())
-	{
-		Test->AddError(TEXT("Ending the owned active PIE canceled the unrelated queued replacement."));
-		return true;
-	}
 	if (FPlatformTime::Seconds() - StartTime >= PreviewTimeoutSeconds)
 	{
-		Test->AddError(TEXT("Timed out waiting for the unrelated queued request to replace active PIE."));
-		GUnrealEd->RequestEndPlayMap();
+		Test->AddError(TEXT("Timed out waiting for the unrelated queued request to become the active PIE session."));
+		if (GUnrealEd->IsPlaySessionInProgress())
+		{
+			GUnrealEd->RequestEndPlayMap();
+		}
 		return true;
 	}
 	return false;
@@ -761,7 +783,7 @@ DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 
 bool FWaitForEditorSessionIdleCommand::Update()
 {
-	if (GUnrealEd == nullptr || !GUnrealEd->IsPlaySessionInProgress())
+	if (IsEditorPlaySessionFullyIdle())
 	{
 		return true;
 	}
@@ -787,7 +809,7 @@ bool FStoryUIPreviewCoordinatorRefusalTest::RunTest(const FString& Parameters)
 		AddError(TEXT("GUnrealEd is required for coordinator tests."));
 		return false;
 	}
-	if (GUnrealEd->IsPlaySessionInProgress())
+	if (!IsEditorPlaySessionFullyIdle())
 	{
 		AddError(TEXT("Refusal test requires an idle editor play session."));
 		return false;
