@@ -86,6 +86,10 @@ bool FStoryContentCatalogTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("ID lookup returns clue"), Catalog->FindContentByID(TEXT("Clue.A")), static_cast<UObject*>(ClueA));
 	TestEqual(TEXT("Catalog owns the runtime inference pair resolution"),
 		Catalog->FindInferenceForPair(TEXT("Clue.B"), TEXT("Clue.A")), InferenceAB);
+	TestNull(TEXT("Catalog rejects an empty clue ID when resolving an inference"),
+		Catalog->FindInferenceForPair(NAME_None, TEXT("Clue.A")));
+	TestEqual(TEXT("Catalog inference resolution follows FName case-insensitive identity"),
+		Catalog->FindInferenceForPair(TEXT("clue.a"), TEXT("CLUE.B")), InferenceAB);
 
 	TArray<TSoftObjectPtr<UObject>> AllContent;
 	Catalog->GetAllContent(AllContent);
@@ -124,6 +128,20 @@ bool FStoryContentCatalogTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Ambiguous runtime data deterministically keeps the first Catalog inference"),
 		AmbiguousInferenceCatalog->FindInferenceForPair(TEXT("Clue.A"), TEXT("Clue.B")),
 		InferenceAB);
+
+	UClueDefinition* DelimitedA = MakeClue(TEXT("A"));
+	UClueDefinition* DelimitedBC = MakeClue(TEXT("B|C"));
+	UClueDefinition* DelimitedAB = MakeClue(TEXT("A|B"));
+	UClueDefinition* DelimitedC = MakeClue(TEXT("C"));
+	UInferenceDefinition* FirstDelimitedPair =
+		MakeInference(TEXT("Inference.Delimited.First"), DelimitedA, DelimitedBC);
+	UInferenceDefinition* SecondDelimitedPair =
+		MakeInference(TEXT("Inference.Delimited.Second"), DelimitedAB, DelimitedC);
+	UStoryContentCatalog* CollisionSafeCatalog = NewObject<UStoryContentCatalog>();
+	CollisionSafeCatalog->Clues = {DelimitedA, DelimitedBC, DelimitedAB, DelimitedC};
+	CollisionSafeCatalog->Inferences = {FirstDelimitedPair, SecondDelimitedPair};
+	TestTrue(TEXT("Distinct clue pairs cannot collide through delimiter characters"),
+		CollisionSafeCatalog->ValidateDefinition(Errors));
 
 	UCommissionDefinition* ReferencedCommission = MakeCommission(TEXT("Commission.Referenced"));
 	UDialogueDefinition* CommissionDialogue = MakeOpenCommissionDialogue(ReferencedCommission);

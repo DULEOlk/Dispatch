@@ -146,6 +146,11 @@ struct FPreviewTestContext
 	FName ExpectedClueBID;
 	FString ExpectedClueBTitle;
 	TWeakObjectPtr<ULevelEditorPlaySettings> ExternalRequestIdentity;
+	EPlayNetMode OriginalPlayNetMode = EPlayNetMode::PIE_Standalone;
+	bool bOriginalRunUnderOneProcess = true;
+	int32 OriginalPlayNumberOfClients = 1;
+	bool bOriginalLaunchSeparateServer = false;
+	bool bHostilePlayDefaultsApplied = false;
 
 	FPreviewTestContext()
 	{
@@ -202,7 +207,40 @@ struct FPreviewTestContext
 	~FPreviewTestContext()
 	{
 		Coordinator.Reset();
+		RestorePlayDefaults();
 		Package->RemoveFromRoot();
+	}
+
+	void ApplyHostilePlayDefaults()
+	{
+		if (bHostilePlayDefaultsApplied)
+		{
+			return;
+		}
+		ULevelEditorPlaySettings* DefaultPlaySettings = GetMutableDefault<ULevelEditorPlaySettings>();
+		DefaultPlaySettings->GetPlayNetMode(OriginalPlayNetMode);
+		DefaultPlaySettings->GetRunUnderOneProcess(bOriginalRunUnderOneProcess);
+		DefaultPlaySettings->GetPlayNumberOfClients(OriginalPlayNumberOfClients);
+		bOriginalLaunchSeparateServer = DefaultPlaySettings->bLaunchSeparateServer;
+		DefaultPlaySettings->SetPlayNetMode(EPlayNetMode::PIE_Client);
+		DefaultPlaySettings->SetRunUnderOneProcess(false);
+		DefaultPlaySettings->SetPlayNumberOfClients(3);
+		DefaultPlaySettings->bLaunchSeparateServer = true;
+		bHostilePlayDefaultsApplied = true;
+	}
+
+	void RestorePlayDefaults()
+	{
+		if (!bHostilePlayDefaultsApplied)
+		{
+			return;
+		}
+		ULevelEditorPlaySettings* DefaultPlaySettings = GetMutableDefault<ULevelEditorPlaySettings>();
+		DefaultPlaySettings->SetPlayNetMode(OriginalPlayNetMode);
+		DefaultPlaySettings->SetRunUnderOneProcess(bOriginalRunUnderOneProcess);
+		DefaultPlaySettings->SetPlayNumberOfClients(OriginalPlayNumberOfClients);
+		DefaultPlaySettings->bLaunchSeparateServer = bOriginalLaunchSeparateServer;
+		bHostilePlayDefaultsApplied = false;
 	}
 
 	FStoryCluePreviewRequest MakeValidRequest() const
@@ -526,7 +564,7 @@ bool FWaitForFailedPreviewCleanupCommand::Update()
 			Context->Coordinator->GetState(),
 			EStoryUIPreviewState::Failed);
 		Test->TestTrue(
-			TEXT("Post-start failure remains actionable after a reentrant StopPreview"),
+			TEXT("Post-start failure remains actionable after a reentrant start attempt"),
 			Context->Coordinator->GetLastError().ToString().Contains(
 				Context->ClueB->GetPathName()));
 		Test->TestNull(
@@ -925,6 +963,7 @@ bool FStoryUIPreviewCoordinatorLifecycleTest::RunTest(const FString& Parameters)
 {
 	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
 	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+	Context->ApplyHostilePlayDefaults();
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
@@ -952,7 +991,11 @@ bool FStoryUIPreviewCoordinatorFailureCleanupTest::RunTest(const FString& Parame
 	Context->Coordinator->OnPreviewStateChanged().AddLambda(
 		[RawContext = &Context.Get()](const EStoryUIPreviewState State)
 		{
-			if (State == EStoryUIPreviewState::Failed)
+			if (State == EStoryUIPreviewState::Stopping)
+			{
+				RawContext->Coordinator->StartCluePreview(RawContext->MakeValidRequest());
+			}
+			else if (State == EStoryUIPreviewState::Failed)
 			{
 				RawContext->Coordinator->StopPreview();
 			}

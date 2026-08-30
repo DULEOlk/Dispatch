@@ -99,7 +99,10 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 {
 	if (bOwnsPreviewRun)
 	{
-		LastError = FText::FromString(TEXT("This Story UI preview already owns an active or requested play session."));
+		if (!bRunFailed)
+		{
+			LastError = FText::FromString(TEXT("This Story UI preview already owns an active or requested play session."));
+		}
 		return false;
 	}
 

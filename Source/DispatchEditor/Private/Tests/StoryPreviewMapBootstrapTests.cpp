@@ -28,6 +28,29 @@ FString MakeFixtureObjectPath(const TCHAR* Label)
 		*FGuid::NewGuid().ToString(EGuidFormats::Digits));
 }
 
+bool IsGeneratedFixtureLeafName(const FString& LeafName)
+{
+	int32 SeparatorIndex = INDEX_NONE;
+	if (!LeafName.FindLastChar(TEXT('_'), SeparatorIndex) || SeparatorIndex <= 0)
+	{
+		return false;
+	}
+
+	const FString GuidDigits = LeafName.Mid(SeparatorIndex + 1);
+	if (GuidDigits.Len() != 32)
+	{
+		return false;
+	}
+	for (const TCHAR Character : GuidDigits)
+	{
+		if (!FChar::IsHexDigit(Character))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 void CleanupFixtureWorld(UWorld* World, const bool bWasSaved)
 {
 	FString FixtureLeafDirectory;
@@ -45,8 +68,12 @@ void CleanupFixtureWorld(UWorld* World, const bool bWasSaved)
 
 	const FString FixtureRoot = FPaths::ConvertRelativePathToFull(
 		FPaths::ProjectContentDir() / TEXT("Developers/StoryWorkspaceTests/PreviewMap"));
+	const FString FixtureLeafParent = FPaths::GetPath(FixtureLeafDirectory);
+	const FString FixtureLeafName = FPaths::GetCleanFilename(FixtureLeafDirectory);
 	if (!FixtureLeafDirectory.IsEmpty()
 		&& FPaths::IsUnderDirectory(FixtureLeafDirectory, FixtureRoot)
+		&& FixtureLeafParent.Equals(FixtureRoot, ESearchCase::IgnoreCase)
+		&& IsGeneratedFixtureLeafName(FixtureLeafName)
 		&& IFileManager::Get().DirectoryExists(*FixtureLeafDirectory))
 	{
 		TArray<FString> DirectChildren;
@@ -160,6 +187,20 @@ bool FStoryPreviewMapBootstrapTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Fixture cleanup removes only the exact map file"), FPaths::FileExists(Filename));
 	TestFalse(TEXT("Fixture cleanup removes the exact empty GUID leaf directory"),
 		FPaths::DirectoryExists(FPaths::GetPath(Filename)));
+
+	const FString ReservedObjectPath =
+		TEXT("/Game/Developers/StoryWorkspaceTests/PreviewMap/ReservedEmptyLeaf/L_Preview.L_Preview");
+	Error = FText::GetEmpty();
+	UWorld* const ReservedWorld = FStoryPreviewMapBootstrap::EnsurePreviewMapAtPath(ReservedObjectPath, Error);
+	TestNotNull(TEXT("Reserved non-GUID fixture world can be created for cleanup safety"), ReservedWorld);
+	const FString ReservedFilename = FPackageName::LongPackageNameToFilename(
+		FPackageName::ObjectPathToPackageName(ReservedObjectPath), FPackageName::GetMapPackageExtension());
+	const FString ReservedLeafDirectory = FPaths::ConvertRelativePathToFull(FPaths::GetPath(ReservedFilename));
+	CleanupFixtureWorld(ReservedWorld, true);
+	TestFalse(TEXT("Reserved cleanup still removes its exact map file"), FPaths::FileExists(ReservedFilename));
+	TestTrue(TEXT("Cleanup preserves an empty leaf that is not a generated GUID fixture"),
+		FPaths::DirectoryExists(ReservedLeafDirectory));
+	IFileManager::Get().DeleteDirectory(*ReservedLeafDirectory, false, false);
 	return true;
 }
 

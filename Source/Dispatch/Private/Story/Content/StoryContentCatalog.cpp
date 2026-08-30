@@ -24,13 +24,27 @@ FString DescribeContent(const TSoftObjectPtr<UObject>& Content)
 	return Content.IsNull() ? TEXT("<null>") : Content.ToSoftObjectPath().ToString();
 }
 
-FString MakeInferencePairKey(const FName FirstClueID, const FName SecondClueID)
+struct FInferencePairKey
 {
-	const FString First = FirstClueID.ToString();
-	const FString Second = SecondClueID.ToString();
-	return First.Compare(Second, ESearchCase::IgnoreCase) <= 0
-		? First + TEXT("|") + Second
-		: Second + TEXT("|") + First;
+	FName First;
+	FName Second;
+
+	friend bool operator==(const FInferencePairKey& Left, const FInferencePairKey& Right)
+	{
+		return Left.First == Right.First && Left.Second == Right.Second;
+	}
+
+	friend uint32 GetTypeHash(const FInferencePairKey& Key)
+	{
+		return HashCombine(GetTypeHash(Key.First), GetTypeHash(Key.Second));
+	}
+};
+
+FInferencePairKey MakeInferencePairKey(const FName FirstClueID, const FName SecondClueID)
+{
+	return FirstClueID.LexicalLess(SecondClueID)
+		? FInferencePairKey{FirstClueID, SecondClueID}
+		: FInferencePairKey{SecondClueID, FirstClueID};
 }
 }
 
@@ -196,7 +210,7 @@ bool UStoryContentCatalog::ValidateDefinition(TArray<FText>& OutErrors) const
 		}
 	}
 
-	TMap<FString, FSoftObjectPath> RegisteredInferencePairs;
+	TMap<FInferencePairKey, FSoftObjectPath> RegisteredInferencePairs;
 	for (const TSoftObjectPtr<UInferenceDefinition>& InferenceReference : Inferences)
 	{
 		UInferenceDefinition* Inference = InferenceReference.LoadSynchronous();
@@ -213,7 +227,7 @@ bool UStoryContentCatalog::ValidateDefinition(TArray<FText>& OutErrors) const
 			continue;
 		}
 
-		const FString PairKey = MakeInferencePairKey(FirstClue->ClueID, SecondClue->ClueID);
+		const FInferencePairKey PairKey = MakeInferencePairKey(FirstClue->ClueID, SecondClue->ClueID);
 		if (const FSoftObjectPath* ExistingPath = RegisteredInferencePairs.Find(PairKey))
 		{
 			OutErrors.Add(FText::FromString(FString::Printf(
