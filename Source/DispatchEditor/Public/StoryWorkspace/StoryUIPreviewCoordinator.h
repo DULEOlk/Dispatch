@@ -56,6 +56,7 @@ private:
 	void ClearOwnedRun(bool bPreserveFailure);
 	void SetState(EStoryUIPreviewState NewState);
 	bool OwnsQueuedPlaySessionRequest() const;
+	bool HasUnrelatedQueuedPlaySessionRequest() const;
 	bool OwnsActivePlaySession() const;
 
 	TOptional<FStoryCluePreviewRequest> PendingRequest;

@@ -81,7 +81,10 @@ FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 	{
 		if (OwnsActivePlaySession())
 		{
-			GUnrealEd->RequestEndPlayMap();
+			if (!HasUnrelatedQueuedPlaySessionRequest())
+			{
+				GUnrealEd->RequestEndPlayMap();
+			}
 		}
 		else if (!GUnrealEd->IsPlayingSessionInEditor() && OwnsQueuedPlaySessionRequest())
 		{
@@ -182,7 +185,14 @@ void FStoryUIPreviewCoordinator::StopPreview()
 
 	if (OwnsActivePlaySession())
 	{
-		GUnrealEd->RequestEndPlayMap();
+		if (HasUnrelatedQueuedPlaySessionRequest())
+		{
+			ClearOwnedRun(bRunFailed);
+		}
+		else
+		{
+			GUnrealEd->RequestEndPlayMap();
+		}
 	}
 	else if (!GUnrealEd->IsPlayingSessionInEditor() && OwnsQueuedPlaySessionRequest())
 	{
@@ -450,6 +460,18 @@ bool FStoryUIPreviewCoordinator::OwnsQueuedPlaySessionRequest() const
 	const TOptional<FRequestPlaySessionParams> QueuedRequest = GUnrealEd->GetPlaySessionRequest();
 	return QueuedRequest.IsSet()
 		&& QueuedRequest->EditorPlaySettings == OwnedPlaySettings.Get();
+}
+
+bool FStoryUIPreviewCoordinator::HasUnrelatedQueuedPlaySessionRequest() const
+{
+	if (GUnrealEd == nullptr || !OwnedPlaySettings.IsValid())
+	{
+		return false;
+	}
+
+	const TOptional<FRequestPlaySessionParams> QueuedRequest = GUnrealEd->GetPlaySessionRequest();
+	return QueuedRequest.IsSet()
+		&& QueuedRequest->EditorPlaySettings != OwnedPlaySettings.Get();
 }
 
 bool FStoryUIPreviewCoordinator::OwnsActivePlaySession() const
