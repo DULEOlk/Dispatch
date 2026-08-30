@@ -120,6 +120,12 @@ bool IsEditorPlaySessionFullyIdle()
 ULevelEditorPlaySettings* QueueSameValueExternalRequest(const FStoryCluePreviewRequest& Request)
 {
 	ULevelEditorPlaySettings* RequestSettings = NewObject<ULevelEditorPlaySettings>(GetTransientPackage());
+	// Config-backed transient settings inherit the mutable editor CDO. Keep this
+	// ownership fixture deterministic even when an earlier test used multiplayer PIE.
+	RequestSettings->SetPlayNetMode(EPlayNetMode::PIE_Standalone);
+	RequestSettings->SetRunUnderOneProcess(true);
+	RequestSettings->SetPlayNumberOfClients(1);
+	RequestSettings->bLaunchSeparateServer = false;
 	FRequestPlaySessionParams Params;
 	Params.SessionDestination = EPlaySessionDestinationType::InProcess;
 	Params.WorldType = EPlaySessionWorldType::PlayInEditor;
