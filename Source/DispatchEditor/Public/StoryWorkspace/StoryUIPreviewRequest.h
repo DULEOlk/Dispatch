@@ -4,9 +4,12 @@
 #include "UObject/SoftObjectPath.h"
 
 class UClueDefinition;
+class UCommissionCardWidgetBase;
+class UCommissionSelectionUIBase;
 class UDayDefinition;
 class UPlayerNotebookWidget;
 class UStoryCampaignDefinition;
+class UUserWidget;
 
 /**
  * An editor-memory value describing the formal content to seed into a Story UI preview.
@@ -18,6 +21,20 @@ struct DISPATCHEDITOR_API FStoryCluePreviewRequest
 	TSoftObjectPtr<UDayDefinition> Day;
 	TArray<TSoftObjectPtr<UClueDefinition>> CollectedClues;
 	TSoftClassPtr<UPlayerNotebookWidget> NotebookWidgetClass;
+	FSoftObjectPath PreviewMap;
+
+	bool Validate(TArray<FText>& OutErrors) const;
+};
+
+/**
+ * A self-contained commission UI preview request. It deliberately references no
+ * Campaign, Day, inventory, save, or runtime commission state.
+ */
+struct DISPATCHEDITOR_API FStoryCommissionPreviewRequest
+{
+	TSoftClassPtr<UCommissionSelectionUIBase> SelectionWidgetClass;
+	TSoftClassPtr<UCommissionCardWidgetBase> CardWidgetClass;
+	TSoftClassPtr<UUserWidget> DispatchWidgetClass;
 	FSoftObjectPath PreviewMap;
 
 	bool Validate(TArray<FText>& OutErrors) const;

@@ -8,6 +8,9 @@
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "StoryWorkspace/StoryUIPreviewRequest.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
+#include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/PlayerNotebookWidget.h"
 
 namespace Dispatch::StoryWorkspace::PreviewRequestTests
@@ -226,6 +229,110 @@ bool FStoryUIPreviewRequestValidationTest::RunTest(const FString& Parameters)
 		bAllMissingErrorsAreActionable &= Error.ToString().Contains(TEXT("<None>"));
 	}
 	TestTrue(TEXT("Every all-missing error includes a relevant placeholder"), bAllMissingErrorsAreActionable);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryCommissionPreviewRequestValidationTest,
+	"Dispatch.Editor.StoryWorkspace.CommissionPreviewRequest",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryCommissionPreviewRequestValidationTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewRequestTests;
+
+	FStoryCommissionPreviewRequest Request;
+	Request.SelectionWidgetClass = UCommissionSelectionUIBase::StaticClass();
+	Request.CardWidgetClass = UCommissionCardWidgetBase::StaticClass();
+	Request.DispatchWidgetClass = UUserWidget::StaticClass();
+	Request.PreviewMap = FSoftObjectPath(TEXT("/Game/Maps/L_MainMenu.L_MainMenu"));
+
+	TArray<FText> Errors;
+	TestTrue(TEXT("Commission preview needs no story assets"), Request.Validate(Errors));
+	TestTrue(TEXT("Complete commission request has no errors"), Errors.IsEmpty());
+
+	FStoryCommissionPreviewRequest MissingSelection = Request;
+	MissingSelection.SelectionWidgetClass.Reset();
+	TestFalse(TEXT("Missing selection Widget fails"), MissingSelection.Validate(Errors));
+	TestTrue(TEXT("Missing selection error is actionable"),
+		ContainsError(Errors, TEXT("Selection Widget"))
+		&& ContainsError(Errors, TEXT("<None>")));
+
+	FStoryCommissionPreviewRequest WrongSelection = Request;
+	WrongSelection.SelectionWidgetClass = TSoftClassPtr<UCommissionSelectionUIBase>(
+		FSoftObjectPath(UUserWidget::StaticClass()));
+	TestFalse(TEXT("Wrong selection Widget parent fails"), WrongSelection.Validate(Errors));
+	TestTrue(TEXT("Wrong selection error names the required parent"),
+		ContainsError(Errors, TEXT("UCommissionSelectionUIBase")));
+
+	FStoryCommissionPreviewRequest MissingCard = Request;
+	MissingCard.CardWidgetClass.Reset();
+	TestFalse(TEXT("Missing card Widget fails"), MissingCard.Validate(Errors));
+	TestTrue(TEXT("Missing card error is actionable"),
+		ContainsError(Errors, TEXT("Card Widget"))
+		&& ContainsError(Errors, TEXT("<None>")));
+
+	FStoryCommissionPreviewRequest WrongCard = Request;
+	WrongCard.CardWidgetClass = TSoftClassPtr<UCommissionCardWidgetBase>(
+		FSoftObjectPath(UUserWidget::StaticClass()));
+	TestFalse(TEXT("Wrong card Widget parent fails"), WrongCard.Validate(Errors));
+	TestTrue(TEXT("Wrong card error names the required parent"),
+		ContainsError(Errors, TEXT("UCommissionCardWidgetBase")));
+
+	FStoryCommissionPreviewRequest MissingDispatch = Request;
+	MissingDispatch.DispatchWidgetClass.Reset();
+	TestFalse(TEXT("Missing dispatch Widget fails"), MissingDispatch.Validate(Errors));
+	TestTrue(TEXT("Missing dispatch error is actionable"),
+		ContainsError(Errors, TEXT("Dispatch Widget"))
+		&& ContainsError(Errors, TEXT("<None>")));
+
+	FStoryCommissionPreviewRequest MissingMap = Request;
+	MissingMap.PreviewMap.Reset();
+	TestFalse(TEXT("Missing commission preview map fails"), MissingMap.Validate(Errors));
+	TestTrue(TEXT("Missing map error is actionable"),
+		ContainsError(Errors, TEXT("Preview map"))
+		&& ContainsError(Errors, TEXT("<None>")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryCommissionPreviewAssetContractTest,
+	"Dispatch.Editor.StoryWorkspace.CommissionPreviewAssetContract",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryCommissionPreviewAssetContractTest::RunTest(const FString& Parameters)
+{
+	const FSoftObjectPath SelectionPath =
+		UStoryWorkspaceEditorSettings::GetDefaultCommissionSelectionWidgetClassPath();
+	const FSoftObjectPath CardPath =
+		UStoryWorkspaceEditorSettings::GetDefaultCommissionCardWidgetClassPath();
+	const FSoftObjectPath DispatchPath =
+		UStoryWorkspaceEditorSettings::GetDefaultCommissionDispatchWidgetClassPath();
+
+	UClass* SelectionClass = Cast<UClass>(SelectionPath.TryLoad());
+	UClass* CardClass = Cast<UClass>(CardPath.TryLoad());
+	UClass* DispatchClass = Cast<UClass>(DispatchPath.TryLoad());
+	TestNotNull(TEXT("Current selection Blueprint class loads"), SelectionClass);
+	TestNotNull(TEXT("Current reusable card Blueprint class loads"), CardClass);
+	TestNotNull(TEXT("Current dispatch dossier Blueprint class loads"), DispatchClass);
+	TestTrue(TEXT("Current selection Blueprint uses UCommissionSelectionUIBase"),
+		SelectionClass != nullptr
+		&& SelectionClass->IsChildOf(UCommissionSelectionUIBase::StaticClass()));
+	TestTrue(TEXT("Current card Blueprint uses UCommissionCardWidgetBase"),
+		CardClass != nullptr
+		&& CardClass->IsChildOf(UCommissionCardWidgetBase::StaticClass()));
+	TestTrue(TEXT("Current dispatch dossier remains a usable UUserWidget"),
+		DispatchClass != nullptr
+		&& DispatchClass->IsChildOf(UUserWidget::StaticClass()));
+
+	FStoryCommissionPreviewRequest Request;
+	Request.SelectionWidgetClass = TSoftClassPtr<UCommissionSelectionUIBase>(SelectionPath);
+	Request.CardWidgetClass = TSoftClassPtr<UCommissionCardWidgetBase>(CardPath);
+	Request.DispatchWidgetClass = TSoftClassPtr<UUserWidget>(DispatchPath);
+	Request.PreviewMap = UStoryWorkspaceEditorSettings::GetDefaultPreviewMapPath();
+	TArray<FText> Errors;
+	TestTrue(TEXT("Default commission preview resources form a valid isolated request"),
+		Request.Validate(Errors));
 	return true;
 }
 

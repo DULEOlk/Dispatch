@@ -16,6 +16,12 @@ class SComboBox;
 template <typename ItemType>
 class SListView;
 
+enum class EStoryWorkspacePreviewType : uint8
+{
+	ClueNotebook,
+	CommissionDispatch
+};
+
 class SStoryValidationPreview : public SCompoundWidget
 {
 public:
@@ -41,6 +47,9 @@ public:
 	bool IsClueCheckedForTesting(const UClueDefinition* Clue) const;
 	bool CanStartPreviewForTesting() const { return CanStartPreview(); }
 	FStoryCluePreviewRequest BuildRequestForTesting() const { return BuildRequest(); }
+	bool SetPreviewTypeForTesting(EStoryWorkspacePreviewType NewType);
+	EStoryWorkspacePreviewType GetPreviewTypeForTesting() const;
+	FStoryCommissionPreviewRequest BuildCommissionRequestForTesting() const;
 	FText GetPreviewButtonLabelForTesting() const { return GetPreviewButtonLabel(); }
 	FText GetPreviewStatusTextForTesting() const { return GetPreviewStatusText(); }
 	void HandlePreviewStateChangedForTesting(EStoryUIPreviewState NewState)
@@ -54,6 +63,7 @@ public:
 private:
 	using FPathItem = TSharedPtr<FSoftObjectPath>;
 	using FTextItem = TSharedPtr<FText>;
+	using FPreviewTypeItem = TSharedPtr<EStoryWorkspacePreviewType>;
 
 	TSharedRef<ITableRow> GenerateValidationRow(
 		TSharedPtr<FStoryContentValidationMessage> Item,
@@ -68,6 +78,7 @@ private:
 		FTextItem Item,
 		const TSharedRef<STableViewBase>& OwnerTable);
 	TSharedRef<SWidget> GenerateDayComboItem(FPathItem Item) const;
+	TSharedRef<SWidget> GeneratePreviewTypeComboItem(FPreviewTypeItem Item) const;
 
 	void RefreshValidation();
 	void RefreshPreviewData();
@@ -83,12 +94,17 @@ private:
 	bool SetClueCheckedPath(const FSoftObjectPath& CluePath, bool bChecked);
 	bool IsClueCheckedPath(const FSoftObjectPath& CluePath) const;
 	FStoryCluePreviewRequest BuildRequest() const;
+	FStoryCommissionPreviewRequest BuildCommissionRequest() const;
+	bool SetPreviewType(EStoryWorkspacePreviewType NewType);
 	bool CanStartPreview() const;
 	bool CanUsePreviewButton() const;
 	FReply HandlePreviewButtonClicked();
 	FText GetPreviewButtonLabel() const;
 	FText GetPreviewStatusText() const;
 	FText GetSelectedDayText() const;
+	FText GetSelectedPreviewTypeText() const;
+	FText GetPreviewRequirementsText() const;
+	EVisibility GetClueConfigurationVisibility() const;
 	FText GetDefinitionLabel(const FSoftObjectPath& Path) const;
 
 	TWeakObjectPtr<UStoryCampaignDefinition> Campaign;
@@ -96,6 +112,8 @@ private:
 	FDelegateHandle PropertyChangedHandle;
 	FDelegateHandle PreviewStateChangedHandle;
 	EStoryUIPreviewState PreviewState = EStoryUIPreviewState::Stopped;
+	EStoryWorkspacePreviewType SelectedPreviewType =
+		EStoryWorkspacePreviewType::ClueNotebook;
 
 	TArray<TSharedPtr<FStoryContentValidationMessage>> ValidationMessages;
 	TArray<FPathItem> DayChoices;
@@ -104,12 +122,14 @@ private:
 	TArray<FPathItem> MatchedInferences;
 	TArray<FText> CatalogPreviewErrors;
 	TArray<FTextItem> PreviewValidationErrors;
+	TArray<FPreviewTypeItem> PreviewTypeChoices;
 	bool bCurrentRequestValid = false;
 	FSoftObjectPath SelectedDayPath;
 	TSet<FSoftObjectPath> SelectedCluePaths;
 
 	TSharedPtr<SListView<TSharedPtr<FStoryContentValidationMessage>>> ValidationListView;
 	TSharedPtr<SComboBox<FPathItem>> DayComboBox;
+	TSharedPtr<SComboBox<FPreviewTypeItem>> PreviewTypeComboBox;
 	TSharedPtr<SListView<FPathItem>> ClueListView;
 	TSharedPtr<SListView<FPathItem>> InferenceListView;
 	TSharedPtr<SListView<FTextItem>> PreviewErrorListView;

@@ -90,6 +90,11 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 {
 	Campaign = InArgs._Campaign;
 	PreviewCoordinator = InArgs._PreviewCoordinator;
+	PreviewTypeChoices = {
+		MakeShared<EStoryWorkspacePreviewType>(
+			EStoryWorkspacePreviewType::ClueNotebook),
+		MakeShared<EStoryWorkspacePreviewType>(
+			EStoryWorkspacePreviewType::CommissionDispatch)};
 	if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = PreviewCoordinator.Pin())
 	{
 		PreviewState = Coordinator->GetState();
@@ -139,18 +144,57 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				.AutoHeight()
 				.Padding(0.0f, 5.0f, 0.0f, 0.0f)
 				[
-					SNew(STextBlock).Text(LOCTEXT("PreviewType", "预览类型：线索笔记"))
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0.0f, 0.0f, 8.0f, 0.0f)
+					[
+						SNew(STextBlock).Text(LOCTEXT("PreviewType", "预览类型"))
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.0f)
+					[
+						SAssignNew(PreviewTypeComboBox, SComboBox<FPreviewTypeItem>)
+						.OptionsSource(&PreviewTypeChoices)
+						.OnGenerateWidget(
+							this,
+							&SStoryValidationPreview::GeneratePreviewTypeComboItem)
+						.OnSelectionChanged_Lambda(
+							[this](const FPreviewTypeItem Item, ESelectInfo::Type)
+							{
+								if (Item.IsValid())
+								{
+									SetPreviewType(*Item);
+								}
+							})
+						[
+							SNew(STextBlock)
+							.Text(this, &SStoryValidationPreview::GetSelectedPreviewTypeText)
+						]
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 5.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock)
+					.Text(this, &SStoryValidationPreview::GetPreviewRequirementsText)
+					.AutoWrapText(true)
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
 				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
 				[
-					SNew(STextBlock).Text(LOCTEXT("DayLabel", "Day"))
+					SNew(STextBlock)
+					.Text(LOCTEXT("DayLabel", "Day"))
+					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
 				[
 					SAssignNew(DayComboBox, SComboBox<FPathItem>)
+					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 					.OptionsSource(&DayChoices)
 					.OnGenerateWidget(this, &SStoryValidationPreview::GenerateDayComboItem)
 					.OnSelectionChanged_Lambda(
@@ -166,12 +210,15 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				.AutoHeight()
 				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
 				[
-					SNew(STextBlock).Text(LOCTEXT("ClueLabel", "Clues（至少选择两个）"))
+					SNew(STextBlock)
+					.Text(LOCTEXT("ClueLabel", "Clues（至少选择两个）"))
+					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
 				[
 					SNew(SBox)
+					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 					.HeightOverride(120.0f)
 					[
 						SAssignNew(ClueListView, SListView<FPathItem>)
@@ -184,12 +231,15 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				.AutoHeight()
 				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
 				[
-					SNew(STextBlock).Text(LOCTEXT("InferenceLabel", "匹配的 Catalog Inferences（只读）"))
+					SNew(STextBlock)
+					.Text(LOCTEXT("InferenceLabel", "匹配的 Catalog Inferences（只读）"))
+					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
 				[
 					SNew(SBox)
+					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 					.HeightOverride(72.0f)
 					[
 						SAssignNew(InferenceListView, SListView<FPathItem>)
@@ -238,6 +288,10 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 	];
 
 	RefreshValidation();
+	if (PreviewTypeComboBox.IsValid() && !PreviewTypeChoices.IsEmpty())
+	{
+		PreviewTypeComboBox->SetSelectedItem(PreviewTypeChoices[0]);
+	}
 	RefreshPreviewData();
 	PropertyChangedHandle = FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(
 		SharedThis(this), &SStoryValidationPreview::HandleObjectPropertyChanged);
@@ -272,6 +326,7 @@ SStoryValidationPreview::~SStoryValidationPreview()
 
 	ValidationListView.Reset();
 	DayComboBox.Reset();
+	PreviewTypeComboBox.Reset();
 	ClueListView.Reset();
 	InferenceListView.Reset();
 	PreviewErrorListView.Reset();
@@ -282,6 +337,7 @@ SStoryValidationPreview::~SStoryValidationPreview()
 	MatchedInferences.Reset();
 	PreviewValidationErrors.Reset();
 	SelectedCluePaths.Reset();
+	PreviewTypeChoices.Reset();
 }
 
 TSharedRef<ITableRow> SStoryValidationPreview::GenerateValidationRow(
@@ -379,6 +435,18 @@ TSharedRef<SWidget> SStoryValidationPreview::GenerateDayComboItem(const FPathIte
 		: FText::GetEmpty());
 }
 
+TSharedRef<SWidget> SStoryValidationPreview::GeneratePreviewTypeComboItem(
+	const FPreviewTypeItem Item) const
+{
+	const EStoryWorkspacePreviewType Type = Item.IsValid()
+		? *Item
+		: EStoryWorkspacePreviewType::ClueNotebook;
+	return SNew(STextBlock).Text(
+		Type == EStoryWorkspacePreviewType::CommissionDispatch
+			? LOCTEXT("CommissionDispatchPreviewOption", "委托派发")
+			: LOCTEXT("ClueNotebookPreviewOption", "线索笔记"));
+}
+
 void SStoryValidationPreview::RefreshValidation()
 {
 	ValidationMessages.Reset();
@@ -464,10 +532,16 @@ void SStoryValidationPreview::RefreshRequestValidation()
 {
 	PreviewValidationErrors.Reset();
 	TArray<FText> RequestErrors;
-	bCurrentRequestValid = BuildRequest().Validate(RequestErrors);
-	for (const FText& CatalogError : CatalogPreviewErrors)
+	bCurrentRequestValid = SelectedPreviewType
+		== EStoryWorkspacePreviewType::CommissionDispatch
+		? BuildCommissionRequest().Validate(RequestErrors)
+		: BuildRequest().Validate(RequestErrors);
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ClueNotebook)
 	{
-		PreviewValidationErrors.Add(MakeShared<FText>(CatalogError));
+		for (const FText& CatalogError : CatalogPreviewErrors)
+		{
+			PreviewValidationErrors.Add(MakeShared<FText>(CatalogError));
+		}
 	}
 	for (const FText& RequestError : RequestErrors)
 	{
@@ -640,6 +714,41 @@ FStoryCluePreviewRequest SStoryValidationPreview::BuildRequest() const
 	return Request;
 }
 
+FStoryCommissionPreviewRequest SStoryValidationPreview::BuildCommissionRequest() const
+{
+	const UStoryWorkspaceEditorSettings* Settings =
+		GetDefault<UStoryWorkspaceEditorSettings>();
+	FStoryCommissionPreviewRequest Request;
+	Request.SelectionWidgetClass = Settings->CommissionSelectionWidgetClass;
+	Request.CardWidgetClass = Settings->CommissionCardWidgetClass;
+	Request.DispatchWidgetClass = Settings->CommissionDispatchWidgetClass;
+	Request.PreviewMap = Settings->PreviewMap;
+	return Request;
+}
+
+bool SStoryValidationPreview::SetPreviewType(
+	const EStoryWorkspacePreviewType NewType)
+{
+	const FPreviewTypeItem* MatchingItem = PreviewTypeChoices.FindByPredicate(
+		[NewType](const FPreviewTypeItem& Item)
+		{
+			return Item.IsValid() && *Item == NewType;
+		});
+	if (MatchingItem == nullptr)
+	{
+		return false;
+	}
+
+	SelectedPreviewType = NewType;
+	if (PreviewTypeComboBox.IsValid()
+		&& PreviewTypeComboBox->GetSelectedItem() != *MatchingItem)
+	{
+		PreviewTypeComboBox->SetSelectedItem(*MatchingItem);
+	}
+	RefreshRequestValidation();
+	return true;
+}
+
 bool SStoryValidationPreview::CanStartPreview() const
 {
 	return PreviewCoordinator.IsValid()
@@ -673,7 +782,15 @@ FReply SStoryValidationPreview::HandlePreviewButtonClicked()
 		RefreshRequestValidation();
 		if (bCurrentRequestValid)
 		{
-			Coordinator->StartCluePreview(BuildRequest());
+			if (SelectedPreviewType
+				== EStoryWorkspacePreviewType::CommissionDispatch)
+			{
+				Coordinator->StartCommissionPreview(BuildCommissionRequest());
+			}
+			else
+			{
+				Coordinator->StartCluePreview(BuildRequest());
+			}
 		}
 	}
 	return FReply::Handled();
@@ -720,6 +837,31 @@ FText SStoryValidationPreview::GetSelectedDayText() const
 		: GetDefinitionLabel(SelectedDayPath);
 }
 
+FText SStoryValidationPreview::GetSelectedPreviewTypeText() const
+{
+	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
+		? LOCTEXT("CommissionDispatchPreviewSelected", "委托派发")
+		: LOCTEXT("ClueNotebookPreviewSelected", "线索笔记");
+}
+
+FText SStoryValidationPreview::GetPreviewRequirementsText() const
+{
+	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
+		? LOCTEXT(
+			"CommissionPreviewRequirements",
+			"隔离预览会创建三份临时委托；无需 Day、线索、NPC、任务接取或 StateTree。")
+		: LOCTEXT(
+			"CluePreviewRequirements",
+			"线索笔记预览需要选择一个 Day 和至少两条 Catalog 线索。");
+}
+
+EVisibility SStoryValidationPreview::GetClueConfigurationVisibility() const
+{
+	return SelectedPreviewType == EStoryWorkspacePreviewType::ClueNotebook
+		? EVisibility::Visible
+		: EVisibility::Collapsed;
+}
+
 FText SStoryValidationPreview::GetDefinitionLabel(const FSoftObjectPath& Path) const
 {
 	if (const UDayDefinition* Day = Cast<UDayDefinition>(Path.TryLoad()))
@@ -751,6 +893,23 @@ FText SStoryValidationPreview::GetDefinitionLabel(const FSoftObjectPath& Path) c
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+bool SStoryValidationPreview::SetPreviewTypeForTesting(
+	const EStoryWorkspacePreviewType NewType)
+{
+	return SetPreviewType(NewType);
+}
+
+EStoryWorkspacePreviewType SStoryValidationPreview::GetPreviewTypeForTesting() const
+{
+	return SelectedPreviewType;
+}
+
+FStoryCommissionPreviewRequest
+SStoryValidationPreview::BuildCommissionRequestForTesting() const
+{
+	return BuildCommissionRequest();
+}
+
 FSoftObjectPath SStoryValidationPreview::GetMatchedInferencePathForTesting(
 	const int32 Index) const
 {

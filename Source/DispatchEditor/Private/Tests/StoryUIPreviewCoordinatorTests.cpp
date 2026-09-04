@@ -9,6 +9,8 @@
 #include "Engine/GameInstance.h"
 #include "GameFramework/PlayerController.h"
 #include "PlayInEditorDataTypes.h"
+#include "Commission/CommissionDefinition.h"
+#include "Commission/CommissionSubsystem.h"
 #include "Quest/ClueDefinition.h"
 #include "Quest/ClueSubsystem.h"
 #include "Settings/LevelEditorPlaySettings.h"
@@ -18,6 +20,8 @@
 #include "StoryWorkspace/StoryUIPreviewCoordinator.h"
 #include "UObject/Package.h"
 #include "Widget/PlayerNotebookWidget.h"
+#include "Widget/CommissionCardWidgetBase.h"
+#include "Widget/CommissionSelectionUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
 #include "UnrealEdGlobals.h"
 
@@ -269,6 +273,17 @@ struct FPreviewTestContext
 			TEXT("/Game/Developers/StoryPreview/L_StoryUIPreview.L_StoryUIPreview"));
 		return Request;
 	}
+
+	FStoryCommissionPreviewRequest MakeValidCommissionRequest() const
+	{
+		FStoryCommissionPreviewRequest Request;
+		Request.SelectionWidgetClass = UCommissionSelectionUIBase::StaticClass();
+		Request.CardWidgetClass = UCommissionCardWidgetBase::StaticClass();
+		Request.DispatchWidgetClass = UPlayerNotebookWidget::StaticClass();
+		Request.PreviewMap = FSoftObjectPath(
+			TEXT("/Game/Developers/StoryPreview/L_StoryUIPreview.L_StoryUIPreview"));
+		return Request;
+	}
 };
 
 void TestSourceAssetsUnchanged(FAutomationTestBase* Test, const FPreviewTestContext& Context)
@@ -318,6 +333,22 @@ void TestGameInstanceWasNotSeeded(FAutomationTestBase* Test, UGameInstance* Game
 	{
 		Test->TestNotEqual(*FString::Printf(TEXT("%s did not begin the preview day"), *Label), Writing->GetCurrentDay(), 7);
 	}
+	if (UCommissionSubsystem* Commissions =
+		GameInstance->GetSubsystem<UCommissionSubsystem>())
+	{
+		Test->TestTrue(
+			*FString::Printf(TEXT("%s has no pending formal commission ID"), *Label),
+			Commissions->GetPendingDispatchCommissionID().IsNone());
+		Test->TestNull(
+			*FString::Printf(TEXT("%s has no pending formal commission asset"), *Label),
+			Commissions->GetPendingDispatchCommissionDefinition());
+		Test->TestFalse(
+			*FString::Printf(TEXT("%s has no formal commission draft"), *Label),
+			Commissions->HasCurrentDraft());
+		Test->TestTrue(
+			*FString::Printf(TEXT("%s has no formal commission instance"), *Label),
+			Commissions->GetCommissionInstances().IsEmpty());
+	}
 }
 
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
@@ -350,6 +381,28 @@ bool FStartPreviewCommand::Update()
 	Test->TestFalse(
 		TEXT("Request assets remain clean while PIE is requested"),
 		Context->Campaign->GetOutermost()->IsDirty());
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FStartCommissionPreviewCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FStartCommissionPreviewCommand::Update()
+{
+	if (GUnrealEd == nullptr || !IsEditorPlaySessionFullyIdle())
+	{
+		Test->AddError(TEXT("Commission preview test requires an idle editor play session."));
+		return true;
+	}
+
+	Test->TestTrue(TEXT("Commission preview starts without story inputs"),
+		Context->Coordinator->StartCommissionPreview(
+			Context->MakeValidCommissionRequest()));
+	Test->TestEqual(TEXT("Commission start enters Starting state"),
+		Context->Coordinator->GetState(),
+		EStoryUIPreviewState::Starting);
 	return true;
 }
 
@@ -455,6 +508,76 @@ bool FInspectPreviewCommand::Update()
 }
 
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FInspectCommissionSelectionCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FInspectCommissionSelectionCommand::Update()
+{
+	UCommissionSelectionUIBase* Selection =
+		Context->Coordinator->GetActiveCommissionSelectionForTesting();
+	Test->TestNotNull(TEXT("Commission selection Widget exists in PIE"), Selection);
+	Test->TestNull(TEXT("Commission preview never creates the clue notebook"),
+		Context->Coordinator->GetActiveNotebookForTesting());
+	if (Selection == nullptr)
+	{
+		return true;
+	}
+
+	Test->TestTrue(TEXT("Commission selection Widget is in the viewport"),
+		Selection->IsInViewport());
+	Test->TestEqual(TEXT("Commission selection owns exactly three preview definitions"),
+		Selection->AvailableCommissions.Num(), 3);
+	for (UCommissionDefinition* Definition : Selection->AvailableCommissions)
+	{
+		Test->TestNotNull(TEXT("Preview definition exists"), Definition);
+		if (Definition != nullptr)
+		{
+			Test->TestTrue(TEXT("Preview definition is transient"),
+				Definition->HasAnyFlags(RF_Transient));
+			Test->TestTrue(TEXT("Preview definition is owned by the selection session"),
+				Definition->GetOuter() == Selection);
+		}
+	}
+
+	UGameInstance* PIEGameInstance = FindPIEGameInstance();
+	TestGameInstanceWasNotSeeded(Test, PIEGameInstance, TEXT("Commission PIE GameInstance"));
+	TestSourceAssetsUnchanged(Test, *Context);
+	Test->TestTrue(TEXT("Selecting a card uses the real selection handler"),
+		Selection->SelectCommissionByIndex(1));
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FInspectCommissionDispatchCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FInspectCommissionDispatchCommand::Update()
+{
+	UCommissionSelectionUIBase* Selection =
+		Context->Coordinator->GetActiveCommissionSelectionForTesting();
+	UUserWidget* DispatchWidget =
+		Context->Coordinator->GetActiveCommissionDispatchForTesting();
+	Test->TestNotNull(TEXT("Coordinator retains preview data owner after selection"),
+		Selection);
+	Test->TestFalse(TEXT("Selection page leaves the viewport after a card click"),
+		Selection != nullptr && Selection->IsInViewport());
+	Test->TestNotNull(TEXT("Card click opens the dispatch dossier Widget"),
+		DispatchWidget);
+	if (DispatchWidget != nullptr)
+	{
+		Test->TestTrue(TEXT("Dispatch dossier is in the PIE viewport"),
+			DispatchWidget->IsInViewport());
+	}
+	TestGameInstanceWasNotSeeded(
+		Test,
+		FindPIEGameInstance(),
+		TEXT("Commission PIE GameInstance after selection"));
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 	FStopPreviewCommand,
 	TSharedRef<FPreviewTestContext>, Context,
 	FAutomationTestBase*, Test);
@@ -495,6 +618,10 @@ bool FWaitForPreviewStoppedCommand::Update()
 	{
 		Test->TestEqual(TEXT("EndPIE returns coordinator to Stopped"), Context->Coordinator->GetState(), EStoryUIPreviewState::Stopped);
 		Test->TestNull(TEXT("EndPIE clears the active notebook"), Context->Coordinator->GetActiveNotebookForTesting());
+		Test->TestNull(TEXT("EndPIE clears the commission selection"),
+			Context->Coordinator->GetActiveCommissionSelectionForTesting());
+		Test->TestNull(TEXT("EndPIE clears the commission dispatch page"),
+			Context->Coordinator->GetActiveCommissionDispatchForTesting());
 		Test->TestTrue(TEXT("Stopped was broadcast"), Context->ObservedStates.Contains(EStoryUIPreviewState::Stopped));
 		return true;
 	}
@@ -1004,6 +1131,28 @@ bool FStoryUIPreviewCoordinatorLifecycleTest::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
 	ADD_LATENT_AUTOMATION_COMMAND(FVerifyLifecycleTransitionsCommand(Context, this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryUICommissionPreviewCoordinatorLifecycleTest,
+	"Dispatch.Editor.StoryWorkspace.PreviewCoordinator.CommissionLifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryUICommissionPreviewCoordinatorLifecycleTest::RunTest(
+	const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
+	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartCommissionPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(
+		Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FInspectCommissionSelectionCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FInspectCommissionDispatchCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(
+		Context, this, FPlatformTime::Seconds()));
 	return true;
 }
 

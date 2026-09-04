@@ -6,6 +6,8 @@
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Widget/PlayerNotebookWidget.h"
+#include "Widget/CommissionCardWidgetBase.h"
+#include "Widget/CommissionSelectionUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
 
 namespace
@@ -236,6 +238,96 @@ bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
 	else if (Cast<UWorld>(PreviewMap.TryLoad()) == nullptr)
 	{
 		AddError(OutErrors, FString::Printf(TEXT("Preview map %s could not be loaded as UWorld."),
+			*DescribePath(PreviewMap)));
+	}
+
+	return OutErrors.IsEmpty();
+}
+
+bool FStoryCommissionPreviewRequest::Validate(TArray<FText>& OutErrors) const
+{
+	OutErrors.Reset();
+
+	const FSoftObjectPath SelectionPath = SelectionWidgetClass.ToSoftObjectPath();
+	if (SelectionPath.IsNull())
+	{
+		AddError(OutErrors, TEXT("Selection Widget class <None> is required."));
+	}
+	else if (UObject* LoadedObject = SelectionPath.TryLoad(); LoadedObject == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Selection Widget class %s could not be loaded."),
+			*DescribePath(SelectionPath)));
+	}
+	else if (UClass* WidgetClass = Cast<UClass>(LoadedObject); WidgetClass == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Selection Widget class %s does not resolve to a UClass."),
+			*DescribePath(SelectionPath)));
+	}
+	else if (!WidgetClass->IsChildOf(UCommissionSelectionUIBase::StaticClass()))
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Selection Widget class %s does not derive from UCommissionSelectionUIBase."),
+			*DescribePath(SelectionPath)));
+	}
+
+	const FSoftObjectPath CardPath = CardWidgetClass.ToSoftObjectPath();
+	if (CardPath.IsNull())
+	{
+		AddError(OutErrors, TEXT("Card Widget class <None> is required."));
+	}
+	else if (UObject* LoadedObject = CardPath.TryLoad(); LoadedObject == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Card Widget class %s could not be loaded."),
+			*DescribePath(CardPath)));
+	}
+	else if (UClass* WidgetClass = Cast<UClass>(LoadedObject); WidgetClass == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Card Widget class %s does not resolve to a UClass."),
+			*DescribePath(CardPath)));
+	}
+	else if (!WidgetClass->IsChildOf(UCommissionCardWidgetBase::StaticClass()))
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Card Widget class %s does not derive from UCommissionCardWidgetBase."),
+			*DescribePath(CardPath)));
+	}
+
+	const FSoftObjectPath DispatchPath = DispatchWidgetClass.ToSoftObjectPath();
+	if (DispatchPath.IsNull())
+	{
+		AddError(OutErrors, TEXT("Dispatch Widget class <None> is required."));
+	}
+	else if (UObject* LoadedObject = DispatchPath.TryLoad(); LoadedObject == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Dispatch Widget class %s could not be loaded."),
+			*DescribePath(DispatchPath)));
+	}
+	else if (UClass* WidgetClass = Cast<UClass>(LoadedObject); WidgetClass == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Dispatch Widget class %s does not resolve to a UClass."),
+			*DescribePath(DispatchPath)));
+	}
+	else if (!WidgetClass->IsChildOf(UUserWidget::StaticClass()))
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Dispatch Widget class %s does not derive from UUserWidget."),
+			*DescribePath(DispatchPath)));
+	}
+
+	if (PreviewMap.IsNull())
+	{
+		AddError(OutErrors, TEXT("Preview map <None> is required."));
+	}
+	else if (Cast<UWorld>(PreviewMap.TryLoad()) == nullptr)
+	{
+		AddError(OutErrors, FString::Printf(
+			TEXT("Preview map %s could not be loaded as UWorld."),
 			*DescribePath(PreviewMap)));
 	}
 

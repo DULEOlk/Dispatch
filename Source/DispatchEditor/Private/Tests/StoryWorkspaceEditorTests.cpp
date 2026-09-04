@@ -4,6 +4,7 @@
 
 #include "AssetTypeActions/AssetTypeActions_StoryCampaign.h"
 #include "AssetTypeActions/StoryCampaignAssetActionRegistration.h"
+#include "Blueprint/UserWidget.h"
 #include "DispatchEditorModule.h"
 #include "EdGraph/EdGraph.h"
 #include "Editor.h"
@@ -33,6 +34,8 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectHash.h"
 #include "Widgets/Docking/SDockTab.h"
+#include "Widget/CommissionCardWidgetBase.h"
+#include "Widget/CommissionSelectionUIBase.h"
 
 namespace
 {
@@ -800,6 +803,70 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		ToolkitOwnedCoordinator.IsValid());
 	TestFalse(TEXT("Toolkit close preserves the stopped coordinator lifecycle"),
 		Coordinator->IsPreviewRunning());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryCommissionPreviewModeTest,
+	"Dispatch.Editor.StoryWorkspace.Editor.CommissionPreviewMode",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
+{
+	FValidationPreviewFixture Fixture;
+	UStoryWorkspaceEditorSettings* MutableSettings =
+		GetMutableDefault<UStoryWorkspaceEditorSettings>();
+	const FSoftObjectPath OriginalPreviewMap = MutableSettings->PreviewMap;
+	const TSoftClassPtr<UCommissionSelectionUIBase> OriginalSelectionClass =
+		MutableSettings->CommissionSelectionWidgetClass;
+	const TSoftClassPtr<UCommissionCardWidgetBase> OriginalCardClass =
+		MutableSettings->CommissionCardWidgetClass;
+	const TSoftClassPtr<UUserWidget> OriginalDispatchClass =
+		MutableSettings->CommissionDispatchWidgetClass;
+
+	MutableSettings->PreviewMap = FSoftObjectPath(TEXT("/Game/Maps/L_MainMenu.L_MainMenu"));
+	MutableSettings->CommissionSelectionWidgetClass =
+		UCommissionSelectionUIBase::StaticClass();
+	MutableSettings->CommissionCardWidgetClass =
+		UCommissionCardWidgetBase::StaticClass();
+	MutableSettings->CommissionDispatchWidgetClass = UUserWidget::StaticClass();
+
+	const TSharedRef<FStoryUIPreviewCoordinator> Coordinator =
+		MakeShared<FStoryUIPreviewCoordinator>();
+	TSharedPtr<SStoryValidationPreview> Widget;
+	SAssignNew(Widget, SStoryValidationPreview)
+		.Campaign(Fixture.Campaign.Get())
+		.PreviewCoordinator(Coordinator);
+
+	TestEqual(TEXT("Validation page defaults to the existing clue preview"),
+		Widget->GetPreviewTypeForTesting(),
+		EStoryWorkspacePreviewType::ClueNotebook);
+	TestTrue(TEXT("Commission dispatch can be selected as a second preview type"),
+		Widget->SetPreviewTypeForTesting(
+			EStoryWorkspacePreviewType::CommissionDispatch));
+	TestTrue(TEXT("Commission preview needs no Day or clue selection"),
+		Widget->CanStartPreviewForTesting());
+
+	const FStoryCommissionPreviewRequest Request =
+		Widget->BuildCommissionRequestForTesting();
+	TArray<FText> Errors;
+	TestTrue(TEXT("Commission page builds a self-contained valid request"),
+		Request.Validate(Errors));
+	TestEqual(TEXT("Selection class comes from editor settings"),
+		Request.SelectionWidgetClass.Get(),
+		UCommissionSelectionUIBase::StaticClass());
+	TestEqual(TEXT("Card class comes from editor settings"),
+		Request.CardWidgetClass.Get(),
+		UCommissionCardWidgetBase::StaticClass());
+	TestEqual(TEXT("Dispatch page class comes from editor settings"),
+		Request.DispatchWidgetClass.Get(),
+		UUserWidget::StaticClass());
+
+	Widget.Reset();
+	MutableSettings->PreviewMap = OriginalPreviewMap;
+	MutableSettings->CommissionSelectionWidgetClass = OriginalSelectionClass;
+	MutableSettings->CommissionCardWidgetClass = OriginalCardClass;
+	MutableSettings->CommissionDispatchWidgetClass = OriginalDispatchClass;
 	return true;
 }
 #endif

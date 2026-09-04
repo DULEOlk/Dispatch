@@ -4,8 +4,11 @@
 #include "Settings/LevelEditorPlaySettings.h"
 #include "StoryWorkspace/StoryUIPreviewRequest.h"
 #include "UObject/StrongObjectPtr.h"
+#include "Blueprint/UserWidget.h"
+#include "Widget/CommissionSelectionUIBase.h"
 
 class UPlayerNotebookWidget;
+class UCommissionDefinition;
 
 enum class EStoryUIPreviewState : uint8
 {
@@ -29,6 +32,7 @@ public:
 	FStoryUIPreviewCoordinator& operator=(const FStoryUIPreviewCoordinator&) = delete;
 
 	bool StartCluePreview(const FStoryCluePreviewRequest& Request);
+	bool StartCommissionPreview(const FStoryCommissionPreviewRequest& Request);
 	void StopPreview();
 
 	bool IsPreviewRunning() const
@@ -43,11 +47,27 @@ public:
 
 	/** Narrow observation for editor automation; production code should use state and delegates. */
 	UPlayerNotebookWidget* GetActiveNotebookForTesting() const { return ActiveNotebook.Get(); }
+	UCommissionSelectionUIBase* GetActiveCommissionSelectionForTesting() const
+	{
+		return ActiveCommissionSelection.Get();
+	}
+	UUserWidget* GetActiveCommissionDispatchForTesting() const
+	{
+		return ActiveCommissionDispatch.Get();
+	}
 
 private:
 	void BindPIEDelegates();
 	void UnbindPIEDelegates();
+	bool CanAcceptPreviewRequest();
+	bool QueuePreviewSession(const FSoftObjectPath& PreviewMap);
 	void HandlePostPIEStarted(bool bIsSimulating);
+	bool StartCluePreviewInPIE(
+		class UGameInstance* GameInstance,
+		class APlayerController* PlayerController);
+	bool StartCommissionPreviewInPIE(class APlayerController* PlayerController);
+	void HandleCommissionSelected(UCommissionDefinition* Definition);
+	void ResetCommissionPreviewUI();
 	void HandleEndPIE(bool bIsSimulating);
 	void HandlePIECanceled();
 	void FailBeforeStart(const FText& Error);
@@ -59,9 +79,12 @@ private:
 	bool HasUnrelatedQueuedPlaySessionRequest() const;
 	bool OwnsActivePlaySession() const;
 
-	TOptional<FStoryCluePreviewRequest> PendingRequest;
+	TOptional<FStoryCluePreviewRequest> PendingClueRequest;
+	TOptional<FStoryCommissionPreviewRequest> PendingCommissionRequest;
 	TStrongObjectPtr<ULevelEditorPlaySettings> OwnedPlaySettings;
 	TWeakObjectPtr<UPlayerNotebookWidget> ActiveNotebook;
+	TStrongObjectPtr<UCommissionSelectionUIBase> ActiveCommissionSelection;
+	TStrongObjectPtr<UUserWidget> ActiveCommissionDispatch;
 	FDelegateHandle PostPIEStartedHandle;
 	FDelegateHandle EndPIEHandle;
 	FDelegateHandle CancelPIEHandle;

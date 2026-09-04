@@ -1,6 +1,7 @@
 #include "StoryWorkspace/StoryUIPreviewCoordinator.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Commission/CommissionDefinition.h"
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
 #include "Editor/UnrealEdEngine.h"
@@ -13,8 +14,11 @@
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
+#include "StoryWorkspace/StoryCommissionPreviewData.h"
 #include "UObject/Package.h"
 #include "Widget/PlayerNotebookWidget.h"
+#include "Widget/CommissionCardWidgetBase.h"
+#include "Widget/CommissionSelectionUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
 #include "UnrealEdGlobals.h"
 
@@ -76,6 +80,7 @@ FPlayablePIEContext FindPlayablePIEContext()
 FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 {
 	UnbindPIEDelegates();
+	ResetCommissionPreviewUI();
 	bStopRequested = true;
 	if (bOwnsPreviewRun && GUnrealEd != nullptr)
 	{
@@ -93,19 +98,16 @@ FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 	}
 
 	ActiveNotebook.Reset();
-	PendingRequest.Reset();
+	PendingClueRequest.Reset();
+	PendingCommissionRequest.Reset();
 	bOwnsPreviewRun = false;
 	OwnedPlaySettings.Reset();
 }
 
 bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest& Request)
 {
-	if (bOwnsPreviewRun)
+	if (!CanAcceptPreviewRequest())
 	{
-		if (!bRunFailed)
-		{
-			LastError = FText::FromString(TEXT("This Story UI preview already owns an active or requested play session."));
-		}
 		return false;
 	}
 
@@ -116,9 +118,62 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 		return false;
 	}
 
+	PendingClueRequest = Request;
+	PendingCommissionRequest.Reset();
+	if (!QueuePreviewSession(Request.PreviewMap))
+	{
+		PendingClueRequest.Reset();
+		return false;
+	}
+	return true;
+}
+
+bool FStoryUIPreviewCoordinator::StartCommissionPreview(
+	const FStoryCommissionPreviewRequest& Request)
+{
+	if (!CanAcceptPreviewRequest())
+	{
+		return false;
+	}
+
+	TArray<FText> ValidationErrors;
+	if (!Request.Validate(ValidationErrors))
+	{
+		FailBeforeStart(JoinValidationErrors(ValidationErrors));
+		return false;
+	}
+
+	PendingCommissionRequest = Request;
+	PendingClueRequest.Reset();
+	if (!QueuePreviewSession(Request.PreviewMap))
+	{
+		PendingCommissionRequest.Reset();
+		return false;
+	}
+	return true;
+}
+
+bool FStoryUIPreviewCoordinator::CanAcceptPreviewRequest()
+{
+	if (!bOwnsPreviewRun)
+	{
+		return true;
+	}
+	if (!bRunFailed)
+	{
+		LastError = FText::FromString(TEXT(
+			"This Story UI preview already owns an active or requested play session."));
+	}
+	return false;
+}
+
+bool FStoryUIPreviewCoordinator::QueuePreviewSession(
+	const FSoftObjectPath& PreviewMap)
+{
 	if (GUnrealEd == nullptr)
 	{
-		FailBeforeStart(FText::FromString(TEXT("Story UI preview requires a running Unreal Editor instance.")));
+		FailBeforeStart(FText::FromString(
+			TEXT("Story UI preview requires a running Unreal Editor instance.")));
 		return false;
 	}
 	if (GUnrealEd->IsPlaySessionInProgress())
@@ -128,8 +183,8 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 		return false;
 	}
 
-	PendingRequest = Request;
 	ActiveNotebook.Reset();
+	ResetCommissionPreviewUI();
 	LastError = FText::GetEmpty();
 	bOwnsPreviewRun = true;
 	bRunFailed = false;
@@ -139,7 +194,7 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 	FRequestPlaySessionParams Params;
 	Params.SessionDestination = EPlaySessionDestinationType::InProcess;
 	Params.WorldType = EPlaySessionWorldType::PlayInEditor;
-	Params.GlobalMapOverride = Request.PreviewMap.GetLongPackageName();
+	Params.GlobalMapOverride = PreviewMap.GetLongPackageName();
 	Params.bAllowOnlineSubsystem = false;
 	OwnedPlaySettings.Reset(NewObject<ULevelEditorPlaySettings>(GetTransientPackage()));
 	OwnedPlaySettings->SetPlayNetMode(EPlayNetMode::PIE_Standalone);
@@ -240,7 +295,8 @@ void FStoryUIPreviewCoordinator::UnbindPIEDelegates()
 
 void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 {
-	if (!bOwnsPreviewRun || State != EStoryUIPreviewState::Starting || !PendingRequest.IsSet())
+	if (!bOwnsPreviewRun || State != EStoryUIPreviewState::Starting
+		|| (!PendingClueRequest.IsSet() && !PendingCommissionRequest.IsSet()))
 	{
 		return;
 	}
@@ -258,7 +314,10 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	}
 
 	TArray<FText> PostStartValidationErrors;
-	if (!PendingRequest->Validate(PostStartValidationErrors))
+	const bool bRequestStillValid = PendingCommissionRequest.IsSet()
+		? PendingCommissionRequest->Validate(PostStartValidationErrors)
+		: PendingClueRequest->Validate(PostStartValidationErrors);
+	if (!bRequestStillValid)
 	{
 		FailActivePreview(FText::FromString(FString::Printf(
 			TEXT("Story UI preview inputs changed after the PIE request was queued:\n%s"),
@@ -267,23 +326,47 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	}
 
 	const FPlayablePIEContext PIEContext = FindPlayablePIEContext();
-	UGameInstance* PIEGameInstance = PIEContext.GameInstance;
-	if (PIEGameInstance == nullptr || PIEContext.PlayerController == nullptr)
+	if (PIEContext.GameInstance == nullptr || PIEContext.PlayerController == nullptr)
 	{
 		FailActivePreview(FText::FromString(
 			TEXT("Story UI preview could not resolve a non-dedicated PIE GameInstance with a local PlayerController.")));
 		return;
 	}
 
-	UStoryCampaignDefinition* Campaign = PendingRequest->Campaign.LoadSynchronous();
+	const bool bStartedInPIE = PendingCommissionRequest.IsSet()
+		? StartCommissionPreviewInPIE(PIEContext.PlayerController)
+		: StartCluePreviewInPIE(
+			PIEContext.GameInstance,
+			PIEContext.PlayerController);
+	if (!bStartedInPIE)
+	{
+		return;
+	}
+
+	LastError = FText::GetEmpty();
+	SetState(EStoryUIPreviewState::Running);
+}
+
+bool FStoryUIPreviewCoordinator::StartCluePreviewInPIE(
+	UGameInstance* PIEGameInstance,
+	APlayerController* PlayerController)
+{
+	if (!PendingClueRequest.IsSet())
+	{
+		FailActivePreview(FText::FromString(
+			TEXT("Story UI preview lost its clue request during PIE startup.")));
+		return false;
+	}
+
+	UStoryCampaignDefinition* Campaign = PendingClueRequest->Campaign.LoadSynchronous();
 	UStoryContentCatalog* Catalog = Campaign != nullptr ? Campaign->ContentCatalog : nullptr;
-	UDayDefinition* Day = PendingRequest->Day.LoadSynchronous();
-	UClass* NotebookWidgetClass = PendingRequest->NotebookWidgetClass.LoadSynchronous();
+	UDayDefinition* Day = PendingClueRequest->Day.LoadSynchronous();
+	UClass* NotebookWidgetClass = PendingClueRequest->NotebookWidgetClass.LoadSynchronous();
 	if (Campaign == nullptr || Catalog == nullptr || Day == nullptr || NotebookWidgetClass == nullptr)
 	{
 		FailActivePreview(FText::FromString(
 			TEXT("Story UI preview inputs became unavailable after validation; reselect the Campaign, Day, and notebook Widget.")));
-		return;
+		return false;
 	}
 
 	UClueSubsystem* PIEClues = PIEGameInstance->GetSubsystem<UClueSubsystem>();
@@ -292,11 +375,11 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	{
 		FailActivePreview(FText::FromString(
 			TEXT("The isolated PIE GameInstance is missing the clue or daily writing subsystem.")));
-		return;
+		return false;
 	}
 
 	PIEClues->SetContentCatalog(Catalog);
-	for (const TSoftObjectPtr<UClueDefinition>& ClueReference : PendingRequest->CollectedClues)
+	for (const TSoftObjectPtr<UClueDefinition>& ClueReference : PendingClueRequest->CollectedClues)
 	{
 		UClueDefinition* Clue = ClueReference.LoadSynchronous();
 		const FName ClueID = Clue != nullptr ? Clue->GetStoryContentID() : NAME_None;
@@ -309,7 +392,7 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 				TEXT("Story UI preview selected clue %s no longer resolves to that exact asset in Campaign ContentCatalog %s."),
 				*ClueReference.ToSoftObjectPath().ToString(),
 				*Catalog->GetPathName())));
-			return;
+			return false;
 		}
 		if (!PIEClues->CollectClueWithContext(
 			ClueID,
@@ -320,7 +403,7 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 			FailActivePreview(FText::FromString(FString::Printf(
 				TEXT("Story UI preview could not collect clue %s into the isolated PIE GameInstance."),
 				*ClueReference.ToSoftObjectPath().ToString())));
-			return;
+			return false;
 		}
 	}
 
@@ -328,25 +411,137 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	{
 		FailActivePreview(FText::FromString(FString::Printf(
 			TEXT("Story UI preview could not begin Day %s (DayNumber %d) in the isolated PIE GameInstance."),
-			*PendingRequest->Day.ToSoftObjectPath().ToString(),
+			*PendingClueRequest->Day.ToSoftObjectPath().ToString(),
 			Day->DayNumber)));
-		return;
+		return false;
 	}
 
 	UPlayerNotebookWidget* Notebook = CreateWidget<UPlayerNotebookWidget>(
-		PIEContext.PlayerController, NotebookWidgetClass);
+		PlayerController, NotebookWidgetClass);
 	if (Notebook == nullptr)
 	{
 		FailActivePreview(FText::FromString(FString::Printf(
 			TEXT("Story UI preview could not create notebook Widget class %s in PIE."),
-			*PendingRequest->NotebookWidgetClass.ToSoftObjectPath().ToString())));
-		return;
+			*PendingClueRequest->NotebookWidgetClass.ToSoftObjectPath().ToString())));
+		return false;
 	}
 
 	Notebook->AddToViewport();
 	ActiveNotebook = Notebook;
-	LastError = FText::GetEmpty();
-	SetState(EStoryUIPreviewState::Running);
+	return true;
+}
+
+bool FStoryUIPreviewCoordinator::StartCommissionPreviewInPIE(
+	APlayerController* PlayerController)
+{
+	if (!PendingCommissionRequest.IsSet())
+	{
+		FailActivePreview(FText::FromString(
+			TEXT("Story UI preview lost its commission request during PIE startup.")));
+		return false;
+	}
+
+	UClass* SelectionClass =
+		PendingCommissionRequest->SelectionWidgetClass.LoadSynchronous();
+	UClass* CardClass = PendingCommissionRequest->CardWidgetClass.LoadSynchronous();
+	UClass* DispatchClass =
+		PendingCommissionRequest->DispatchWidgetClass.LoadSynchronous();
+	if (SelectionClass == nullptr || CardClass == nullptr || DispatchClass == nullptr)
+	{
+		FailActivePreview(FText::FromString(
+			TEXT("Commission preview Widget classes became unavailable after validation.")));
+		return false;
+	}
+
+	UCommissionSelectionUIBase* Selection =
+		CreateWidget<UCommissionSelectionUIBase>(PlayerController, SelectionClass);
+	if (Selection == nullptr)
+	{
+		FailActivePreview(FText::FromString(FString::Printf(
+			TEXT("Commission preview could not create selection Widget class %s in PIE."),
+			*PendingCommissionRequest->SelectionWidgetClass.ToSoftObjectPath().ToString())));
+		return false;
+	}
+
+	Selection->CardWidgetClass = CardClass;
+	Selection->SetIsFocusable(true);
+	Selection->AddToViewport();
+	const TArray<UCommissionDefinition*> Definitions =
+		FStoryCommissionPreviewData::CreateTransientDefinitions(Selection);
+	if (!Selection->InitializeCommissionSelection(Definitions))
+	{
+		Selection->RemoveFromParent();
+		FailActivePreview(FText::FromString(
+			TEXT("Commission preview could not initialize its transient commission choices.")));
+		return false;
+	}
+
+	Selection->OnCommissionSelectedNative.AddRaw(
+		this,
+		&FStoryUIPreviewCoordinator::HandleCommissionSelected);
+	ActiveCommissionSelection.Reset(Selection);
+
+	FInputModeUIOnly InputMode;
+	InputMode.SetWidgetToFocus(Selection->TakeWidget());
+	PlayerController->SetInputMode(InputMode);
+	PlayerController->bShowMouseCursor = true;
+	return true;
+}
+
+void FStoryUIPreviewCoordinator::HandleCommissionSelected(
+	UCommissionDefinition* Definition)
+{
+	UCommissionSelectionUIBase* Selection = ActiveCommissionSelection.Get();
+	if (!PendingCommissionRequest.IsSet()
+		|| !IsValid(Selection)
+		|| !IsValid(Definition)
+		|| Selection->SelectedCommission != Definition)
+	{
+		return;
+	}
+
+	APlayerController* PlayerController = Selection->GetOwningPlayer();
+	UClass* DispatchClass =
+		PendingCommissionRequest->DispatchWidgetClass.LoadSynchronous();
+	UUserWidget* DispatchWidget = PlayerController != nullptr && DispatchClass != nullptr
+		? CreateWidget<UUserWidget>(PlayerController, DispatchClass)
+		: nullptr;
+	if (DispatchWidget == nullptr)
+	{
+		FailActivePreview(FText::FromString(FString::Printf(
+			TEXT("Commission preview could not open dispatch Widget class %s."),
+			*PendingCommissionRequest->DispatchWidgetClass.ToSoftObjectPath().ToString())));
+		return;
+	}
+
+	Selection->OnCommissionSelectedNative.RemoveAll(this);
+	Selection->RemoveFromParent();
+	DispatchWidget->SetIsFocusable(true);
+	DispatchWidget->AddToViewport();
+	ActiveCommissionDispatch.Reset(DispatchWidget);
+
+	FInputModeUIOnly InputMode;
+	InputMode.SetWidgetToFocus(DispatchWidget->TakeWidget());
+	PlayerController->SetInputMode(InputMode);
+	PlayerController->bShowMouseCursor = true;
+}
+
+void FStoryUIPreviewCoordinator::ResetCommissionPreviewUI()
+{
+	if (UCommissionSelectionUIBase* Selection = ActiveCommissionSelection.Get())
+	{
+		Selection->OnCommissionSelectedNative.RemoveAll(this);
+		Selection->AvailableCommissions.Reset();
+		Selection->SelectedCommission = nullptr;
+		Selection->SelectedCommissionIndex = INDEX_NONE;
+		Selection->RemoveFromParent();
+	}
+	if (UUserWidget* DispatchWidget = ActiveCommissionDispatch.Get())
+	{
+		DispatchWidget->RemoveFromParent();
+	}
+	ActiveCommissionDispatch.Reset();
+	ActiveCommissionSelection.Reset();
 }
 
 void FStoryUIPreviewCoordinator::HandleEndPIE(const bool bIsSimulating)
@@ -423,7 +618,9 @@ void FStoryUIPreviewCoordinator::ClearOwnedRun(const bool bPreserveFailure)
 {
 	const bool bKeepFailure = bPreserveFailure || bRunFailed;
 	ActiveNotebook.Reset();
-	PendingRequest.Reset();
+	ResetCommissionPreviewUI();
+	PendingClueRequest.Reset();
+	PendingCommissionRequest.Reset();
 	bOwnsPreviewRun = false;
 	UnbindPIEDelegates();
 	OwnedPlaySettings.Reset();
