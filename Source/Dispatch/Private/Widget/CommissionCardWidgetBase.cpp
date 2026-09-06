@@ -5,6 +5,30 @@
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
+#include "Animation/WidgetAnimation.h"
+
+void UCommissionCardWidgetBase::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	if (IsValid(CommissionDefinition) && CommissionIndex >= 0)
+	{
+		OnCommissionCardHoveredNative.Broadcast(this, true);
+	}
+	if (Anim_Hover && IsValid(CommissionDefinition))
+	{
+		PlayAnimationForward(Anim_Hover);
+	}
+}
+
+void UCommissionCardWidgetBase::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
+{
+	Super::NativeOnMouseLeave(InMouseEvent);
+	OnCommissionCardHoveredNative.Broadcast(this, false);
+	if (Anim_Hover)
+	{
+		PlayAnimationReverse(Anim_Hover);
+	}
+}
 
 void UCommissionCardWidgetBase::NativeConstruct()
 {
@@ -15,6 +39,12 @@ void UCommissionCardWidgetBase::NativeConstruct()
 
 void UCommissionCardWidgetBase::NativeDestruct()
 {
+	OnCommissionCardHoveredNative.Broadcast(this, false);
+	SetCardDimmed(false, true);
+	if (Anim_Hover)
+	{
+		StopAnimation(Anim_Hover);
+	}
 	if (Button_Select)
 	{
 		Button_Select->OnClicked.RemoveAll(this);
@@ -27,6 +57,8 @@ bool UCommissionCardWidgetBase::InitializeCommissionCard(
 	const int32 InIndex)
 {
 	BindSelectionButton();
+	OnCommissionCardHoveredNative.Broadcast(this, false);
+	SetCardDimmed(false, true);
 	CommissionDefinition = IsValid(InDefinition) && !InDefinition->CommissionID.IsNone()
 		? InDefinition
 		: nullptr;
@@ -91,4 +123,23 @@ void UCommissionCardWidgetBase::RefreshBoundWidgets()
 void UCommissionCardWidgetBase::HandleSelectClicked()
 {
 	RequestSelection();
+}
+
+void UCommissionCardWidgetBase::SetCardDimmed(bool bDimmed, bool bInstant)
+{
+	if (bIsDimmed == bDimmed && !bInstant) return;
+	bIsDimmed = bDimmed;
+	if (Anim_Dim)
+	{
+		if (bInstant)
+		{
+			StopAnimation(Anim_Dim);
+			// Evaluate the requested endpoint without leaving a running transition.
+			PlayAnimation(Anim_Dim, bDimmed ? Anim_Dim->GetEndTime() : 0.f);
+			PauseAnimation(Anim_Dim);
+		}
+		else if (bDimmed) PlayAnimationForward(Anim_Dim);
+		else PlayAnimationReverse(Anim_Dim);
+	}
+	OnCardDimmedChanged(bDimmed, bInstant);
 }

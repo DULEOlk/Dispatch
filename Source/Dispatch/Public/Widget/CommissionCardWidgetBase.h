@@ -9,8 +9,10 @@ class UCommissionDefinition;
 class UImage;
 class UTextBlock;
 class UTexture2D;
+class UWidgetAnimation;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnCommissionCardSelectedNative, int32);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCommissionCardHoveredNative, class UCommissionCardWidgetBase*, bool);
 
 UCLASS()
 class DISPATCH_API UCommissionCardWidgetBase : public UUserWidget
@@ -34,6 +36,16 @@ public:
 	TObjectPtr<UTexture2D> CommissionImage = nullptr;
 
 	FOnCommissionCardSelectedNative OnCommissionCardSelectedNative;
+	FOnCommissionCardHoveredNative OnCommissionCardHoveredNative;
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Commission|Selection|Appearance")
+	bool bIsDimmed = false;
+
+	UFUNCTION(BlueprintCallable, Category = "Commission|Selection|Appearance")
+	void SetCardDimmed(bool bDimmed, bool bInstant = false);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Commission|Selection|Appearance")
+	void OnCardDimmedChanged(bool bDimmed, bool bInstant);
 
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
@@ -51,6 +63,16 @@ public:
 	void OnCommissionCardSelected();
 
 protected:
+	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
+
+	UPROPERTY(Transient, BlueprintReadOnly, meta = (BindWidgetAnimOptional), Category = "Commission|Selection|Animation")
+	TObjectPtr<UWidgetAnimation> Anim_Hover;
+
+	// Optional Blueprint animation: normal at its start, dimmed at its end.
+	UPROPERTY(Transient, BlueprintReadOnly, meta = (BindWidgetAnimOptional), Category = "Commission|Selection|Animation")
+	TObjectPtr<UWidgetAnimation> Anim_Dim;
+
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidget), Category = "Commission|Selection|Widgets")
 	TObjectPtr<UButton> Button_Select;
 

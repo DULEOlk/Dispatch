@@ -10,7 +10,7 @@ public class Dispatch : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "DeveloperSettings", "InputCore", "EnhancedInput", "UMG", "Niagara", "AIModule", "NavigationSystem", "GameplayTags", "StateTreeModule", "GameplayStateTreeModule" });
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "MovieScene" });
 
 		if (Target.bBuildEditor)
 		{

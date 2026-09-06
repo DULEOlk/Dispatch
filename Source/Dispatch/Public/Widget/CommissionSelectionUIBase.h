@@ -32,6 +32,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Commission|Selection")
 	int32 SelectedCommissionIndex = INDEX_NONE;
 
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Commission|Selection")
+	int32 HoveredCommissionIndex = INDEX_NONE;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Selection|Appearance", meta = (ClampMin = "0.0"))
 	float CardSpacing = 40.0f;
 
@@ -55,7 +58,7 @@ public:
 
 protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidget), Category = "Commission|Selection|Widgets")
-	TObjectPtr<UHorizontalBox> Panel_CommissionCards;
+	TObjectPtr<UHorizontalBox> Box_CommissionCards;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UCommissionCardWidgetBase>> SpawnedCommissionCards;
@@ -65,4 +68,6 @@ private:
 	void ClearCards();
 
 	void HandleCardSelected(int32 InIndex);
+	void HandleCardHovered(UCommissionCardWidgetBase* Card, bool bHovered);
+	TWeakObjectPtr<UCommissionCardWidgetBase> HoveredCard;
 };

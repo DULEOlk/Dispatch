@@ -46,7 +46,7 @@ bool UCommissionSelectionUIBase::InitializeCommissionSelection(
 void UCommissionSelectionUIBase::RebuildCards()
 {
 	ClearCards();
-	if (!Panel_CommissionCards || !WidgetTree || !CardWidgetClass)
+	if (!Box_CommissionCards || !WidgetTree || !CardWidgetClass)
 	{
 		return;
 	}
@@ -61,7 +61,7 @@ void UCommissionSelectionUIBase::RebuildCards()
 			continue;
 		}
 
-		UHorizontalBoxSlot* CardSlot = Panel_CommissionCards->AddChildToHorizontalBox(Card);
+		UHorizontalBoxSlot* CardSlot = Box_CommissionCards->AddChildToHorizontalBox(Card);
 		if (CardSlot)
 		{
 			CardSlot->SetPadding(FMargin(Index > 0 ? CardSpacing : 0.0f, 0.0f, 0.0f, 0.0f));
@@ -72,22 +72,27 @@ void UCommissionSelectionUIBase::RebuildCards()
 			this, &UCommissionSelectionUIBase::HandleCardSelected);
 		Card->InitializeCommissionCard(AvailableCommissions[Index], Index);
 		SpawnedCommissionCards.Add(Card);
+		Card->OnCommissionCardHoveredNative.AddUObject(this, &UCommissionSelectionUIBase::HandleCardHovered);
 	}
 }
 
 void UCommissionSelectionUIBase::ClearCards()
 {
+	HoveredCard.Reset();
+	HoveredCommissionIndex = INDEX_NONE;
 	for (UCommissionCardWidgetBase* Card : SpawnedCommissionCards)
 	{
 		if (Card)
 		{
 			Card->OnCommissionCardSelectedNative.RemoveAll(this);
+			Card->OnCommissionCardHoveredNative.RemoveAll(this);
+			Card->SetCardDimmed(false, true);
 		}
 	}
 	SpawnedCommissionCards.Reset();
-	if (Panel_CommissionCards)
+	if (Box_CommissionCards)
 	{
-		Panel_CommissionCards->ClearChildren();
+		Box_CommissionCards->ClearChildren();
 	}
 }
 
@@ -109,4 +114,26 @@ bool UCommissionSelectionUIBase::SelectCommissionByIndex(const int32 InIndex)
 void UCommissionSelectionUIBase::HandleCardSelected(const int32 InIndex)
 {
 	SelectCommissionByIndex(InIndex);
+}
+
+void UCommissionSelectionUIBase::HandleCardHovered(UCommissionCardWidgetBase* Card, bool bHovered)
+{
+	if (!IsValid(Card) || !SpawnedCommissionCards.Contains(Card)) return;
+	if (bHovered)
+	{
+		if (!IsValid(Card->CommissionDefinition) || Card->CommissionIndex < 0) return;
+		HoveredCard = Card;
+		HoveredCommissionIndex = Card->CommissionIndex;
+	}
+	else
+	{
+		// A late leave from the previous card must not clear the new hover.
+		if (HoveredCard.Get() != Card) return;
+		HoveredCard.Reset();
+		HoveredCommissionIndex = INDEX_NONE;
+	}
+	for (UCommissionCardWidgetBase* Other : SpawnedCommissionCards)
+	{
+		if (IsValid(Other)) Other->SetCardDimmed(HoveredCard.IsValid() && Other != HoveredCard.Get());
+	}
 }

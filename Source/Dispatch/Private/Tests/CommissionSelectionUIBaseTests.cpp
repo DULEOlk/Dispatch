@@ -1,6 +1,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Animation/WidgetAnimation.h"
+#include "UObject/UnrealType.h"
+#include "Widgets/SWidget.h"
 
 #include "Commission/CommissionDefinition.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
@@ -8,6 +11,7 @@
 #include "Components/Button.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/CommissionSelectionUIBase.h"
@@ -130,6 +134,101 @@ bool FCommissionSelectionResetsOnReinitializeTest::RunTest(const FString& Parame
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSelectionExposesDesignerLayoutBoundsTest,
+	"Dispatch.Widget.CommissionSelection.ExposesDesignerLayoutBounds",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSelectionExposesDesignerLayoutBoundsTest::RunTest(
+	const FString& Parameters)
+{
+	UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(
+		nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+	TestNotNull(TEXT("Selection Blueprint class loads"), SelectionClass);
+	if (!SelectionClass)
+	{
+		return false;
+	}
+
+	const UWidgetBlueprintGeneratedClass* GeneratedClass =
+		Cast<UWidgetBlueprintGeneratedClass>(SelectionClass);
+	TestNotNull(TEXT("Selection uses a Widget Blueprint generated class"), GeneratedClass);
+	if (!GeneratedClass)
+	{
+		return false;
+	}
+
+	UWidgetTree* Archetype = GeneratedClass->GetWidgetTreeArchetype();
+	TestNotNull(TEXT("Selection Blueprint owns a designer WidgetTree"), Archetype);
+	if (!Archetype)
+	{
+		return false;
+	}
+
+	USizeBox* LayoutBounds = Cast<USizeBox>(
+		Archetype->FindWidget(TEXT("Panel_CommissionCards")));
+	UHorizontalBox* DynamicCards = Cast<UHorizontalBox>(
+		Archetype->FindWidget(TEXT("Box_CommissionCards")));
+	TestNotNull(TEXT("The empty card area has an explicit designer layout container"), LayoutBounds);
+	TestNotNull(TEXT("The layout container owns a separate dynamic card row"), DynamicCards);
+	if (!LayoutBounds || !DynamicCards)
+	{
+		return false;
+	}
+
+	TestTrue(TEXT("The card area remains visible in Designer without runtime children"),
+		LayoutBounds->GetWidthOverride() > 0.0f
+		&& LayoutBounds->GetHeightOverride() > 0.0f);
+	TestEqual(TEXT("The dynamic card row is centered inside the designer bounds"),
+		LayoutBounds->GetContent(), static_cast<UWidget*>(DynamicCards));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionCardKeepsArtworkVisibleTest,
+	"Dispatch.Widget.CommissionSelection.CardKeepsArtworkVisible",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionCardKeepsArtworkVisibleTest::RunTest(const FString& Parameters)
+{
+	UClass* CardClass = LoadClass<UCommissionCardWidgetBase>(
+		nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionCard.WBP_CommissionCard_C"));
+	TestNotNull(TEXT("Card Blueprint class loads"), CardClass);
+	if (!CardClass)
+	{
+		return false;
+	}
+
+	const UWidgetBlueprintGeneratedClass* GeneratedClass =
+		Cast<UWidgetBlueprintGeneratedClass>(CardClass);
+	TestNotNull(TEXT("Card uses a Widget Blueprint generated class"), GeneratedClass);
+	if (!GeneratedClass)
+	{
+		return false;
+	}
+
+	UWidgetTree* Archetype = GeneratedClass->GetWidgetTreeArchetype();
+	TestNotNull(TEXT("Card Blueprint owns a designer WidgetTree"), Archetype);
+	if (!Archetype)
+	{
+		return false;
+	}
+
+	const UButton* SelectButton = Cast<UButton>(
+		Archetype->FindWidget(TEXT("Button_Select")));
+	TestNotNull(TEXT("Card Blueprint contains its click layer"), SelectButton);
+	if (!SelectButton)
+	{
+		return false;
+	}
+
+	TestTrue(TEXT("The full-card click layer does not cover the artwork"),
+		FMath::IsNearlyZero(SelectButton->GetRenderOpacity()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCommissionSelectionUsesBlueprintAuthoredDynamicCardsTest,
 	"Dispatch.Widget.CommissionSelection.UsesBlueprintAuthoredDynamicCards",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -173,7 +272,7 @@ bool FCommissionSelectionUsesBlueprintAuthoredDynamicCardsTest::RunTest(
 	}
 
 	UHorizontalBox* CardPanel = Cast<UHorizontalBox>(
-		SelectionArchetype->FindWidget(TEXT("Panel_CommissionCards")));
+		SelectionArchetype->FindWidget(TEXT("Box_CommissionCards")));
 	TestNotNull(TEXT("Selection Blueprint exposes its dynamic card panel"), CardPanel);
 
 	auto RequireDesignerVariable = [this, CardArchetype](
@@ -207,7 +306,7 @@ bool FCommissionSelectionUsesBlueprintAuthoredDynamicCardsTest::RunTest(
 	TestTrue(TEXT("Selection Blueprint instance initializes"), Selection->Initialize());
 	Selection->CardWidgetClass = CardClass;
 	UHorizontalBox* RuntimePanel = Cast<UHorizontalBox>(
-		Selection->WidgetTree->FindWidget(TEXT("Panel_CommissionCards")));
+		Selection->WidgetTree->FindWidget(TEXT("Box_CommissionCards")));
 	TestNotNull(TEXT("Runtime selection contains the authored card panel"), RuntimePanel);
 	if (!RuntimePanel)
 	{
@@ -245,6 +344,78 @@ bool FCommissionSelectionUsesBlueprintAuthoredDynamicCardsTest::RunTest(
 				Definitions[Index]);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionCardHoverInteractionTest,
+	"Dispatch.Widget.CommissionSelection.HoverInteraction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionCardHoverInteractionTest::RunTest(const FString& Parameters)
+{
+	UClass* CardClass = LoadClass<UCommissionCardWidgetBase>(nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionCard.WBP_CommissionCard_C"));
+	if (!TestNotNull(TEXT("Card class loads"), CardClass)) return false;
+	auto* Card = NewObject<UCommissionCardWidgetBase>(GetTransientPackage(), CardClass);
+	Card->Initialize();
+	Card->InitializeCommissionCard(Dispatch::CommissionSelectionTests::MakeCommission(
+		Card, TEXT("Preview.Hover"), TEXT("Hover test")), 0);
+	const auto* Property = FindFProperty<FObjectPropertyBase>(CardClass, TEXT("Anim_Hover"));
+	auto* Animation = Property ? Cast<UWidgetAnimation>(Property->GetObjectPropertyValue_InContainer(Card)) : nullptr;
+	if (!TestNotNull(TEXT("Designer animation binds to the native card instance"), Animation)) return false;
+	TSharedRef<SWidget> SlateCard = Card->TakeWidget();
+	SlateCard->OnMouseEnter(FGeometry(), FPointerEvent());
+	TestTrue(TEXT("Mouse enter starts hover animation"), Card->IsAnimationPlaying(Animation));
+	TestTrue(TEXT("Mouse enter plays forward"), Card->IsAnimationPlayingForward(Animation));
+	SlateCard->OnMouseLeave(FPointerEvent());
+	TestFalse(TEXT("Mouse leave reverses hover animation"), Card->IsAnimationPlayingForward(Animation));
+	SlateCard->OnMouseEnter(FGeometry(), FPointerEvent());
+	TestTrue(TEXT("Rapid re-entry resumes forward"), Card->IsAnimationPlayingForward(Animation));
+	TestTrue(TEXT("Hover preserves commission selection"), Card->RequestSelection());
+	Card->StopAllAnimations();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionCardDimPeersTest,
+	"Dispatch.Widget.CommissionSelection.HoverDimsPeers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionCardDimPeersTest::RunTest(const FString& Parameters)
+{
+	UClass* Class = LoadClass<UCommissionSelectionUIBase>(nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+	if (!TestNotNull(TEXT("Selection class"), Class)) return false;
+	auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), Class);
+	Selection->Initialize();
+	Selection->InitializeCommissionSelection({
+		Dispatch::CommissionSelectionTests::MakeCommission(Selection, TEXT("One"), TEXT("One")),
+		Dispatch::CommissionSelectionTests::MakeCommission(Selection, TEXT("Two"), TEXT("Two")),
+		Dispatch::CommissionSelectionTests::MakeCommission(Selection, TEXT("Three"), TEXT("Three"))});
+	auto* Panel = Cast<UHorizontalBox>(Selection->WidgetTree->FindWidget(TEXT("Box_CommissionCards")));
+	if (!Panel || !TestEqual(TEXT("Three cards created"), Panel->GetChildrenCount(), 3)) return false;
+	auto* A = CastChecked<UCommissionCardWidgetBase>(Panel->GetChildAt(0));
+	auto* B = CastChecked<UCommissionCardWidgetBase>(Panel->GetChildAt(1));
+	auto* C = CastChecked<UCommissionCardWidgetBase>(Panel->GetChildAt(2));
+	const auto SlateA = A->TakeWidget();
+	const auto SlateB = B->TakeWidget();
+	TestTrue(TEXT("All cards initially normal"), !A->bIsDimmed && !B->bIsDimmed && !C->bIsDimmed);
+	SlateA->OnMouseEnter(FGeometry(), FPointerEvent());
+	TestTrue(TEXT("Only peers dim"), !A->bIsDimmed && B->bIsDimmed && C->bIsDimmed);
+	SlateB->OnMouseEnter(FGeometry(), FPointerEvent());
+	SlateA->OnMouseLeave(FPointerEvent());
+	TestTrue(TEXT("Late leave preserves new hover"), A->bIsDimmed && !B->bIsDimmed && C->bIsDimmed);
+	TestEqual(TEXT("New hover tracked"), Selection->HoveredCommissionIndex, 1);
+	TestTrue(TEXT("Dimmed card remains selectable"), A->RequestSelection());
+	SlateB->OnMouseLeave(FPointerEvent());
+	TestTrue(TEXT("Leaving restores all cards"), !A->bIsDimmed && !B->bIsDimmed && !C->bIsDimmed);
+	SlateA->OnMouseEnter(FGeometry(), FPointerEvent());
+	Selection->InitializeCommissionSelection({});
+	TestEqual(TEXT("Reinitialize clears hover"), Selection->HoveredCommissionIndex, INDEX_NONE);
+	TestTrue(TEXT("Detached peers reset"), !B->bIsDimmed && !C->bIsDimmed);
+	SlateA->OnMouseEnter(FGeometry(), FPointerEvent());
+	TestEqual(TEXT("Old card callbacks disconnected"), Selection->HoveredCommissionIndex, INDEX_NONE);
+	A->StopAllAnimations();
+	B->StopAllAnimations();
 	return true;
 }
 
