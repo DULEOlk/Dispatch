@@ -419,4 +419,40 @@ bool FCommissionCardDimPeersTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionIdleDimOptionTest,
+	"Dispatch.Widget.CommissionSelection.IdleDimOption",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionIdleDimOptionTest::RunTest(const FString& Parameters)
+{
+	auto* Option = FindFProperty<FBoolProperty>(UCommissionSelectionUIBase::StaticClass(), TEXT("bDimCardsWhenIdle"));
+	if (!TestNotNull(TEXT("Idle dim option exposed"), Option)) return false;
+	UClass* Class = LoadClass<UCommissionSelectionUIBase>(nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+	if (!TestNotNull(TEXT("Selection class"), Class)) return false;
+	auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), Class);
+	Selection->Initialize();
+	TestFalse(TEXT("Default preserves normal idle cards"), Option->GetPropertyValue_InContainer(Selection));
+	Option->SetPropertyValue_InContainer(Selection, true);
+	TArray<UCommissionDefinition*> Definitions = {
+		Dispatch::CommissionSelectionTests::MakeCommission(Selection, TEXT("One"), TEXT("One")),
+		Dispatch::CommissionSelectionTests::MakeCommission(Selection, TEXT("Two"), TEXT("Two"))};
+	Selection->InitializeCommissionSelection(Definitions);
+	auto* Panel = Cast<UHorizontalBox>(Selection->WidgetTree->FindWidget(TEXT("Box_CommissionCards")));
+	if (!Panel || !TestEqual(TEXT("Two cards"), Panel->GetChildrenCount(), 2)) return false;
+	auto* A = CastChecked<UCommissionCardWidgetBase>(Panel->GetChildAt(0));
+	auto* B = CastChecked<UCommissionCardWidgetBase>(Panel->GetChildAt(1));
+	TestTrue(TEXT("Enabled option starts all dimmed"), A->bIsDimmed && B->bIsDimmed);
+	const auto SlateA = A->TakeWidget();
+	SlateA->OnMouseEnter(FGeometry(), FPointerEvent());
+	TestTrue(TEXT("Hover only brightens target"), !A->bIsDimmed && B->bIsDimmed);
+	SlateA->OnMouseLeave(FPointerEvent());
+	TestTrue(TEXT("Leave returns all to dim"), A->bIsDimmed && B->bIsDimmed);
+	Selection->InitializeCommissionSelection(Definitions);
+	TestTrue(TEXT("Reopen starts dimmed"), CastChecked<UCommissionCardWidgetBase>(Panel->GetChildAt(0))->bIsDimmed);
+	Selection->InitializeCommissionSelection({});
+	A->StopAllAnimations();
+	B->StopAllAnimations();
+	return true;
+}
+
 #endif

@@ -16,9 +16,36 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "UObject/SavePackage.h"
+#include "Widget/CommissionCardWidgetBase.h"
+#include "Animation/UMGSequencePlayer.h"
+#include "UObject/UnrealType.h"
+#include "Misc/AutomationTest.h"
+#include "Components/TextBlock.h"
+#include "Components/CanvasPanelSlot.h"
+
+int32 OrganizeCommissionDispatchBlueprint();
 
 int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params, TEXT("OrganizeDispatch"))) return OrganizeCommissionDispatchBlueprint();
+    if (FParse::Param(*Params, TEXT("InspectDispatch")))
+    {
+        auto* DispatchBP = LoadObject<UWidgetBlueprint>(nullptr, TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+        if (!DispatchBP || !DispatchBP->WidgetTree) return 1;
+        UE_LOG(LogTemp, Display, TEXT("DispatchInspect Parent=%s Animations=%d"), *GetPathNameSafe(DispatchBP->ParentClass), DispatchBP->Animations.Num());
+        DispatchBP->WidgetTree->ForEachWidget([](UWidget* W)
+        {
+            auto* Image = Cast<UImage>(W);
+            auto* Text = Cast<UTextBlock>(W);
+            auto* Slot = Cast<UCanvasPanelSlot>(W->Slot);
+            UE_LOG(LogTemp, Display, TEXT("DispatchInspect %s type=%s parent=%s text=[%s] brush=%s pos=%s size=%s z=%d"),
+                *W->GetName(), *W->GetClass()->GetName(), *GetNameSafe(W->GetParent()),
+                Text ? *Text->GetText().ToString().Replace(TEXT("\n"), TEXT(" / ")) : TEXT(""),
+                Image ? *GetPathNameSafe(Image->GetBrush().GetResourceObject()) : TEXT("-"),
+                Slot ? *Slot->GetPosition().ToString() : TEXT("-"), Slot ? *Slot->GetSize().ToString() : TEXT("-"), Slot ? Slot->GetZOrder() : 0);
+        });
+        return 0;
+    }
     auto* BP = LoadObject<UWidgetBlueprint>(nullptr, TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionCard.WBP_CommissionCard"));
     if (!BP || !BP->WidgetTree) return 1;
     BP->WidgetTree->ForEachWidget([](UWidget* W)
@@ -37,6 +64,43 @@ int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
             UE_LOG(LogTemp, Display, TEXT("CardEffects Binding %s root=%d"), *B.WidgetName.ToString(), B.bIsRootWidget);
         if (Anim->GetFName() == TEXT("Anim_Hover")) Hover = Anim;
         if (Anim->GetFName() == TEXT("Anim_Dim")) Dim = Anim;
+    }
+    if (FParse::Param(*Params, TEXT("RepairDimBinding")))
+    {
+        if (!Dim || !Dim->MovieScene) return 1;
+        const FString Filename = FPackageName::LongPackageNameToFilename(BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+        const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") / (TEXT("DimBinding_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"))) / TEXT("WBP_CommissionCard.uasset");
+        IFileManager::Get().MakeDirectory(*FPaths::GetPath(Backup), true);
+        if (IFileManager::Get().Copy(*Backup, *Filename, false) != COPY_OK) return 1;
+        BP->Modify();
+        Dim->MovieScene->Rename(TEXT("Anim_Dim"), Dim, REN_DontCreateRedirectors);
+        FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+        FKismetEditorUtilities::CompileBlueprint(BP);
+        if (BP->Status == BS_Error) return 1;
+        FSavePackageArgs Args;
+        Args.TopLevelFlags = RF_Public | RF_Standalone;
+        return UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args) ? 0 : 1;
+    }
+    if (FParse::Param(*Params, TEXT("Probe")))
+    {
+        auto* Card = NewObject<UCommissionCardWidgetBase>(GetTransientPackage(), BP->GeneratedClass);
+        Card->Initialize();
+        Card->TakeWidget();
+        auto* Property = FindFProperty<FObjectPropertyBase>(Card->GetClass(), TEXT("Anim_Dim"));
+        auto* Bound = Property ? Cast<UWidgetAnimation>(Property->GetObjectPropertyValue_InContainer(Card)) : nullptr;
+        UE_LOG(LogTemp, Display, TEXT("CardEffects PROBE bound=%s initial=%s"), *GetNameSafe(Bound), *Card->GetColorAndOpacity().ToString());
+        if (!Bound) return 1;
+        Card->SetCardDimmed(true);
+        Card->FlushAnimations();
+        Card->SetAnimationCurrentTime(Bound, .15f);
+        Card->FlushAnimations();
+        UE_LOG(LogTemp, Display, TEXT("CardEffects PROBE dimmed=%d color=%s"), Card->bIsDimmed, *Card->GetColorAndOpacity().ToString());
+        Card->PlayAnimation(Bound, .15f);
+        Card->FlushAnimations();
+        UE_LOG(LogTemp, Display, TEXT("CardEffects PROBE explicitPlayback=%s"), *Card->GetColorAndOpacity().ToString());
+        const bool bApplied = Card->GetColorAndOpacity().R < .8f;
+        Card->StopAllAnimations();
+        return bApplied ? 0 : 1;
     }
     if (FParse::Param(*Params, TEXT("Verify")))
     {
@@ -123,7 +187,7 @@ int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
 
     Dim = NewObject<UWidgetAnimation>(BP, TEXT("Anim_Dim"), RF_Transactional);
     Dim->SetDisplayLabel(TEXT("Anim_Dim"));
-    Dim->MovieScene = NewObject<UMovieScene>(Dim, TEXT("MovieScene"), RF_Transactional);
+    Dim->MovieScene = NewObject<UMovieScene>(Dim, TEXT("Anim_Dim"), RF_Transactional);
     Dim->MovieScene->SetTickResolutionDirectly(FFrameRate(24000, 1));
     Dim->MovieScene->SetDisplayRate(FFrameRate(30, 1));
     const FFrameNumber DimEnd(3600);
@@ -156,3 +220,14 @@ int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
     UE_LOG(LogTemp, Display, TEXT("CardEffects SAVED; backup=%s"), *Backup);
     return 0;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionCardDimPlaybackTest,
+    "Dispatch.Widget.CommissionSelection.DimPlayback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionCardDimPlaybackTest::RunTest(const FString& Parameters)
+{
+    auto* Probe = NewObject<UCommissionCardEffectsCommandlet>();
+    return TestEqual(TEXT("Dim animation changes actual runtime RGB"), Probe->Main(TEXT("-Probe")), 0);
+}
+#endif

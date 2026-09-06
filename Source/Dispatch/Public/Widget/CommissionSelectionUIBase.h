@@ -38,6 +38,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Selection|Appearance", meta = (ClampMin = "0.0"))
 	float CardSpacing = 40.0f;
 
+	/** When enabled, all cards are dim until one is hovered. Uses the authored Anim_Dim. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Selection|Appearance",
+		meta = (DisplayName = "无悬浮时全部压暗"))
+	bool bDimCardsWhenIdle = false;
+
 	FOnCommissionSelectedNative OnCommissionSelectedNative;
 
 	virtual void NativeConstruct() override;
@@ -66,6 +71,7 @@ protected:
 private:
 	void RebuildCards();
 	void ClearCards();
+	void RefreshCardDimming(bool bInstant = false);
 
 	void HandleCardSelected(int32 InIndex);
 	void HandleCardHovered(UCommissionCardWidgetBase* Card, bool bHovered);

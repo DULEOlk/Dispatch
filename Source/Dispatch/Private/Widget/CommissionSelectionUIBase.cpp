@@ -74,6 +74,7 @@ void UCommissionSelectionUIBase::RebuildCards()
 		SpawnedCommissionCards.Add(Card);
 		Card->OnCommissionCardHoveredNative.AddUObject(this, &UCommissionSelectionUIBase::HandleCardHovered);
 	}
+	RefreshCardDimming(true);
 }
 
 void UCommissionSelectionUIBase::ClearCards()
@@ -132,8 +133,17 @@ void UCommissionSelectionUIBase::HandleCardHovered(UCommissionCardWidgetBase* Ca
 		HoveredCard.Reset();
 		HoveredCommissionIndex = INDEX_NONE;
 	}
+	RefreshCardDimming();
+}
+
+void UCommissionSelectionUIBase::RefreshCardDimming(bool bInstant)
+{
 	for (UCommissionCardWidgetBase* Other : SpawnedCommissionCards)
 	{
-		if (IsValid(Other)) Other->SetCardDimmed(HoveredCard.IsValid() && Other != HoveredCard.Get());
+		if (IsValid(Other))
+		{
+			const bool bDimmed = HoveredCard.IsValid() ? Other != HoveredCard.Get() : bDimCardsWhenIdle;
+			Other->SetCardDimmed(bDimmed, bInstant);
+		}
 	}
 }
