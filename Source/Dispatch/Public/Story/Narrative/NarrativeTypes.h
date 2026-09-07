@@ -58,7 +58,7 @@ struct DISPATCH_API FStoryFactKey
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	EStoryFactType Type = EStoryFactType::StoryTag;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ToolTip = "事实所属的内容 DA。配置 Catalog 的 Campaign 会检查类型和登记；不要填写旧数据表。"))
 	TSoftObjectPtr<UObject> SourceAsset;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
@@ -197,7 +197,7 @@ struct DISPATCH_API FNarrativeCondition
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FStoryFactValue ExpectedValue;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ToolTip = "反转有效比较。缺失或类型不匹配的值不会因取反而满足；判断未获得请使用 NotExists。"))
 	bool bInvert = false;
 };
 
@@ -206,7 +206,7 @@ struct DISPATCH_API FNarrativeConditionSet
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ToolTip = "组内全部满足；多个组之间任一组满足。空组无条件满足。"))
 	TArray<FNarrativeCondition> AllConditions;
 };
 
@@ -249,10 +249,10 @@ struct DISPATCH_API FNarrativeTransitionDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FName NextNodeID = NAME_None;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ToolTip = "数值越大越优先。同优先级按数组先后选择；建议为竞争分支设置不同优先级。"))
 	int32 Priority = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ToolTip = "其他分支都不满足时选择。每个节点最多一个默认分支；默认分支不得填写条件。"))
 	bool bDefault = false;
 };
 
@@ -277,7 +277,7 @@ struct DISPATCH_API FNarrativeActionDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	ENarrativeActionType Type = ENarrativeActionType::None;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ToolTip = "按动作选择正式 DA：信件、对话、委托、线索或日期。等待线索不等于发放线索。"))
 	TSoftObjectPtr<UObject> ContentAsset;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
@@ -349,10 +349,10 @@ struct DISPATCH_API FNarrativeNodeDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TArray<FNarrativeTransitionDefinition> Transitions;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ToolTip = "入口条件不满足、动作失败或无匹配分支时进入的节点。留空会停止并报错。"))
 	FName FailureNodeID = NAME_None;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ToolTip = "当前 Campaign 会话内成功完成一次后跳过动作和效果，重新判断后续分支。失败不算完成；不是每天一次。重新 StartCampaign 会重置会话。"))
 	bool bRunOnce = false;
 };
 

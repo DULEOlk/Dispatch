@@ -1,6 +1,7 @@
 #include "Story/Narrative/StoryEpisodeDefinition.h"
 
 #include "Story/Narrative/NarrativeRuleEvaluator.h"
+#include "Story/Narrative/NarrativeDataContract.h"
 
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
@@ -145,6 +146,7 @@ bool UStoryEpisodeDefinition::ValidateDefinition(TArray<FText>& OutErrors) const
 	{
 		AddError(TEXT("EpisodeID is empty."));
 	}
+	if (DayNumber < 0) AddError(TEXT("DayNumber cannot be negative (0 means no day restriction)."));
 
 	TMap<FName, int32> NodeIndices;
 	for (int32 NodeIndex = 0; NodeIndex < Nodes.Num(); ++NodeIndex)
@@ -194,15 +196,24 @@ bool UStoryEpisodeDefinition::ValidateDefinition(TArray<FText>& OutErrors) const
 	for (const FNarrativeNodeDefinition& Node : Nodes)
 	{
 		const FString NodeDescription = FString::Printf(TEXT("Node '%s'"), *Node.NodeID.ToString());
+		FText ActionError;
+		if (!FNarrativeDataContract::ValidateAction(Node.Action, ActionError))
+			AddError(NodeDescription + TEXT(" Action: ") + ActionError.ToString());
 		ValidateConditions(Node.EntryConditionAlternatives, NodeDescription + TEXT(" entry"));
 		ValidateEffects(Node.EntryEffects, NodeDescription + TEXT(" entry"));
 		ValidateEffects(Node.CompletionEffects, NodeDescription + TEXT(" completion"));
 		int32 DefaultTransitionCount = 0;
 		FString FirstDefaultDescription;
+		TSet<FName> TransitionIDs;
 		for (int32 TransitionIndex = 0; TransitionIndex < Node.Transitions.Num(); ++TransitionIndex)
 		{
 			const FNarrativeTransitionDefinition& Transition = Node.Transitions[TransitionIndex];
 			const FString Description = TransitionDescription(Transition, TransitionIndex);
+			if (Transition.TransitionID.IsNone() || TransitionIDs.Contains(Transition.TransitionID))
+				AddError(NodeDescription + TEXT(" ") + Description + TEXT(" has an empty or duplicate TransitionID."));
+			TransitionIDs.Add(Transition.TransitionID);
+			if (Transition.bDefault && !Transition.ConditionAlternatives.IsEmpty())
+				AddError(NodeDescription + TEXT(" ") + Description + TEXT(" default branch must not contain ignored conditions."));
 			ValidateConditions(
 				Transition.ConditionAlternatives,
 				FString::Printf(TEXT("Node '%s' %s"), *Node.NodeID.ToString(), *Description));
@@ -257,6 +268,10 @@ bool UStoryEpisodeDefinition::ValidateDefinition(TArray<FText>& OutErrors) const
 			? FString::Printf(TEXT("Episode exit at index %d"), ExitIndex)
 			: FString::Printf(TEXT("Episode exit '%s'"), *Exit.ExitID.ToString());
 		ValidateConditions(Exit.ConditionAlternatives, ExitDescription);
+		if (Exit.bDefault && !Exit.ConditionAlternatives.IsEmpty())
+			AddError(ExitDescription + TEXT(" default exit must not contain ignored conditions."));
+		if (Exit.NextEpisode == nullptr && !Exit.NextEntryID.IsNone())
+			AddError(ExitDescription + TEXT(" NextEntryID requires a NextEpisode."));
 		ValidateEffects(Exit.Effects, ExitDescription);
 		if (Exit.ExitID.IsNone())
 		{

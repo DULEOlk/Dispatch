@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Engine/GameInstance.h"
+#include "Quest/ClueDefinition.h"
+#include "Quest/DialogueDefinition.h"
 #include "Misc/AutomationTest.h"
 #include "Story/Narrative/NarrativeRuntimeSubsystem.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
@@ -78,6 +80,8 @@ static FNarrativeNodeDefinition Node(const TCHAR* NodeID, const ENarrativeAction
 	FNarrativeNodeDefinition Result;
 	Result.NodeID = NodeID;
 	Result.Action.Type = ActionType;
+	if (ActionType == ENarrativeActionType::WaitForClue) Result.Action.ContentAsset = NewObject<UClueDefinition>();
+	if (ActionType == ENarrativeActionType::StartDialogue) Result.Action.ContentAsset = NewObject<UDialogueDefinition>();
 	return Result;
 }
 

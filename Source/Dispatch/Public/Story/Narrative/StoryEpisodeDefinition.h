@@ -53,7 +53,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative")
 	TMap<FName, FName> NamedEntries;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative", meta = (TitleProperty = "NodeID"))
 	TArray<FNarrativeNodeDefinition> Nodes;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative")
@@ -64,6 +64,7 @@ public:
 	const FNarrativeEpisodeExitDefinition* SelectExit(
 		FName RequestedExitID,
 		const FNarrativeFactLedger& Ledger) const;
+	UFUNCTION(BlueprintCallable, Category = "Narrative|Validation")
 	bool ValidateDefinition(TArray<FText>& OutErrors) const;
 
 #if WITH_EDITOR

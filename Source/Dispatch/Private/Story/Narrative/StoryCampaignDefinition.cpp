@@ -2,6 +2,8 @@
 
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
+#include "Story/Narrative/NarrativeDataContract.h"
+#include "Story/Rules/StoryRuleTypes.h"
 
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
@@ -61,8 +63,15 @@ bool UStoryCampaignDefinition::ValidateDefinition(TArray<FText>& OutErrors) cons
 		OutErrors.Add(FText::FromString(FString::Printf(TEXT("%s: %s"), *AssetDescription, *Message)));
 	};
 
+	if (MaxDays < 1) AddError(TEXT("MaxDays must be at least 1."));
 	if (ContentCatalog != nullptr)
 	{
+		for (const TSoftObjectPtr<UDayDefinition>& DayReference : ContentCatalog->Days)
+		{
+			if (const UDayDefinition* Day = DayReference.LoadSynchronous())
+				if (Day->DayNumber < 1 || Day->DayNumber > MaxDays)
+					AddError(FString::Printf(TEXT("Day '%s' DayNumber %d is outside 1..%d."), *Day->GetPathName(), Day->DayNumber, MaxDays));
+		}
 		TArray<FText> CatalogErrors;
 		if (!ContentCatalog->ValidateDefinition(CatalogErrors))
 		{
@@ -131,6 +140,9 @@ bool UStoryCampaignDefinition::ValidateDefinition(TArray<FText>& OutErrors) cons
 		}
 
 		TArray<FText> EpisodeErrors;
+		if (Episode->DayNumber > MaxDays)
+			AddError(FString::Printf(TEXT("Episode '%s' DayNumber %d exceeds MaxDays %d."), *Episode->EpisodeID.ToString(), Episode->DayNumber, MaxDays));
+		FNarrativeDataContract::ValidateReferences(*this, *Episode, OutErrors);
 		if (!Episode->ValidateDefinition(EpisodeErrors))
 		{
 			for (const FText& EpisodeError : EpisodeErrors)

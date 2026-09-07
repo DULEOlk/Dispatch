@@ -1,6 +1,10 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Engine/DataTable.h"
+#include "Quest/LetterDefinition.h"
+#include "Quest/DialogueDefinition.h"
+#include "Quest/ClueDefinition.h"
+#include "Commission/CommissionDefinition.h"
+#include "Story/Rules/StoryRuleTypes.h"
 #include "Engine/GameInstance.h"
 #include "Misc/AutomationTest.h"
 #include "Story/Narrative/NarrativeRuntimeSubsystem.h"
@@ -92,6 +96,8 @@ static FNarrativeNodeDefinition Node(
 	Definition.NodeID = NodeID;
 	Definition.Action.Type = ActionType;
 	Definition.Action.ContentAsset = ContentAsset;
+	if (ActionType == ENarrativeActionType::WaitForClue && ContentAsset == nullptr)
+		Definition.Action.ContentAsset = NewObject<UClueDefinition>();
 	return Definition;
 }
 
@@ -103,11 +109,11 @@ static FDay01Fixture BuildFixture()
 	Fixture.Campaign = NewObject<UStoryCampaignDefinition>();
 	Fixture.Day01 = NewObject<UStoryEpisodeDefinition>(Fixture.Campaign, TEXT("Day01"));
 	Fixture.Day02 = NewObject<UStoryEpisodeDefinition>(Fixture.Campaign, TEXT("Day02"));
-	Fixture.LetterContent = NewObject<UDataTable>(Fixture.Campaign, TEXT("LetterContent"));
-	Fixture.DialogueContent = NewObject<UDataTable>(Fixture.Campaign, TEXT("DialogueContent"));
-	Fixture.ResponseContent = NewObject<UDataTable>(Fixture.Campaign, TEXT("ResponseContent"));
-	Fixture.CommissionContent = NewObject<UDataTable>(Fixture.Campaign, TEXT("CommissionContent"));
-	Fixture.WritingContent = NewObject<UDataTable>(Fixture.Campaign, TEXT("WritingContent"));
+	Fixture.LetterContent = NewObject<ULetterDefinition>(Fixture.Campaign, TEXT("LetterContent"));
+	Fixture.DialogueContent = NewObject<UDialogueDefinition>(Fixture.Campaign, TEXT("DialogueContent"));
+	Fixture.ResponseContent = NewObject<UDialogueDefinition>(Fixture.Campaign, TEXT("ResponseContent"));
+	Fixture.CommissionContent = NewObject<UCommissionDefinition>(Fixture.Campaign, TEXT("CommissionContent"));
+	Fixture.WritingContent = NewObject<UDayDefinition>(Fixture.Campaign, TEXT("WritingContent"));
 	Fixture.Requests = MakeShared<TArray<FNarrativeActionRequest>>();
 
 	const FStoryFactKey ChoiceKey = FactKey(EStoryFactType::DialogueChoice, Fixture.ResponseContent, TEXT("Response"));

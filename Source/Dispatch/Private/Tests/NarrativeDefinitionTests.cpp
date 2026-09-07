@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Quest/ClueDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
@@ -318,6 +319,7 @@ bool FNarrativeEpisodeGraphValidationTest::RunTest(const FString& Parameters)
 
 	Episode = ValidEpisode(TEXT("Episode_ExternalWaitCycle"));
 	Episode->Nodes[0].Action.Type = ENarrativeActionType::WaitForClue;
+	Episode->Nodes[0].Action.ContentAsset = NewObject<UClueDefinition>();
 	Episode->Nodes[0].Transitions[0] = Transition(TEXT("WaitAgain"), TEXT("Start"));
 	TArray<FText> Errors;
 	TestTrue(TEXT("A cycle that waits for an external action validates"), Episode->ValidateDefinition(Errors));

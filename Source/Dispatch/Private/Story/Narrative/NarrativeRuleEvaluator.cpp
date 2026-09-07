@@ -157,11 +157,14 @@ bool FNarrativeRuleEvaluator::Matches(const FNarrativeCondition& Condition, cons
 		bMatches = !bHasFact;
 		break;
 	default:
+		// Missing and ill-typed values are unknown. Inversion must not turn them into evidence.
+		if (!bHasFact) return false;
 		if (bHasFact)
 		{
 			FStoryFactRecord Record;
 			if (Ledger.TryGetLatestFact(Condition.Key, Record))
 			{
+				if (Record.Value.ValueType != Condition.ExpectedValue.ValueType) return false;
 				bMatches = MatchesComparison(Condition.Comparison, Record.Value, Condition.ExpectedValue);
 			}
 		}
@@ -224,7 +227,9 @@ bool FNarrativeRuleEvaluator::ApplyEffects(
 				{
 					return false;
 				}
-				Record.Value = FStoryFactValue::MakeInteger(ExistingRecord.Value.IntegerValue + Effect.Value.IntegerValue);
+				const int64 Sum = static_cast<int64>(ExistingRecord.Value.IntegerValue) + Effect.Value.IntegerValue;
+				if (Sum < MIN_int32 || Sum > MAX_int32) return false;
+				Record.Value = FStoryFactValue::MakeInteger(static_cast<int32>(Sum));
 			}
 		}
 
