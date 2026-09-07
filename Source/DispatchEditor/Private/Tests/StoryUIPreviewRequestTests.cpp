@@ -10,6 +10,7 @@
 #include "StoryWorkspace/StoryUIPreviewRequest.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
 #include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionDispatchUIBase.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/PlayerNotebookWidget.h"
 
@@ -244,7 +245,7 @@ bool FStoryCommissionPreviewRequestValidationTest::RunTest(const FString& Parame
 	FStoryCommissionPreviewRequest Request;
 	Request.SelectionWidgetClass = UCommissionSelectionUIBase::StaticClass();
 	Request.CardWidgetClass = UCommissionCardWidgetBase::StaticClass();
-	Request.DispatchWidgetClass = UUserWidget::StaticClass();
+	Request.DispatchWidgetClass = UCommissionDispatchUIBase::StaticClass();
 	Request.PreviewMap = FSoftObjectPath(TEXT("/Game/Maps/L_MainMenu.L_MainMenu"));
 
 	TArray<FText> Errors;

@@ -22,6 +22,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC")
 	FText DisplayName;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC", meta=(DisplayName="职业"))
+	FText Profession;
+
+	/** Optional authored display block; does not override gameplay state or dispatch eligibility. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Display", meta=(MultiLine="true", DisplayName="派发界面状态说明", ToolTip="可填写健康、身体、状态、信任等多行文字；留空时显示已有初始状态枚举。仅用于展示，不改变派发规则。"))
+	FText DispatchStatusText;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC", meta = (MultiLine = "true"))
 	FText Description;
 

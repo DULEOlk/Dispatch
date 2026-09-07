@@ -8,6 +8,7 @@
 #include "Widget/PlayerNotebookWidget.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionDispatchUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
 
 namespace
@@ -247,6 +248,12 @@ bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
 bool FStoryCommissionPreviewRequest::Validate(TArray<FText>& OutErrors) const
 {
 	OutErrors.Reset();
+	if (bUseAssets)
+	{
+		TArray<FText> AssetErrors;
+		UStoryCommissionPreviewSession::ValidateAssets(Assets, AssetErrors);
+		OutErrors.Append(AssetErrors);
+	}
 
 	const FSoftObjectPath SelectionPath = SelectionWidgetClass.ToSoftObjectPath();
 	if (SelectionPath.IsNull())
@@ -313,10 +320,10 @@ bool FStoryCommissionPreviewRequest::Validate(TArray<FText>& OutErrors) const
 			TEXT("Dispatch Widget class %s does not resolve to a UClass."),
 			*DescribePath(DispatchPath)));
 	}
-	else if (!WidgetClass->IsChildOf(UUserWidget::StaticClass()))
+	else if (!WidgetClass->IsChildOf(UCommissionDispatchUIBase::StaticClass()))
 	{
 		AddError(OutErrors, FString::Printf(
-			TEXT("Dispatch Widget class %s does not derive from UUserWidget."),
+			TEXT("Dispatch Widget class %s does not derive from UCommissionDispatchUIBase."),
 			*DescribePath(DispatchPath)));
 	}
 

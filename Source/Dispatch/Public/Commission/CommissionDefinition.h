@@ -19,6 +19,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Display")
 	FQuestInfo Display;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Display", meta = (MultiLine = "true", DisplayName = "特殊要求"))
+	FText SpecialRequirements;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Dispatch", meta = (ClampMin = "3", ClampMax = "3"))
 	int32 MaxPreparationSlots = 3;
 

@@ -36,6 +36,9 @@
 #include "Widgets/Docking/SDockTab.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionDispatchUIBase.h"
+#include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
 
 namespace
 {
@@ -823,13 +826,16 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 		MutableSettings->CommissionCardWidgetClass;
 	const TSoftClassPtr<UUserWidget> OriginalDispatchClass =
 		MutableSettings->CommissionDispatchWidgetClass;
+	const bool OriginalUseAssets = MutableSettings->bUseCommissionPreviewAssets;
+	const auto OriginalAssets = MutableSettings->CommissionPreviewAssets;
+	MutableSettings->bUseCommissionPreviewAssets = false;
 
 	MutableSettings->PreviewMap = FSoftObjectPath(TEXT("/Game/Maps/L_MainMenu.L_MainMenu"));
 	MutableSettings->CommissionSelectionWidgetClass =
 		UCommissionSelectionUIBase::StaticClass();
 	MutableSettings->CommissionCardWidgetClass =
 		UCommissionCardWidgetBase::StaticClass();
-	MutableSettings->CommissionDispatchWidgetClass = UUserWidget::StaticClass();
+	MutableSettings->CommissionDispatchWidgetClass = UCommissionDispatchUIBase::StaticClass();
 
 	const TSharedRef<FStoryUIPreviewCoordinator> Coordinator =
 		MakeShared<FStoryUIPreviewCoordinator>();
@@ -860,13 +866,41 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 		UCommissionCardWidgetBase::StaticClass());
 	TestEqual(TEXT("Dispatch page class comes from editor settings"),
 		Request.DispatchWidgetClass.Get(),
-		UUserWidget::StaticClass());
+		UCommissionDispatchUIBase::StaticClass());
+
+	auto* Commission = NewObject<UCommissionDefinition>();
+	Commission->CommissionID = TEXT("EditedCommission");
+	auto* NPC = NewObject<UNPCDefinition>();
+	NPC->NPCID = TEXT("EditedNPC");
+	MutableSettings->bUseCommissionPreviewAssets = true;
+	MutableSettings->CommissionPreviewAssets = {{Commission, NPC}};
+	const auto AssetRequest = Widget->BuildCommissionRequestForTesting();
+	TestTrue(TEXT("Page reads enabled DA mode"), AssetRequest.bUseAssets);
+	TestEqual(TEXT("Page reads configured DA rows"), AssetRequest.Assets.Num(), 1);
+	TestEqual(TEXT("Page forwards commission reference without replacement"), AssetRequest.Assets[0].Commission.Get(), Commission);
+	TestEqual(TEXT("Page forwards matched NPC reference"), AssetRequest.Assets[0].NPC.Get(), NPC);
+	TestTrue(TEXT("DA preview needs no catalog membership or business prerequisites"), AssetRequest.Validate(Errors));
+
+	NPC->DisplayName = FText::FromString(TEXT("Valid NPC name"));
+	Fixture.Catalog->NPCs.Add(NPC);
+	FPropertyChangedEvent CatalogChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Fixture.Catalog.Get(), CatalogChange);
+	const int32 ValidMessageCount = Widget->GetValidationMessageCountForTesting();
+	NPC->DisplayName = FText::GetEmpty();
+	FPropertyChangedEvent NPCChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(NPC, NPCChange);
+	TestEqual(TEXT("NPC edits also refresh existing catalog validation"), Widget->GetValidationMessageCountForTesting(), ValidMessageCount + 1);
+	NPC->DisplayName = FText::FromString(TEXT("Repaired NPC name"));
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(NPC, NPCChange);
+	TestEqual(TEXT("Repairing NPC removes the stale validation error"), Widget->GetValidationMessageCountForTesting(), ValidMessageCount);
 
 	Widget.Reset();
 	MutableSettings->PreviewMap = OriginalPreviewMap;
 	MutableSettings->CommissionSelectionWidgetClass = OriginalSelectionClass;
 	MutableSettings->CommissionCardWidgetClass = OriginalCardClass;
 	MutableSettings->CommissionDispatchWidgetClass = OriginalDispatchClass;
+	MutableSettings->bUseCommissionPreviewAssets = OriginalUseAssets;
+	MutableSettings->CommissionPreviewAssets = OriginalAssets;
 	return true;
 }
 #endif

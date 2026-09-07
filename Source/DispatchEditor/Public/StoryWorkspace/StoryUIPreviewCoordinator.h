@@ -85,6 +85,7 @@ private:
 	TWeakObjectPtr<UPlayerNotebookWidget> ActiveNotebook;
 	TStrongObjectPtr<UCommissionSelectionUIBase> ActiveCommissionSelection;
 	TStrongObjectPtr<UUserWidget> ActiveCommissionDispatch;
+	TStrongObjectPtr<UStoryCommissionPreviewSession> ActiveCommissionSession;
 	FDelegateHandle PostPIEStartedHandle;
 	FDelegateHandle EndPIEHandle;
 	FDelegateHandle CancelPIEHandle;

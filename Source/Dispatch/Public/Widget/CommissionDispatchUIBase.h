@@ -7,6 +7,8 @@
 class UImage;
 class UTextBlock;
 class UTexture2D;
+class UCommissionDefinition;
+class UNPCDefinition;
 
 /** Display data only. Data assets and preview/runtime adapters supply this later. */
 USTRUCT(BlueprintType)
@@ -32,6 +34,10 @@ class DISPATCH_API UCommissionDispatchUIBase : public UUserWidget
 public:
 	UFUNCTION(BlueprintCallable, Category="Commission|Presentation")
 	void ApplyPresentation(const FCommissionDispatchPresentation& InPresentation);
+
+	/** Same display mapping for editor previews and future runtime callers. No state is modified. */
+	UFUNCTION(BlueprintCallable, Category="Commission|Presentation")
+	bool InitializeFromDefinitions(const UCommissionDefinition* Commission, const UNPCDefinition* NPC);
 
 	UPROPERTY(BlueprintReadOnly, Transient, Category="Commission|Presentation")
 	FCommissionDispatchPresentation Presentation;

@@ -1,0 +1,88 @@
+#include "StoryWorkspace/StoryCommissionPreviewSession.h"
+#include "StoryWorkspace/StoryCommissionPreviewData.h"
+#include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
+#include "Widget/CommissionDispatchUIBase.h"
+#include "Widget/CommissionSelectionUIBase.h"
+#include "Engine/Texture2D.h"
+
+bool UStoryCommissionPreviewSession::ValidateAssets(const TArray<FStoryCommissionPreviewAssetEntry>& Entries, TArray<FText>& Errors)
+{
+	Errors.Reset();
+	if (Entries.IsEmpty()) Errors.Add(FText::FromString(TEXT("DA 模式至少需要一行委托 DA 和执行 NPC DA。")));
+	TSet<FName> IDs;
+	for (int32 I = 0; I < FMath::Min(Entries.Num(), UCommissionSelectionUIBase::MaximumVisibleCommissions); ++I)
+	{
+		auto* Commission = Entries[I].Commission.LoadSynchronous();
+		auto* NPC = Entries[I].NPC.LoadSynchronous();
+		auto Error = [&Errors, I](const FString& Message)
+		{ Errors.Add(FText::FromString(FString::Printf(TEXT("第 %d 行：%s"), I + 1, *Message))); };
+		if (!Commission) Error(TEXT("请选择可读取的委托 DA。"));
+		else
+		{
+			if (Commission->CommissionID.IsNone()) Error(TEXT("委托 DA 的 Commission ID 不能为空。"));
+			else if (IDs.Contains(Commission->CommissionID)) Error(TEXT("委托 ID 重复。"));
+			IDs.Add(Commission->CommissionID);
+			if (!Commission->Display.QuestDetailImage.IsNull() && !Commission->Display.QuestDetailImage.LoadSynchronous())
+				Error(TEXT("委托图片引用失效。"));
+		}
+		if (!NPC) Error(TEXT("请选择可读取的 NPC DA。"));
+		else
+		{
+			if (NPC->NPCID.IsNone()) Error(TEXT("NPC DA 的 NPC ID 不能为空。"));
+			if (!NPC->Portrait.IsNull() && !NPC->Portrait.LoadSynchronous()) Error(TEXT("NPC 头像引用失效。"));
+		}
+	}
+	return Errors.IsEmpty();
+}
+bool UStoryCommissionPreviewSession::Initialize(bool bUseAssets, const TArray<FStoryCommissionPreviewAssetEntry>& Entries, FText& Error)
+{
+	Reset();
+	Error = FText::GetEmpty();
+	if (bUseAssets)
+	{
+		TArray<FText> Errors;
+		if (!ValidateAssets(Entries, Errors)) { Error = Errors[0]; return false; }
+		for (int32 I = 0; I < FMath::Min(Entries.Num(), UCommissionSelectionUIBase::MaximumVisibleCommissions); ++I)
+		{
+			FStoryCommissionPreviewSnapshot Snapshot;
+			Snapshot.Commission = DuplicateObject<UCommissionDefinition>(Entries[I].Commission.Get(), this,
+				MakeUniqueObjectName(this, UCommissionDefinition::StaticClass(), TEXT("PreviewCommission")));
+			Snapshot.NPC = DuplicateObject<UNPCDefinition>(Entries[I].NPC.Get(), this,
+				MakeUniqueObjectName(this, UNPCDefinition::StaticClass(), TEXT("PreviewNPC")));
+			Snapshot.Commission->ClearFlags(RF_Public | RF_Standalone);
+			Snapshot.Commission->SetFlags(RF_Transient);
+			Snapshot.NPC->ClearFlags(RF_Public | RF_Standalone);
+			Snapshot.NPC->SetFlags(RF_Transient);
+			Snapshots.Add(Snapshot);
+		}
+	}
+	else
+	{
+		for (UCommissionDefinition* Commission : FStoryCommissionPreviewData::CreateTransientDefinitions(this))
+		{
+			FStoryCommissionPreviewSnapshot Snapshot;
+			Snapshot.Commission = Commission;
+			Snapshot.NPC = NewObject<UNPCDefinition>(this, NAME_None, RF_Transient);
+			Snapshot.NPC->NPCID = TEXT("Preview.NPC");
+			Snapshot.NPC->DisplayName = FText::FromString(TEXT("隔离预览执行人"));
+			Snapshot.NPC->Description = FText::FromString(TEXT("自动示例 NPC。切换到读取指定 DA 后，这里显示所选 NPC 资产的介绍。"));
+			Snapshots.Add(Snapshot);
+		}
+	}
+	return !Snapshots.IsEmpty();
+}
+TArray<UCommissionDefinition*> UStoryCommissionPreviewSession::GetCommissions() const
+{
+	TArray<UCommissionDefinition*> Result;
+	for (const auto& Snapshot : Snapshots) Result.Add(Snapshot.Commission);
+	return Result;
+}
+bool UStoryCommissionPreviewSession::Present(UCommissionDefinition* Selected, UCommissionDispatchUIBase* Widget) const
+{
+	if (!IsValid(Selected) || !IsValid(Widget)) return false;
+	for (const auto& Snapshot : Snapshots)
+		if (Snapshot.Commission == Selected) return Widget->InitializeFromDefinitions(Snapshot.Commission, Snapshot.NPC);
+	return false;
+}
+void UStoryCommissionPreviewSession::Reset() { Snapshots.Reset(); }

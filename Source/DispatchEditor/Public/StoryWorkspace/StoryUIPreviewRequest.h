@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/SoftObjectPath.h"
+#include "StoryWorkspace/StoryCommissionPreviewSession.h"
 
 class UClueDefinition;
 class UCommissionCardWidgetBase;
@@ -32,6 +33,8 @@ struct DISPATCHEDITOR_API FStoryCluePreviewRequest
  */
 struct DISPATCHEDITOR_API FStoryCommissionPreviewRequest
 {
+	bool bUseAssets = false;
+	TArray<FStoryCommissionPreviewAssetEntry> Assets;
 	TSoftClassPtr<UCommissionSelectionUIBase> SelectionWidgetClass;
 	TSoftClassPtr<UCommissionCardWidgetBase> CardWidgetClass;
 	TSoftClassPtr<UUserWidget> DispatchWidgetClass;

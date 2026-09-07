@@ -17,6 +17,10 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Views/SListView.h"
 #include "Widgets/Views/STableRow.h"
+#include "IDetailsView.h"
+#include "PropertyEditorModule.h"
+#include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
 
 #define LOCTEXT_NAMESPACE "SStoryValidationPreview"
 
@@ -90,6 +94,23 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 {
 	Campaign = InArgs._Campaign;
 	PreviewCoordinator = InArgs._PreviewCoordinator;
+	FDetailsViewArgs DataArgs;
+	DataArgs.bAllowSearch = false;
+	DataArgs.bHideSelectionTip = true;
+	DataArgs.NameAreaSettings = FDetailsViewArgs::HideNameArea;
+	CommissionDataDetails = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor")).CreateDetailView(DataArgs);
+	CommissionDataDetails->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([](const FPropertyAndParent& Property)
+	{
+		const FName Name = Property.Property.GetFName();
+		return Name == TEXT("bUseCommissionPreviewAssets") || Name == TEXT("CommissionPreviewAssets")
+			|| Property.Property.GetOwnerStruct() == FStoryCommissionPreviewAssetEntry::StaticStruct();
+	}));
+	CommissionDataDetails->SetObject(GetMutableDefault<UStoryWorkspaceEditorSettings>());
+	CommissionDataDetails->OnFinishedChangingProperties().AddLambda([this](const FPropertyChangedEvent&)
+	{
+		GetMutableDefault<UStoryWorkspaceEditorSettings>()->SaveConfig();
+		RefreshRequestValidation();
+	});
 	PreviewTypeChoices = {
 		MakeShared<EStoryWorkspacePreviewType>(
 			EStoryWorkspacePreviewType::ClueNotebook),
@@ -185,6 +206,15 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				+ SVerticalBox::Slot()
 				.AutoHeight()
 				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(SBox)
+					.MaxDesiredHeight(230.f)
+					.Visibility_Lambda([this]() { return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch ? EVisibility::Visible : EVisibility::Collapsed; })
+					.IsEnabled_Lambda([this]() { return !IsActivePreviewState(PreviewState); })
+					[ CommissionDataDetails.ToSharedRef() ]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
 				[
 					SNew(STextBlock)
 					.Text(LOCTEXT("DayLabel", "Day"))
@@ -330,6 +360,7 @@ SStoryValidationPreview::~SStoryValidationPreview()
 	ClueListView.Reset();
 	InferenceListView.Reset();
 	PreviewErrorListView.Reset();
+	CommissionDataDetails.Reset();
 	ValidationMessages.Reset();
 	DayChoices.Reset();
 	ClueChoices.Reset();
@@ -614,6 +645,11 @@ void SStoryValidationPreview::HandleObjectPropertyChanged(
 	UObject* Object,
 	FPropertyChangedEvent& PropertyChangedEvent)
 {
+	if (Object && (Object->IsA<UCommissionDefinition>() || Object->IsA<UNPCDefinition>()))
+	{
+		RefreshRequestValidation();
+		// Catalog members must also refresh the workspace validation below.
+	}
 	if (Object == GetMutableDefault<UStoryWorkspaceEditorSettings>())
 	{
 		RefreshRequestValidation();
@@ -719,6 +755,8 @@ FStoryCommissionPreviewRequest SStoryValidationPreview::BuildCommissionRequest()
 	const UStoryWorkspaceEditorSettings* Settings =
 		GetDefault<UStoryWorkspaceEditorSettings>();
 	FStoryCommissionPreviewRequest Request;
+	Request.bUseAssets = Settings->bUseCommissionPreviewAssets;
+	Request.Assets = Settings->CommissionPreviewAssets;
 	Request.SelectionWidgetClass = Settings->CommissionSelectionWidgetClass;
 	Request.CardWidgetClass = Settings->CommissionCardWidgetClass;
 	Request.DispatchWidgetClass = Settings->CommissionDispatchWidgetClass;
@@ -849,7 +887,7 @@ FText SStoryValidationPreview::GetPreviewRequirementsText() const
 	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
 		? LOCTEXT(
 			"CommissionPreviewRequirements",
-			"隔离预览会创建三份临时委托；无需 Day、线索、NPC、任务接取或 StateTree。")
+			"勾选「读取指定 DA」后添加委托与执行人（按数组顺序最多前三行）。修改 DA 后停止并重新启动即可读取新内容。未勾选时使用自动临时示例。无需接取、NPC 场景角色或 StateTree；运行状态不写回 DA 或存档。")
 		: LOCTEXT(
 			"CluePreviewRequirements",
 			"线索笔记预览需要选择一个 Day 和至少两条 Catalog 线索。");

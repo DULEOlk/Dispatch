@@ -10,6 +10,11 @@
 #include "GameFramework/PlayerController.h"
 #include "PlayInEditorDataTypes.h"
 #include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
+#include "Components/TextBlock.h"
+#include "Components/Image.h"
+#include "Engine/Texture2D.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
 #include "Commission/CommissionSubsystem.h"
 #include "Quest/ClueDefinition.h"
 #include "Quest/ClueSubsystem.h"
@@ -22,6 +27,7 @@
 #include "Widget/PlayerNotebookWidget.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionDispatchUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
 #include "UnrealEdGlobals.h"
 
@@ -170,6 +176,7 @@ struct FPreviewTestContext
 	int32 OriginalPlayNumberOfClients = 1;
 	bool bOriginalLaunchSeparateServer = false;
 	bool bHostilePlayDefaultsApplied = false;
+	TArray<FStoryCommissionPreviewAssetEntry> CommissionAssets;
 
 	FPreviewTestContext()
 	{
@@ -279,10 +286,42 @@ struct FPreviewTestContext
 		FStoryCommissionPreviewRequest Request;
 		Request.SelectionWidgetClass = UCommissionSelectionUIBase::StaticClass();
 		Request.CardWidgetClass = UCommissionCardWidgetBase::StaticClass();
-		Request.DispatchWidgetClass = UPlayerNotebookWidget::StaticClass();
+		Request.DispatchWidgetClass = UCommissionDispatchUIBase::StaticClass();
+		if (!CommissionAssets.IsEmpty())
+		{
+			Request.bUseAssets = true;
+			Request.Assets = CommissionAssets;
+			Request.SelectionWidgetClass = TSoftClassPtr<UCommissionSelectionUIBase>(UStoryWorkspaceEditorSettings::GetDefaultCommissionSelectionWidgetClassPath());
+			Request.CardWidgetClass = TSoftClassPtr<UCommissionCardWidgetBase>(UStoryWorkspaceEditorSettings::GetDefaultCommissionCardWidgetClassPath());
+			Request.DispatchWidgetClass = TSoftClassPtr<UUserWidget>(UStoryWorkspaceEditorSettings::GetDefaultCommissionDispatchWidgetClassPath());
+		}
 		Request.PreviewMap = FSoftObjectPath(
 			TEXT("/Game/Developers/StoryPreview/L_StoryUIPreview.L_StoryUIPreview"));
 		return Request;
+	}
+
+	void ConfigureCommissionAssets()
+	{
+		for (int32 I = 0; I < 3; ++I)
+		{
+			auto* Commission = NewObject<UCommissionDefinition>(Package, NAME_None, RF_Public | RF_Standalone | RF_Transient);
+			Commission->CommissionID = FName(*FString::Printf(TEXT("Authored.Commission.%d"), I));
+			Commission->Display.QuestTitle = FText::FromString(FString::Printf(TEXT("DA title %d"), I));
+			Commission->Display.QuestDescription = FText::FromString(TEXT("DA description"));
+			Commission->SpecialRequirements = FText::FromString(TEXT("DA requirements"));
+			Commission->DefaultPreviewReactionText = FText::FromString(TEXT("DA reaction"));
+			Commission->Display.QuestDetailImage = NewObject<UTexture2D>(Package, NAME_None, RF_Public | RF_Standalone | RF_Transient);
+			auto* NPC = NewObject<UNPCDefinition>(Package, NAME_None, RF_Public | RF_Standalone | RF_Transient);
+			NPC->NPCID = FName(*FString::Printf(TEXT("Authored.NPC.%d"), I));
+			NPC->DisplayName = FText::FromString(FString::Printf(TEXT("DA NPC %d"), I));
+			NPC->Description = FText::FromString(TEXT("DA biography"));
+			NPC->DispatchStatusText = FText::FromString(TEXT("DA status"));
+			NPC->Portrait = NewObject<UTexture2D>(Package, NAME_None, RF_Public | RF_Standalone | RF_Transient);
+			CommissionAssets.Add({Commission, NPC});
+		}
+		// An out-of-range empty row must not prevent the first three from displaying.
+		CommissionAssets.AddDefaulted();
+		Package->SetDirtyFlag(false);
 	}
 };
 
@@ -528,6 +567,17 @@ bool FInspectCommissionSelectionCommand::Update()
 		Selection->IsInViewport());
 	Test->TestEqual(TEXT("Commission selection owns exactly three preview definitions"),
 		Selection->AvailableCommissions.Num(), 3);
+	if (!Context->CommissionAssets.IsEmpty())
+	{
+		for (int32 I = 0; I < Selection->AvailableCommissions.Num(); ++I)
+		{
+			Test->TestEqual(TEXT("Configured DA order reaches actual selection page"),
+				Selection->AvailableCommissions[I]->Display.QuestTitle.ToString(),
+				Context->CommissionAssets[I].Commission->Display.QuestTitle.ToString());
+			Test->TestNotEqual(TEXT("Selection exposes a snapshot, never source DA"),
+				Selection->AvailableCommissions[I].Get(), Context->CommissionAssets[I].Commission.Get());
+		}
+	}
 	for (UCommissionDefinition* Definition : Selection->AvailableCommissions)
 	{
 		Test->TestNotNull(TEXT("Preview definition exists"), Definition);
@@ -536,7 +586,7 @@ bool FInspectCommissionSelectionCommand::Update()
 			Test->TestTrue(TEXT("Preview definition is transient"),
 				Definition->HasAnyFlags(RF_Transient));
 			Test->TestTrue(TEXT("Preview definition is owned by the selection session"),
-				Definition->GetOuter() == Selection);
+				Definition->GetOuter()->IsA<UStoryCommissionPreviewSession>());
 		}
 	}
 
@@ -569,6 +619,31 @@ bool FInspectCommissionDispatchCommand::Update()
 	{
 		Test->TestTrue(TEXT("Dispatch dossier is in the PIE viewport"),
 			DispatchWidget->IsInViewport());
+		if (!Context->CommissionAssets.IsEmpty())
+		{
+			const auto* Commission = Context->CommissionAssets[1].Commission.Get();
+			const auto* NPC = Context->CommissionAssets[1].NPC.Get();
+			auto CheckText = [&](const TCHAR* Name, const FText& Expected)
+			{
+				auto* Text = Cast<UTextBlock>(DispatchWidget->GetWidgetFromName(Name));
+				if (Test->TestNotNull(Name, Text)) Test->TestEqual(Name, Text->GetText().ToString(), Expected.ToString());
+			};
+			CheckText(TEXT("Text_CommissionTitle"), Commission->Display.QuestTitle);
+			CheckText(TEXT("Text_CommissionDescription"), Commission->Display.QuestDescription);
+			CheckText(TEXT("Text_SpecialRequirements"), Commission->SpecialRequirements);
+			CheckText(TEXT("Text_NPCName"), NPC->DisplayName);
+			CheckText(TEXT("Text_NPCDescription"), NPC->Description);
+			CheckText(TEXT("Text_NPCStatus"), NPC->DispatchStatusText);
+			CheckText(TEXT("Text_NPCReaction"), Commission->DefaultPreviewReactionText);
+			auto CheckImage = [&](const TCHAR* Name, UObject* Expected)
+			{
+				auto* Image = Cast<UImage>(DispatchWidget->GetWidgetFromName(Name));
+				if (Test->TestNotNull(Name, Image)) Test->TestEqual(Name, Image->GetBrush().GetResourceObject(), Expected);
+			};
+			CheckImage(TEXT("Image_Commission"), Commission->Display.QuestDetailImage.Get());
+			CheckImage(TEXT("Image_NPCPortrait"), NPC->Portrait.Get());
+			Test->TestFalse(TEXT("Reading and displaying source DAs does not dirty their package"), Context->Package->IsDirty());
+		}
 	}
 	TestGameInstanceWasNotSeeded(
 		Test,
@@ -587,6 +662,15 @@ bool FStopPreviewCommand::Update()
 	Context->Coordinator->StopPreview();
 	Test->TestEqual(TEXT("Stop enters Stopping state"), Context->Coordinator->GetState(), EStoryUIPreviewState::Stopping);
 	Test->TestTrue(TEXT("Stopping still counts as an owned preview run"), Context->Coordinator->IsPreviewRunning());
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FEditCommissionSourceCommand, TSharedRef<FPreviewTestContext>, Context);
+bool FEditCommissionSourceCommand::Update()
+{
+	Context->CommissionAssets[1].Commission->Display.QuestTitle = FText::FromString(TEXT("Edited between preview runs"));
+	Context->CommissionAssets[1].NPC->DisplayName = FText::FromString(TEXT("Edited NPC between preview runs"));
+	Context->CommissionAssets[1].NPC->Portrait.Reset();
 	return true;
 }
 
@@ -1153,6 +1237,27 @@ bool FStoryUICommissionPreviewCoordinatorLifecycleTest::RunTest(
 	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(
 		Context, this, FPlatformTime::Seconds()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryUICommissionAssetsLifecycleTest,
+	"Dispatch.Editor.StoryWorkspace.PreviewCoordinator.CommissionAssetsLifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStoryUICommissionAssetsLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
+	const auto Context = MakeShared<FPreviewTestContext>();
+	Context->ConfigureCommissionAssets();
+	for (int32 Run = 0; Run < 2; ++Run)
+	{
+		if (Run == 1) ADD_LATENT_AUTOMATION_COMMAND(FEditCommissionSourceCommand(Context));
+		ADD_LATENT_AUTOMATION_COMMAND(FStartCommissionPreviewCommand(Context, this));
+		ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
+		ADD_LATENT_AUTOMATION_COMMAND(FInspectCommissionSelectionCommand(Context, this));
+		ADD_LATENT_AUTOMATION_COMMAND(FInspectCommissionDispatchCommand(Context, this));
+		ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
+		ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
+	}
 	return true;
 }
 

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
 #include "Engine/EngineTypes.h"
+#include "StoryWorkspace/StoryCommissionPreviewSession.h"
 #include "StoryWorkspaceEditorSettings.generated.h"
 
 class UPlayerNotebookWidget;
@@ -77,4 +78,10 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "UI Preview|Commission")
 	TSoftClassPtr<UUserWidget> CommissionDispatchWidgetClass;
+
+	UPROPERTY(Config, EditAnywhere, Category="Commission Preview Data", meta=(DisplayName="读取指定 DA", ToolTip="勾选后只使用下方 DA；未勾选时使用自动临时示例。两种模式都不接任务、不写存档。"))
+	bool bUseCommissionPreviewAssets = false;
+
+	UPROPERTY(Config, EditAnywhere, Category="Commission Preview Data", meta=(DisplayName="委托与执行人", EditCondition="bUseCommissionPreviewAssets", TitleProperty="Commission"))
+	TArray<FStoryCommissionPreviewAssetEntry> CommissionPreviewAssets;
 };

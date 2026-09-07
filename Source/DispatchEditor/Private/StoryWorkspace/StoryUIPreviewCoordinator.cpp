@@ -19,6 +19,7 @@
 #include "Widget/PlayerNotebookWidget.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionDispatchUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
 #include "UnrealEdGlobals.h"
 
@@ -466,8 +467,15 @@ bool FStoryUIPreviewCoordinator::StartCommissionPreviewInPIE(
 	Selection->CardWidgetClass = CardClass;
 	Selection->SetIsFocusable(true);
 	Selection->AddToViewport();
-	const TArray<UCommissionDefinition*> Definitions =
-		FStoryCommissionPreviewData::CreateTransientDefinitions(Selection);
+	ActiveCommissionSession.Reset(NewObject<UStoryCommissionPreviewSession>(GetTransientPackage(), NAME_None, RF_Transient));
+	FText DataError;
+	if (!ActiveCommissionSession->Initialize(PendingCommissionRequest->bUseAssets, PendingCommissionRequest->Assets, DataError))
+	{
+		Selection->RemoveFromParent();
+		FailActivePreview(DataError);
+		return false;
+	}
+	const TArray<UCommissionDefinition*> Definitions = ActiveCommissionSession->GetCommissions();
 	if (!Selection->InitializeCommissionSelection(Definitions))
 	{
 		Selection->RemoveFromParent();
@@ -503,8 +511,8 @@ void FStoryUIPreviewCoordinator::HandleCommissionSelected(
 	APlayerController* PlayerController = Selection->GetOwningPlayer();
 	UClass* DispatchClass =
 		PendingCommissionRequest->DispatchWidgetClass.LoadSynchronous();
-	UUserWidget* DispatchWidget = PlayerController != nullptr && DispatchClass != nullptr
-		? CreateWidget<UUserWidget>(PlayerController, DispatchClass)
+	UCommissionDispatchUIBase* DispatchWidget = PlayerController != nullptr && DispatchClass != nullptr
+		? CreateWidget<UCommissionDispatchUIBase>(PlayerController, DispatchClass)
 		: nullptr;
 	if (DispatchWidget == nullptr)
 	{
@@ -514,6 +522,11 @@ void FStoryUIPreviewCoordinator::HandleCommissionSelected(
 		return;
 	}
 
+	if (!ActiveCommissionSession.IsValid() || !ActiveCommissionSession->Present(Definition, DispatchWidget))
+	{
+		FailActivePreview(FText::FromString(TEXT("无法找到所选委托对应的预览 NPC 数据。")));
+		return;
+	}
 	Selection->OnCommissionSelectedNative.RemoveAll(this);
 	Selection->RemoveFromParent();
 	DispatchWidget->SetIsFocusable(true);
@@ -542,6 +555,8 @@ void FStoryUIPreviewCoordinator::ResetCommissionPreviewUI()
 	}
 	ActiveCommissionDispatch.Reset();
 	ActiveCommissionSelection.Reset();
+	if (ActiveCommissionSession.IsValid()) ActiveCommissionSession->Reset();
+	ActiveCommissionSession.Reset();
 }
 
 void FStoryUIPreviewCoordinator::HandleEndPIE(const bool bIsSimulating)

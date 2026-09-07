@@ -9,6 +9,7 @@
 class UClueDefinition;
 class UDayDefinition;
 class UStoryCampaignDefinition;
+class IDetailsView;
 
 template <typename OptionType>
 class SComboBox;
@@ -133,4 +134,5 @@ private:
 	TSharedPtr<SListView<FPathItem>> ClueListView;
 	TSharedPtr<SListView<FPathItem>> InferenceListView;
 	TSharedPtr<SListView<FTextItem>> PreviewErrorListView;
+	TSharedPtr<IDetailsView> CommissionDataDetails;
 };

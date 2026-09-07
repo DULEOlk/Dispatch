@@ -1,6 +1,35 @@
 #include "Widget/CommissionDispatchUIBase.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
+#include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
+#include "Engine/Texture2D.h"
+
+bool UCommissionDispatchUIBase::InitializeFromDefinitions(const UCommissionDefinition* Commission, const UNPCDefinition* NPC)
+{
+	if (!IsValid(Commission) || !IsValid(NPC)) return false;
+	FCommissionDispatchPresentation Data;
+	Data.CommissionTitle = Commission->Display.QuestTitle;
+	Data.CommissionDescription = Commission->Display.QuestDescription.IsEmpty()
+		? Commission->Display.QuestSummary : Commission->Display.QuestDescription;
+	Data.CommissionImage = Commission->Display.QuestDetailImage.LoadSynchronous();
+	Data.SpecialRequirements = Commission->SpecialRequirements;
+	Data.NPCName = NPC->Profession.IsEmpty() ? NPC->DisplayName
+		: FText::Format(NSLOCTEXT("Commission", "NPCNameProfession", "{0} · {1}"), NPC->DisplayName, NPC->Profession);
+	Data.NPCPortrait = NPC->Portrait.LoadSynchronous();
+	Data.NPCDescription = NPC->Description;
+	Data.NPCStatus = NPC->DispatchStatusText;
+	if (Data.NPCStatus.IsEmpty())
+	{
+		Data.NPCStatus = FText::Format(NSLOCTEXT("Commission", "NPCInitialState", "身体：{0}\n状态：{1}\n信任：{2}"),
+			StaticEnum<ENPCBodyState>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialBodyState)),
+			StaticEnum<ENPCCurrentState>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialCurrentState)),
+			StaticEnum<ENPCTrustLevel>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialTrustLevel)));
+	}
+	Data.NPCReaction = Commission->DefaultPreviewReactionText;
+	ApplyPresentation(Data);
+	return true;
+}
 
 void UCommissionDispatchUIBase::ApplyPresentation(const FCommissionDispatchPresentation& InPresentation)
 {
