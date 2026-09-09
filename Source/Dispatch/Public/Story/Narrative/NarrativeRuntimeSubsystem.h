@@ -57,13 +57,25 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Narrative")
 	FNarrativeActionRequestedDynamic OnNarrativeActionRequested;
 
+	UFUNCTION(BlueprintCallable, Category = "Narrative")
 	bool StartCampaign(UStoryCampaignDefinition* Campaign, FText& OutError);
+	/** Seeds existing gameplay state before evaluating the first node; no occurrence rules run. */
+	bool StartCampaignWithFacts(UStoryCampaignDefinition* Campaign, const TArray<FStoryFactRecord>& InitialFacts, FText& OutError);
+	void StopCampaign();
+	const FNarrativeActionRequest& GetActiveActionRequest() const { return ActiveRequest; }
 	bool StartEpisode(UStoryEpisodeDefinition* Episode, FName EntryID, FText& OutError);
 	bool RestoreCompletedEpisodeFromHistory(
 		UStoryCampaignDefinition* Campaign,
 		const TArray<FStoryFactRecord>& History,
 		FText& OutError);
+	/** Snapshot only: does not fire event rules. Use SubmitStoryEvent for an occurrence. */
 	bool RecordExternalFact(const FStoryFactRecord& Fact);
+
+	UFUNCTION(BlueprintCallable, Category = "Narrative|Triggers")
+	bool SubmitStoryEvent(const FNarrativeTriggerEvent& Event, FText& OutError);
+
+	UFUNCTION(BlueprintPure, Category = "Narrative|Debug")
+	TArray<FText> GetLastTriggerTrace() const { return LastTriggerTrace; }
 	FNarrativeActionRequestedNative& OnNarrativeActionRequestedNative();
 
 	UFUNCTION(BlueprintCallable, Category = "Narrative")
@@ -104,6 +116,7 @@ private:
 	FNarrativeActionRequest ActiveRequest;
 
 	FNarrativeFactLedger FactLedger;
+	TArray<FText> LastTriggerTrace;
 	FNarrativeActionRequestedNative NarrativeActionRequestedNative;
 	FNarrativeActionResult DeferredActionResult;
 	ENarrativeNodeRunState RunState = ENarrativeNodeRunState::Idle;

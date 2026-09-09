@@ -140,6 +140,9 @@ bool UStoryCampaignDefinition::ValidateDefinition(TArray<FText>& OutErrors) cons
 		}
 
 		TArray<FText> EpisodeErrors;
+		for (const FNarrativeTriggerDefinition& Trigger : Episode->Triggers)
+			if (Trigger.DayNumber > MaxDays)
+				AddError(FString::Printf(TEXT("Episode '%s' Trigger '%s' day exceeds MaxDays."), *Episode->EpisodeID.ToString(), *Trigger.RuleID.ToString()));
 		if (Episode->DayNumber > MaxDays)
 			AddError(FString::Printf(TEXT("Episode '%s' DayNumber %d exceeds MaxDays %d."), *Episode->EpisodeID.ToString(), Episode->DayNumber, MaxDays));
 		FNarrativeDataContract::ValidateReferences(*this, *Episode, OutErrors);

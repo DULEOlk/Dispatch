@@ -1,4 +1,7 @@
 #include "Story/StoryDirector.h"
+#include "Story/Narrative/StoryGameplayBridgeComponent.h"
+#include "Story/Narrative/StoryActionExecutorComponent.h"
+#include "Story/Narrative/NarrativeRuntimeSubsystem.h"
 
 #include "Components/StateTreeComponent.h"
 #include "Component/GuideCommentSystemComponent.h"
@@ -23,6 +26,8 @@ AStoryDirector::AStoryDirector()
 	PrimaryActorTick.bCanEverTick = false;
 	StoryStateTreeComponent = CreateDefaultSubobject<UStateTreeComponent>(TEXT("StoryStateTreeComponent"));
 	StoryStateTreeComponent->SetStartLogicAutomatically(false);
+	GameplayBridge = CreateDefaultSubobject<UStoryGameplayBridgeComponent>(TEXT("GameplayBridge"));
+	ActionExecutor = CreateDefaultSubobject<UStoryActionExecutorComponent>(TEXT("ActionExecutor"));
 }
 
 void AStoryDirector::BeginPlay()
@@ -35,7 +40,7 @@ void AStoryDirector::BeginPlay()
 		Flow->OnSevenDaysFinished.AddUniqueDynamic(this, &AStoryDirector::HandleSevenDaysFinished);
 	}
 
-	if (IsDebugStartEnabled())
+	if (!Campaign && IsDebugStartEnabled())
 	{
 		GetWorldTimerManager().SetTimerForNextTick(
 			FTimerDelegate::CreateWeakLambda(this, [this]()
@@ -63,6 +68,24 @@ void AStoryDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 bool AStoryDirector::StartStoryFlow()
 {
+	if (Campaign)
+	{
+		if (!GameplayBridge) return false;
+		if (GameplayBridge->IsCampaignActive()) return true;
+		FText Error;
+		UNarrativeRuntimeSubsystem* Runtime = GetGameInstance() ? GetGameInstance()->GetSubsystem<UNarrativeRuntimeSubsystem>() : nullptr;
+		if (!Runtime || Runtime->GetActiveCampaign() || !ActionExecutor || !ActionExecutor->StartExecutor(Runtime)) return false;
+		ActionExecutor->AddTickPrerequisiteComponent(GameplayBridge);
+		if (!GameplayBridge->StartCampaign(Campaign, Error))
+		{
+			ActionExecutor->StopExecutor();
+			UE_LOG(LogStoryDirector, Error, TEXT("Campaign did not start: %s"), *Error.ToString());
+			return false;
+		}
+		if (StoryStateTreeComponent && StoryStateTreeComponent->IsRunning())
+			StoryStateTreeComponent->StopLogic(TEXT("Campaign entry selected"));
+		return true;
+	}
 	if (!IsValid(StoryStateTreeComponent) || !IsValid(RootStoryTree))
 	{
 		UE_LOG(LogStoryDirector, Warning,
@@ -97,6 +120,8 @@ bool AStoryDirector::StartStoryFlow()
 
 void AStoryDirector::StopStoryFlow()
 {
+	if (ActionExecutor) ActionExecutor->StopExecutor();
+	if (GameplayBridge) GameplayBridge->StopCampaign();
 	if (IsValid(StoryStateTreeComponent) && StoryStateTreeComponent->IsRunning())
 	{
 		StoryStateTreeComponent->StopLogic(TEXT("Story flow stopped"));
@@ -105,7 +130,8 @@ void AStoryDirector::StopStoryFlow()
 
 bool AStoryDirector::IsStoryFlowRunning() const
 {
-	return IsValid(StoryStateTreeComponent) && StoryStateTreeComponent->IsRunning();
+	return (GameplayBridge && GameplayBridge->IsCampaignActive())
+		|| (IsValid(StoryStateTreeComponent) && StoryStateTreeComponent->IsRunning());
 }
 
 bool AStoryDirector::SubmitStorySignal(const FStorySignal& Signal)
@@ -136,7 +162,7 @@ bool AStoryDirector::SubmitStorySignal(const FStorySignal& Signal)
 		}
 	}
 
-	const bool bTreeRunning = IsStoryFlowRunning();
+	const bool bTreeRunning = StoryStateTreeComponent && StoryStateTreeComponent->IsRunning();
 	UE_LOG(LogStoryDirector, Display,
 		TEXT("SubmitStorySignal Trigger=%s Source=%s TreeRunning=%s CurrentDay=%d"),
 		*Signal.Trigger.ToString(),
@@ -149,7 +175,7 @@ bool AStoryDirector::SubmitStorySignal(const FStorySignal& Signal)
 		StoryStateTreeComponent->SendStateTreeEvent(Signal.Trigger, FConstStructView::Make(Signal), Signal.SourceID);
 	}
 
-	TryStartMatchingSpecialEvent(Signal);
+	if (!Campaign) TryStartMatchingSpecialEvent(Signal);
 	return true;
 }
 

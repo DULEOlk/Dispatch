@@ -11,7 +11,7 @@ FText LedgerError(const FString& Message)
 
 bool FNarrativeFactLedger::RecordFact(const FStoryFactRecord& Record)
 {
-	if (!Record.IsValid() || Record.Key.Type == EStoryFactType::EpisodeExit)
+	if (!Record.IsValid() || Record.Key.Type == EStoryFactType::EpisodeExit || Record.Key.Type == EStoryFactType::TriggerFired)
 	{
 		return false;
 	}
@@ -33,7 +33,7 @@ bool FNarrativeFactLedger::RecordFact(const FStoryFactRecord& Record)
 
 bool FNarrativeFactLedger::RecordEvent(const FStoryFactRecord& Record)
 {
-	if (!Record.IsValid() || Record.Key.Type != EStoryFactType::EpisodeExit)
+	if (!Record.IsValid() || (Record.Key.Type != EStoryFactType::EpisodeExit && Record.Key.Type != EStoryFactType::TriggerFired))
 	{
 		return false;
 	}
@@ -102,7 +102,7 @@ bool FNarrativeFactLedger::RestoreHistory(
 
 		if (const FStoryFactRecord* ExistingRecord = RestoredLatestFacts.Find(Record.Key))
 		{
-			if (Record.Key.Type != EStoryFactType::EpisodeExit
+			if (Record.Key.Type != EStoryFactType::EpisodeExit && Record.Key.Type != EStoryFactType::TriggerFired
 				&& ExistingRecord->Value == Record.Value)
 			{
 				OutError = LedgerError(FString::Printf(

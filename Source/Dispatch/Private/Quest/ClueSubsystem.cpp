@@ -164,6 +164,8 @@ bool UClueSubsystem::TryUnlockInferenceFromPair(
 	Record.UnlockedDay = UnlockedDay;
 	Record.ProducedFact = Inference->MakeProducedFactRecord(UnlockedDay);
 	UnlockedInferences.Add(Record.InferenceID, Record);
+	// Broadcast the local snapshot rather than a map entry that observers could invalidate.
+	OnInferenceUnlockedNative.Broadcast(Inference, Record);
 	return true;
 }
 

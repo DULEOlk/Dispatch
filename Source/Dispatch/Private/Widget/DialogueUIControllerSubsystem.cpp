@@ -297,6 +297,21 @@ bool UDialogueUIControllerSubsystem::CreateCommissionWidget(ANPCCharacter* Targe
 	return true;
 }
 
+bool UDialogueUIControllerSubsystem::OpenStoryCommission(ANPCCharacter* TargetNPC)
+{
+	if (CommissionWidget || (BoundSubsystem && BoundSubsystem->IsDialogueSessionActive())) return false;
+	if (!CreateCommissionWidget(TargetNPC)) return false;
+	if (APlayerCharacter* Player = ResolveLocalPlayerCharacter()) Player->EnterNPCDialogueMode(CommissionWidget);
+	return CommissionWidget && CommissionWidget->IsInViewport();
+}
+
+void UDialogueUIControllerSubsystem::CloseStoryCommission(UCommissionUIBase* OwnedWidget)
+{
+	if (OwnedWidget && CommissionWidget == OwnedWidget) DestroyCommissionWidget(true);
+	if (!CommissionWidget && (!BoundSubsystem || !BoundSubsystem->IsDialogueSessionActive()))
+		if (APlayerCharacter* Player = ResolveLocalPlayerCharacter()) Player->ExitNPCDialogueMode();
+}
+
 void UDialogueUIControllerSubsystem::DestroyCommissionWidget(const bool bCancelDraft)
 {
 	if (!CommissionWidget)

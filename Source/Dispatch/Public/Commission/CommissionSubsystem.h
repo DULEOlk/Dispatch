@@ -16,6 +16,9 @@ class UNPCSceneSubsystem;
 class UQuestContentSubsystem;
 class UStoryWorldStateSubsystem;
 
+/** Committed lifecycle snapshot. Subscribers must not hold a reference to the callback argument. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FCommissionStateCommittedNative, const FCommissionInstance&);
+
 UCLASS(BlueprintType)
 class DISPATCH_API UCommissionSubsystem : public UGameInstanceSubsystem
 {
@@ -23,6 +26,7 @@ class DISPATCH_API UCommissionSubsystem : public UGameInstanceSubsystem
 
 public:
 	virtual void Deinitialize() override;
+	FCommissionStateCommittedNative OnStateCommittedNative;
 
 	UFUNCTION(BlueprintCallable, Category = "Commission", meta = (DeprecatedFunction,
 		DeprecationMessage = "Legacy Commission DataTable lookup. Use SetPendingDispatchCommissionDefinition."))
@@ -154,6 +158,7 @@ private:
 	TMap<FGuid, FCommissionInstance> CommissionInstances;
 
 	TMap<FGuid, TWeakObjectPtr<ANPCCharacter>> CommissionInstanceNPCs;
+	int64 LastStateChangeSerial = 0;
 
 	UPROPERTY(Transient)
 	mutable FText LastErrorText;

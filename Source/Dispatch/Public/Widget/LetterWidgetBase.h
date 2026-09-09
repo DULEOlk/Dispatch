@@ -16,6 +16,8 @@ class DISPATCH_API ULetterWidgetBase : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	DECLARE_MULTICAST_DELEGATE_OneParam(FReadingFinished, bool);
+	FReadingFinished OnReadingFinishedNative;
 	UFUNCTION(BlueprintCallable, Category = "Letter|UI")
 	bool InitializeLetter(
 		ULetterDefinition* InLetter,

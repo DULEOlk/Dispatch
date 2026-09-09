@@ -205,6 +205,7 @@ bool UDailyWritingSubsystem::SubmitCurrentDay(FSubmittedDailyRecord& OutRecord)
 		return false;
 	}
 
+	UDayDefinition* const SubmittedDayDefinition = ActiveDayDefinition;
 	FSubmittedDailyRecord Record;
 	Record.Day = ActiveDayDefinition->DayNumber;
 	Record.SelectedOptionIDs = SelectedOptionIDs;
@@ -240,6 +241,8 @@ bool UDailyWritingSubsystem::SubmitCurrentDay(FSubmittedDailyRecord& OutRecord)
 
 	SubmittedRecords.Add(Record.Day, Record);
 	OutRecord = Record;
+	// Keep the local record and source stable if an observer activates another day.
+	OnSubmittedNative.Broadcast(SubmittedDayDefinition, Record);
 	OnDailyWritingSubmitted.Broadcast(Record);
 	return true;
 }

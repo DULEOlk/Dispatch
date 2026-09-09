@@ -29,6 +29,9 @@ public:
 	void OnOptionSelected(UDialogueOptionViewModel* ViewModel);
 	void OnReturnToMenuPressed();
 	void OnSessionClosed();
+	/** Opens without taking over another commission presentation. */
+	bool OpenStoryCommission(ANPCCharacter* TargetNPC);
+	void CloseStoryCommission(UCommissionUIBase* OwnedWidget);
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue|UI")
 	void RefreshDialogueWidget();

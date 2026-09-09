@@ -197,6 +197,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Writing")
 	void EnterWritingMode(AWritingDesk* Desk);
+	bool TryEnterWritingMode(AWritingDesk* Desk);
+	AWritingDesk* GetCurrentWritingDesk() const { return CurrentWritingDesk; }
+	UUserWidget* GetActiveWritingWidget() const { return ActiveWritingWidget; }
+	DECLARE_MULTICAST_DELEGATE(FWritingExited);
+	FWritingExited OnWritingExitedNative;
+	UPROPERTY(Transient) TObjectPtr<UUserWidget> ActiveWritingWidget;
 
 	UFUNCTION(BlueprintCallable, Category = "Writing")
 	void ExitWritingMode();

@@ -46,6 +46,8 @@ struct DISPATCH_API FUnlockedInferenceRecord
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FClueCollectedSignature, FName, ClueID);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLeadUnlockedSignature, FName, LeadID);
 DECLARE_MULTICAST_DELEGATE_OneParam(FClueCollectedNativeSignature, FName);
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FInferenceUnlockedNative, UInferenceDefinition*, const FUnlockedInferenceRecord&);
 
 UCLASS(BlueprintType)
 class DISPATCH_API UClueSubsystem : public UGameInstanceSubsystem
@@ -60,12 +62,15 @@ public:
 	FLeadUnlockedSignature OnLeadUnlocked;
 
 	FClueCollectedNativeSignature OnClueCollectedNative;
+	/** Emitted only when a new formal inference record has been committed. */
+	FInferenceUnlockedNative OnInferenceUnlockedNative;
 
 	UFUNCTION(BlueprintCallable, Category = "Clue")
 	bool CollectClue(FName ClueID);
 
 	UFUNCTION(BlueprintCallable, Category = "Clue")
 	void SetContentCatalog(UStoryContentCatalog* InContentCatalog);
+	UStoryContentCatalog* GetContentCatalog() const { return ContentCatalog; }
 
 	UFUNCTION(BlueprintCallable, Category = "Clue")
 	bool CollectClueWithContext(FName ClueID, int32 AcquiredDay, FName SourceID, FName CommissionID);

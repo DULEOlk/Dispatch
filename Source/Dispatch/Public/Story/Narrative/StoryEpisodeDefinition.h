@@ -59,6 +59,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative")
 	TArray<FNarrativeEpisodeExitDefinition> Exits;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Narrative|Triggers", meta = (TitleProperty = "RuleID"))
+	TArray<FNarrativeTriggerDefinition> Triggers;
+
 	const FNarrativeNodeDefinition* FindNode(FName NodeID) const;
 	FName ResolveEntryNodeID(FName EntryID) const;
 	const FNarrativeEpisodeExitDefinition* SelectExit(

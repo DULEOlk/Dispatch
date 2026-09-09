@@ -373,4 +373,6 @@ struct DISPATCH_API FCommissionInstance
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName ResolvedOutcomeID = NAME_None;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") ECommissionInstanceState State = ECommissionInstanceState::Draft;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") bool bOutcomeEffectsApplied = false;
+	/** Runtime ordering only; not elapsed time or an authored property. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") int64 StateChangeSerial = 0;
 };

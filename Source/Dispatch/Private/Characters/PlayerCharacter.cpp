@@ -614,10 +614,18 @@ void APlayerCharacter::ExitInspectMode()
 
 void APlayerCharacter::EnterWritingMode(AWritingDesk* Desk)
 {
-	if (!Desk || bIsWriting || bIsInspecting)
+	TryEnterWritingMode(Desk);
+}
+
+bool APlayerCharacter::TryEnterWritingMode(AWritingDesk* Desk)
+{
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (!IsValid(Desk) || bIsWriting || bIsInspecting || !PlayerController || !WritingWidgetClass)
 	{
-		return;
+		return false;
 	}
+	ActiveWritingWidget = CreateWidget<UUserWidget>(PlayerController, WritingWidgetClass);
+	if (!ActiveWritingWidget) return false;
 
 	bIsWriting = true;
 	bHasMoveInput = false;
@@ -625,12 +633,6 @@ void APlayerCharacter::EnterWritingMode(AWritingDesk* Desk)
 	CurrentWritingDesk = Desk;
 	StopRun();
 	UpdateInteractPrompt();
-
-	APlayerController* PlayerController = Cast<APlayerController>(GetController());
-	if (!PlayerController)
-	{
-		return;
-	}
 
 	PlayerController->SetIgnoreMoveInput(true);
 	PlayerController->SetIgnoreLookInput(true);
@@ -643,15 +645,10 @@ void APlayerCharacter::EnterWritingMode(AWritingDesk* Desk)
 	InputMode.SetHideCursorDuringCapture(false);
 	PlayerController->SetInputMode(InputMode);
 
-	UClass* WidgetClass = WritingWidgetClass.Get();
-	if (WidgetClass)
-	{
-		UUserWidget* Widget = CreateWidget<UUserWidget>(PlayerController, WidgetClass);
-		if (Widget)
-		{
-			Widget->AddToViewport();
-		}
-	}
+	ActiveWritingWidget->AddToViewport();
+	if (!ActiveWritingWidget->IsInViewport()) { ExitWritingMode(); return false; }
+	Desk->OnWritingSessionStarted();
+	return true;
 }
 
 void APlayerCharacter::ExitWritingMode()
@@ -662,6 +659,8 @@ void APlayerCharacter::ExitWritingMode()
 	}
 
 	bIsWriting = false;
+	if (ActiveWritingWidget) ActiveWritingWidget->RemoveFromParent();
+	ActiveWritingWidget = nullptr;
 	bHasMoveInput = false;
 	CurrentWritingDesk = nullptr;
 
@@ -677,6 +676,7 @@ void APlayerCharacter::ExitWritingMode()
 	}
 
 	UpdateInteractPrompt();
+	OnWritingExitedNative.Broadcast();
 }
 
 void APlayerCharacter::SetBlockPlayerInput(bool bBlock)

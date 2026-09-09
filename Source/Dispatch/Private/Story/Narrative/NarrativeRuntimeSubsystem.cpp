@@ -181,7 +181,26 @@ bool UNarrativeRuntimeSubsystem::RestoreCompletedEpisodeFromHistory(
 	return true;
 }
 
+void UNarrativeRuntimeSubsystem::StopCampaign()
+{
+	ActiveCampaign = nullptr;
+	ActiveEpisode = nullptr;
+	ActiveNodeID = NAME_None;
+	ActiveRequest = FNarrativeActionRequest();
+	DeferredActionResult = FNarrativeActionResult();
+	bHasDeferredActionResult = false;
+	bPublishingActionRequest = false;
+	RunState = ENarrativeNodeRunState::Idle;
+	LastEpisodeResult = FNarrativeEpisodeResult();
+}
+
 bool UNarrativeRuntimeSubsystem::StartCampaign(UStoryCampaignDefinition* Campaign, FText& OutError)
+{
+	return StartCampaignWithFacts(Campaign, {}, OutError);
+}
+
+bool UNarrativeRuntimeSubsystem::StartCampaignWithFacts(UStoryCampaignDefinition* Campaign,
+	const TArray<FStoryFactRecord>& InitialFacts, FText& OutError)
 {
 	if (Campaign == nullptr)
 	{
@@ -202,7 +221,18 @@ bool UNarrativeRuntimeSubsystem::StartCampaign(UStoryCampaignDefinition* Campaig
 		return false;
 	}
 
-	FactLedger.Reset();
+	FNarrativeFactLedger InitialLedger;
+	for (const FStoryFactRecord& Fact : InitialFacts)
+	{
+		if (IsRuntimeOwnedStoryFactType(Fact.Key.Type) || Fact.DayNumber < 1
+			|| Fact.DayNumber > Campaign->MaxDays || !InitialLedger.RecordFact(Fact))
+		{
+			OutError = RuntimeError(TEXT("Invalid initial gameplay snapshot."));
+			return false;
+		}
+	}
+	FactLedger = MoveTemp(InitialLedger);
+	LastTriggerTrace.Reset();
 	ActiveCampaign = Campaign;
 	ActiveEpisode = nullptr;
 	ActiveNodeID = NAME_None;
@@ -274,6 +304,127 @@ bool UNarrativeRuntimeSubsystem::RecordExternalFact(const FStoryFactRecord& Fact
 		return false;
 	}
 	return FactLedger.RecordFact(Fact);
+}
+
+bool UNarrativeRuntimeSubsystem::SubmitStoryEvent(const FNarrativeTriggerEvent& Event, FText& OutError)
+{
+	LastTriggerTrace.Reset();
+	OutError = FText::GetEmpty();
+	const auto Reject = [&](const FString& Message)
+	{
+		OutError = FText::FromString(Message);
+		LastTriggerTrace.Add(OutError);
+		return false;
+	};
+	if (!ActiveEpisode || (RunState != ENarrativeNodeRunState::Running
+		&& RunState != ENarrativeNodeRunState::WaitingForAction))
+		return Reject(TEXT("No running episode accepts this event."));
+	if (!Event.EventID.IsValid() || !Event.Fact.IsValid()
+		|| IsRuntimeOwnedStoryFactType(Event.Fact.Key.Type) || Event.Fact.DayNumber < 1
+		|| (ActiveCampaign && Event.Fact.DayNumber > ActiveCampaign->MaxDays))
+		return Reject(TEXT("Event requires a unique EventID, a valid external fact and a valid day."));
+	FStoryFactKey ReceivedKey;
+	ReceivedKey.Type = EStoryFactType::TriggerEventReceived;
+	ReceivedKey.SourceAsset = ActiveEpisode.Get();
+	ReceivedKey.SubID = FName(*Event.EventID.ToString());
+	// Event identity belongs to the retained session, not the currently selected episode.
+	const bool bAlreadyReceived = FactLedger.GetHistory().ContainsByPredicate([&](const FStoryFactRecord& Record)
+	{
+		return Record.Key.Type == EStoryFactType::TriggerEventReceived && Record.Key.SubID == ReceivedKey.SubID;
+	});
+	if (bAlreadyReceived)
+	{
+		LastTriggerTrace.Add(FText::FromString(TEXT("Duplicate EventID: already processed; no effects repeated.")));
+		return true;
+	}
+	// All rules observe the same post-event, pre-effect snapshot. An effect cannot cascade
+	// into another rule in this submission, and a rejected batch commits nothing.
+	FNarrativeFactLedger StagedLedger = FactLedger;
+	StagedLedger.RecordFact(Event.Fact);
+	TArray<const FNarrativeTriggerDefinition*> Candidates;
+	TSet<FName> RuleIDs;
+	for (const FNarrativeTriggerDefinition& Rule : ActiveEpisode->Triggers)
+	{
+		if (Rule.RuleID.IsNone() || RuleIDs.Contains(Rule.RuleID) || !Rule.EventKey.IsValid()
+			|| IsRuntimeOwnedStoryFactType(Rule.EventKey.Type) || Rule.DayNumber < 0
+			|| static_cast<uint8>(Rule.Repeat) > static_cast<uint8>(ENarrativeTriggerRepeat::OncePerInstance))
+			return Reject(FString::Printf(TEXT("Invalid trigger rule '%s'."), *Rule.RuleID.ToString()));
+		RuleIDs.Add(Rule.RuleID);
+		for (const FNarrativeConditionSet& Set : Rule.ConditionAlternatives)
+			for (const FNarrativeCondition& Condition : Set.AllConditions)
+				if (!FNarrativeRuleEvaluator::ValidateCondition(Condition, OutError))
+					return Reject(Rule.RuleID.ToString() + TEXT(": ") + OutError.ToString());
+		for (const FNarrativeEffect& Effect : Rule.Effects)
+			if (!FNarrativeRuleEvaluator::ValidateEffect(Effect, OutError))
+				return Reject(Rule.RuleID.ToString() + TEXT(": ") + OutError.ToString());
+		FString SkipReason;
+		if (!(Rule.EventKey == Event.Fact.Key)) SkipReason = TEXT("event key differs");
+		else if (Rule.DayNumber != 0 && Rule.DayNumber != Event.Fact.DayNumber) SkipReason = TEXT("day differs");
+		else if (!Rule.ConditionAlternatives.IsEmpty()
+			&& !FNarrativeRuleEvaluator::MatchesAnySet(Rule.ConditionAlternatives, StagedLedger)) SkipReason = TEXT("conditions not satisfied");
+		else
+		{
+			if (Rule.Repeat == ENarrativeTriggerRepeat::OncePerInstance && !Event.InstanceID.IsValid())
+				return Reject(FString::Printf(TEXT("Rule '%s' requires InstanceID."), *Rule.RuleID.ToString()));
+			for (const FStoryFactRecord& Receipt : FactLedger.GetHistory())
+			{
+				if (Receipt.Key.Type != EStoryFactType::TriggerFired || Receipt.Key.SourceAsset.Get() != ActiveEpisode
+					|| Receipt.Key.SubID != Rule.RuleID) continue;
+				const bool bRepeated = Rule.Repeat == ENarrativeTriggerRepeat::OncePerCampaign
+					|| (Rule.Repeat == ENarrativeTriggerRepeat::OncePerDay && Receipt.DayNumber == Event.Fact.DayNumber)
+					|| (Rule.Repeat == ENarrativeTriggerRepeat::OncePerInstance
+						&& Receipt.Value.NameValue == FName(*Event.InstanceID.ToString()));
+				if (bRepeated) { SkipReason = TEXT("repeat policy already satisfied"); break; }
+			}
+		}
+		if (!SkipReason.IsEmpty())
+			LastTriggerTrace.Add(FText::FromString(Rule.RuleID.ToString() + TEXT(": skipped - ") + SkipReason));
+		else Candidates.Add(&Rule);
+	}
+	Candidates.StableSort([](const FNarrativeTriggerDefinition& A, const FNarrativeTriggerDefinition& B)
+	{ return A.Priority > B.Priority; });
+	TMap<FName, const FNarrativeTriggerDefinition*> Winners;
+	TArray<const FNarrativeTriggerDefinition*> Selected;
+	for (const FNarrativeTriggerDefinition* Rule : Candidates)
+	{
+		if (!Rule->ExclusiveGroup.IsNone())
+		{
+			if (const FNarrativeTriggerDefinition* const* Winner = Winners.Find(Rule->ExclusiveGroup))
+			{
+				if ((*Winner)->Priority == Rule->Priority)
+					return Reject(FString::Printf(TEXT("Group '%s': equal top priority conflicts between '%s' and '%s'."),
+						*Rule->ExclusiveGroup.ToString(), *(*Winner)->RuleID.ToString(), *Rule->RuleID.ToString()));
+				LastTriggerTrace.Add(FText::FromString(Rule->RuleID.ToString() + TEXT(": skipped - lower group priority")));
+				continue;
+			}
+			Winners.Add(Rule->ExclusiveGroup, Rule);
+		}
+		Selected.Add(Rule);
+	}
+	for (const FNarrativeTriggerDefinition* Rule : Selected)
+	{
+		if (!FNarrativeRuleEvaluator::ApplyEffects(Rule->Effects, Event.Fact.DayNumber,
+			ActiveEpisode->EpisodeID, Rule->RuleID, StagedLedger))
+			return Reject(FString::Printf(TEXT("Rule '%s' effect batch failed; event was not committed."), *Rule->RuleID.ToString()));
+		FStoryFactRecord Receipt;
+		Receipt.Key.Type = EStoryFactType::TriggerFired;
+		Receipt.Key.SourceAsset = ActiveEpisode.Get();
+		Receipt.Key.SubID = Rule->RuleID;
+		Receipt.Value = FStoryFactValue::MakeName(FName(*Event.InstanceID.ToString()));
+		Receipt.DayNumber = Event.Fact.DayNumber;
+		Receipt.SourceEpisodeID = ActiveEpisode->EpisodeID;
+		Receipt.SourceNodeID = ReceivedKey.SubID;
+		StagedLedger.RecordEvent(Receipt);
+	}
+	FStoryFactRecord Received;
+	Received.Key = ReceivedKey;
+	Received.Value = FStoryFactValue::MakeBool(true);
+	Received.DayNumber = Event.Fact.DayNumber;
+	StagedLedger.RecordFact(Received);
+	FactLedger = MoveTemp(StagedLedger);
+	for (const FNarrativeTriggerDefinition* Rule : Selected)
+		LastTriggerTrace.Add(FText::FromString(Rule->RuleID.ToString() + TEXT(": fired")));
+	return true;
 }
 
 FNarrativeActionRequestedNative& UNarrativeRuntimeSubsystem::OnNarrativeActionRequestedNative()

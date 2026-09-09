@@ -147,6 +147,18 @@ bool UStoryEpisodeDefinition::ValidateDefinition(TArray<FText>& OutErrors) const
 		AddError(TEXT("EpisodeID is empty."));
 	}
 	if (DayNumber < 0) AddError(TEXT("DayNumber cannot be negative (0 means no day restriction)."));
+	TSet<FName> TriggerIDs;
+	for (const FNarrativeTriggerDefinition& Trigger : Triggers)
+	{
+		const FString Location = TEXT("Trigger '") + Trigger.RuleID.ToString() + TEXT("'");
+		if (Trigger.RuleID.IsNone() || TriggerIDs.Contains(Trigger.RuleID)) AddError(Location + TEXT(" has an empty or duplicate RuleID."));
+		TriggerIDs.Add(Trigger.RuleID);
+		if (!Trigger.EventKey.IsValid() || IsRuntimeOwnedStoryFactType(Trigger.EventKey.Type)) AddError(Location + TEXT(" has an invalid external EventKey."));
+		if (Trigger.DayNumber < 0) AddError(Location + TEXT(" has a negative day."));
+		if (static_cast<uint8>(Trigger.Repeat) > static_cast<uint8>(ENarrativeTriggerRepeat::OncePerInstance)) AddError(Location + TEXT(" has unknown repeat policy."));
+		ValidateConditions(Trigger.ConditionAlternatives, Location);
+		ValidateEffects(Trigger.Effects, Location);
+	}
 
 	TMap<FName, int32> NodeIndices;
 	for (int32 NodeIndex = 0; NodeIndex < Nodes.Num(); ++NodeIndex)

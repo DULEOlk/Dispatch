@@ -12,6 +12,8 @@ class UStoryWorldStateSubsystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	FOnDailyWritingSubmitted, const FSubmittedDailyRecord&, Record);
+DECLARE_MULTICAST_DELEGATE_TwoParams(
+	FDailyWritingCommittedNative, UDayDefinition*, const FSubmittedDailyRecord&);
 
 UCLASS(BlueprintType)
 class DISPATCH_API UDailyWritingSubsystem : public UGameInstanceSubsystem
@@ -19,6 +21,9 @@ class DISPATCH_API UDailyWritingSubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 
 public:
+	/** Emitted once after a successful commit, before presentation callbacks. */
+	FDailyWritingCommittedNative OnSubmittedNative;
+
 	UPROPERTY(BlueprintAssignable, Category = "Writing")
 	FOnDailyWritingSubmitted OnDailyWritingSubmitted;
 

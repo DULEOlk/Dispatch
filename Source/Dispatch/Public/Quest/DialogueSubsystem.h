@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Quest/DispatchDialogueTypes.h"
 #include "Subsystems/GameInstanceSubsystem.h"
+#include "Story/Narrative/NarrativeTypes.h"
 #include "DialogueSubsystem.generated.h"
 
 class UDataTable;
@@ -47,6 +48,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(
 
 DECLARE_MULTICAST_DELEGATE(FOnInteractionMenuChangedNative);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnDialogueModeChangedNative, EDialogueSessionMode);
+DECLARE_MULTICAST_DELEGATE_OneParam(FDialogueStoryEventNative, const FNarrativeTriggerEvent&);
 DECLARE_MULTICAST_DELEGATE_TwoParams(
 	FOnSpecialInteractionRequestedNative, ENPCInteractionActionType, ANPCCharacter*);
 
@@ -71,6 +73,9 @@ public:
 	FOnInteractionMenuChangedNative OnInteractionMenuChanged;
 	FOnDialogueModeChangedNative OnDialogueModeChanged;
 	FOnSpecialInteractionRequestedNative OnSpecialInteractionRequested;
+	FDialogueStoryEventNative OnStoryEventNative;
+	FGuid GetNarrativeSessionID() const { return NarrativeSessionID; }
+	const TArray<FNarrativeTriggerEvent>& GetNarrativeEventHistory() const { return NarrativeEventHistory; }
 
 	UFUNCTION(BlueprintCallable, Category = "Dialogue", meta = (DeprecatedFunction,
 		DeprecationMessage = "Legacy Dialogue DataTable lookup. Use StartDialogueDefinition."))
@@ -157,6 +162,13 @@ public:
 #endif
 
 private:
+	void PublishNarrativeEvent(const FNarrativeTriggerEvent& Event);
+	void PublishDialogueResult(UDialogueDefinition* Definition, FGuid SessionID, FName Result);
+	FGuid NarrativeSessionID;
+	bool bFinishingDialogue = false;
+	bool bDeferringNarrativeEvents = false;
+	UPROPERTY(Transient) TArray<FNarrativeTriggerEvent> NarrativeEventHistory;
+	UPROPERTY(Transient) TArray<FNarrativeTriggerEvent> DeferredNarrativeEvents;
 	void AbortDialogueSession();
 	void EndDialogueInternal(bool bBroadcastCompletion);
 	bool StartDialogueDefinitionInternal(UDialogueDefinition* Dialogue, ANPCCharacter* TargetNPC);

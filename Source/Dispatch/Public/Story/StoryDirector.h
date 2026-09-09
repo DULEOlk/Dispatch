@@ -13,6 +13,9 @@ class UStoryDebugPreset;
 class UStoryEventRuleAsset;
 class UStoryObjectiveDefinition;
 class UStoryWorldStateSubsystem;
+class UStoryCampaignDefinition;
+class UStoryGameplayBridgeComponent;
+class UStoryActionExecutorComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnStorySignalSubmitted, FStorySignal, Signal);
 
@@ -39,6 +42,15 @@ class DISPATCH_API AStoryDirector : public AActor
 
 public:
 	AStoryDirector();
+
+	/** Opt-in narrative campaign. Empty retains the existing StateTree entry point. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story|Campaign")
+	TObjectPtr<UStoryCampaignDefinition> Campaign;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|Campaign")
+	TObjectPtr<UStoryGameplayBridgeComponent> GameplayBridge;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|Campaign")
+	TObjectPtr<UStoryActionExecutorComponent> ActionExecutor;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story|Flow")
 	TObjectPtr<UStateTreeComponent> StoryStateTreeComponent;

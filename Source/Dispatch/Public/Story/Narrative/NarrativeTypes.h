@@ -23,17 +23,20 @@ enum class EStoryFactType : uint8
 	StoryTag,
 	StoryValue,
 	NodeCompleted,
-	EpisodeExit
+	EpisodeExit,
+	TriggerFired,
+	TriggerEventReceived
 };
 
 inline bool IsKnownStoryFactType(const EStoryFactType Type)
 {
-	return static_cast<uint8>(Type) <= static_cast<uint8>(EStoryFactType::EpisodeExit);
+	return static_cast<uint8>(Type) <= static_cast<uint8>(EStoryFactType::TriggerEventReceived);
 }
 
 inline bool IsRuntimeOwnedStoryFactType(const EStoryFactType Type)
 {
-	return Type == EStoryFactType::NodeCompleted || Type == EStoryFactType::EpisodeExit;
+	return Type == EStoryFactType::NodeCompleted || Type == EStoryFactType::EpisodeExit
+		|| Type == EStoryFactType::TriggerFired || Type == EStoryFactType::TriggerEventReceived;
 }
 
 UENUM(BlueprintType)
@@ -254,6 +257,39 @@ struct DISPATCH_API FNarrativeTransitionDefinition
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ToolTip = "其他分支都不满足时选择。每个节点最多一个默认分支；默认分支不得填写条件。"))
 	bool bDefault = false;
+};
+
+UENUM(BlueprintType)
+enum class ENarrativeTriggerRepeat : uint8
+{
+	EveryEvent,
+	OncePerDay,
+	OncePerCampaign,
+	OncePerInstance
+};
+
+/** An independent fact-triggered rule. Effects do not take over the active story node. */
+USTRUCT(BlueprintType)
+struct DISPATCH_API FNarrativeTriggerDefinition
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName RuleID;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ToolTip = "精确匹配事件事实的类型、来源 DA、关联 DA 与 SubID。")) FStoryFactKey EventKey;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ClampMin = "0", ToolTip = "0 不限制；使用事件发生日，不消耗时间。")) int32 DayNumber = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FNarrativeConditionSet> ConditionAlternatives;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FNarrativeEffect> Effects;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) ENarrativeTriggerRepeat Repeat = ENarrativeTriggerRepeat::OncePerCampaign;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta = (ToolTip = "同组只执行最高优先级规则；最高优先级并列时报错。不填组名则独立执行。")) FName ExclusiveGroup;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 Priority = 0;
+};
+
+USTRUCT(BlueprintType)
+struct DISPATCH_API FNarrativeTriggerEvent
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FGuid EventID;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FGuid InstanceID;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FStoryFactRecord Fact;
 };
 
 UENUM(BlueprintType)

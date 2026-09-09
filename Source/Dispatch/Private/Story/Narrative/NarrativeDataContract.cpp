@@ -129,6 +129,13 @@ void FNarrativeDataContract::ValidateReferences(const UStoryCampaignDefinition& 
 		for (const FNarrativeTransitionDefinition& Transition : Node.Transitions)
 			CheckConditions(Transition.ConditionAlternatives, Location + TEXT(" transition '") + Transition.TransitionID.ToString() + TEXT("'"));
 	}
+	for (const FNarrativeTriggerDefinition& Trigger : Episode.Triggers)
+	{
+		const FString Location = TEXT("Trigger '") + Trigger.RuleID.ToString() + TEXT("'");
+		CheckKey(Trigger.EventKey, Location + TEXT(" EventKey"));
+		CheckConditions(Trigger.ConditionAlternatives, Location);
+		CheckEffects(Trigger.Effects, Location);
+	}
 	for (const FNarrativeEpisodeExitDefinition& Exit : Episode.Exits)
 	{
 		const FString Location = TEXT("Exit '") + Exit.ExitID.ToString() + TEXT("'");

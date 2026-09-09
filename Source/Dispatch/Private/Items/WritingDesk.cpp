@@ -58,12 +58,6 @@ bool AWritingDesk::SubmitDailyWriting(FSubmittedDailyRecord& OutRecord)
 		UGameplayStatics::GetActorOfClass(GetWorld(), AStoryDirector::StaticClass()));
 	const FGameplayTag SubmittedTag = FGameplayTag::RequestGameplayTag(
 		TEXT("Story.Trigger.DailyWritingSubmitted"), false);
-	if (!Director || !SubmittedTag.IsValid())
-	{
-		UE_LOG(LogWritingDesk, Warning,
-			TEXT("Daily writing was not submitted: StoryDirector or DailyWritingSubmitted tag is unavailable."));
-		return false;
-	}
 
 	UGameInstance* GameInstance = GetGameInstance();
 	UDailyWritingSubsystem* Writing = GameInstance
@@ -79,7 +73,7 @@ bool AWritingDesk::SubmitDailyWriting(FSubmittedDailyRecord& OutRecord)
 	Signal.Trigger = SubmittedTag;
 	Signal.SourceID = TEXT("WritingDesk");
 	Signal.ContextName = FName(*FString::Printf(TEXT("Day.%d"), OutRecord.Day));
-	Director->SubmitStorySignal(Signal);
+	if (Director && SubmittedTag.IsValid()) Director->SubmitStorySignal(Signal);
 
 	OnWritingSessionEnded();
 	return true;

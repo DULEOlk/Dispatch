@@ -26,6 +26,7 @@ void ULetterWidgetBase::NativeConstruct()
 
 void ULetterWidgetBase::NativeDestruct()
 {
+	if (!bCloseCompleted) OnReadingFinishedNative.Broadcast(false);
 	if (Button_Close)
 	{
 		Button_Close->OnClicked.RemoveDynamic(this, &ThisClass::HandleCloseClicked);
@@ -84,6 +85,7 @@ bool ULetterWidgetBase::CloseLetter()
 	}
 
 	bCloseCompleted = true;
+	OnReadingFinishedNative.Broadcast(true);
 	RestoreGameInputMode();
 	RemoveFromParent();
 	return true;

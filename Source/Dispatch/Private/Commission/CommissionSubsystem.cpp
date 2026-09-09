@@ -552,6 +552,7 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	Instance.Preparations = CurrentDraft.Preparations;
 	Instance.ResolvedOutcomeID = Evaluation.OutcomeID;
 	Instance.State = ECommissionInstanceState::Active;
+	Instance.StateChangeSerial = LastStateChangeSerial + 1;
 
 	TArray<FDispatchItemInfo> InventorySnapshot;
 	if (Player)
@@ -574,6 +575,7 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	}
 
 	CommissionInstances.Add(Instance.InstanceID, Instance);
+	LastStateChangeSerial = Instance.StateChangeSerial;
 	CommissionInstanceNPCs.Add(Instance.InstanceID, NPC);
 	if (PendingDispatchCommissionID == Instance.CommissionID)
 	{
@@ -584,6 +586,7 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	bHasCurrentDraft = false;
 	OutInstance = Instance;
 	LastErrorText = FText::GetEmpty();
+	OnStateCommittedNative.Broadcast(Instance);
 	return true;
 }
 
@@ -638,13 +641,16 @@ bool UCommissionSubsystem::MarkCommissionReady(const FGuid InstanceID)
 			TEXT("MarkReady"), TEXT("Instance does not exist or is not Active."));
 	}
 	Instance->State = ECommissionInstanceState::ReadyToResolve;
+	Instance->StateChangeSerial = ++LastStateChangeSerial;
 	if (ANPCCharacter* NPC = ResolveInstanceNPC(*Instance);
 		NPC && NPC->NPCCommissionComponent
 		&& NPC->NPCCommissionComponent->ActiveCommissionInstanceID == InstanceID)
 	{
-		NPC->NPCCommissionComponent->ActiveCommissionInstance.State = ECommissionInstanceState::ReadyToResolve;
+		NPC->NPCCommissionComponent->ActiveCommissionInstance = *Instance;
 	}
 	LastErrorText = FText::GetEmpty();
+	const FCommissionInstance Committed = *Instance;
+	OnStateCommittedNative.Broadcast(Committed);
 	return true;
 }
 
@@ -789,9 +795,13 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 
 	Instance->bOutcomeEffectsApplied = true;
 	Instance->State = ECommissionInstanceState::Resolved;
+	Instance->StateChangeSerial = ++LastStateChangeSerial;
 	OutOutcome = Outcome;
 	LastErrorText = FText::GetEmpty();
-	PresentOutcome(*Instance, Outcome, NPC);
+	// Copies remain valid if a notification/presentation starts another dispatch and grows the map.
+	const FCommissionInstance Committed = *Instance;
+	OnStateCommittedNative.Broadcast(Committed);
+	PresentOutcome(Committed, Outcome, NPC);
 	return true;
 }
 

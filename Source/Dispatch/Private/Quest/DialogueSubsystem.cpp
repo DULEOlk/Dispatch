@@ -21,6 +21,25 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogDialogueSubsystem, Log, All);
 
+void UDialogueSubsystem::PublishNarrativeEvent(const FNarrativeTriggerEvent& Event)
+{
+	if (bDeferringNarrativeEvents) { DeferredNarrativeEvents.Add(Event); return; }
+	NarrativeEventHistory.Add(Event);
+	OnStoryEventNative.Broadcast(Event);
+}
+
+void UDialogueSubsystem::PublishDialogueResult(UDialogueDefinition* Definition, FGuid SessionID, FName Result)
+{
+	if (!Definition || !SessionID.IsValid()) return;
+	FNarrativeTriggerEvent Event;
+	Event.EventID = FGuid::NewGuid(); Event.InstanceID = SessionID;
+	Event.Fact.Key.Type = EStoryFactType::DialogueResult;
+	Event.Fact.Key.SourceAsset = Definition;
+	Event.Fact.Value = FStoryFactValue::MakeName(Result);
+	Event.Fact.DayNumber = ResolveCurrentStoryDay();
+	PublishNarrativeEvent(Event);
+}
+
 bool UDialogueSubsystem::StartDialogue(const FName DialogueTreeID)
 {
 	return StartDialogueInternal(DialogueTreeID, nullptr, EDialogueSessionMode::Story, false);
@@ -99,6 +118,7 @@ bool UDialogueSubsystem::StartDialogueDefinitionInternal(
 	bSessionActive = true;
 	bReturnToMenu = false;
 	ActiveDialogueDefinition = Dialogue;
+	NarrativeSessionID = FGuid::NewGuid();
 	ActiveDialogueID = Dialogue->DialogueID;
 	CurrentNodeID = Dialogue->StartNodeID;
 	OnDialogueModeChanged.Broadcast(SessionMode);
@@ -435,8 +455,27 @@ bool UDialogueSubsystem::SelectDialogueChoice(const FName ChoiceID)
 		return false;
 	}
 
+	const FName ChoiceNodeID = CurrentNodeID;
 	CurrentNodeID = SelectedChoice->NextNodeID;
+	const TObjectPtr<UDialogueDefinition> ChoiceDefinition = ActiveDialogueDefinition;
+	const FGuid ChoiceSession = NarrativeSessionID;
+	bDeferringNarrativeEvents = true;
 	const EDialogueEffectApplyResult EffectResult = ApplyCurrentNodeEffects();
+	bDeferringNarrativeEvents = false;
+	TArray<FNarrativeTriggerEvent> Deferred = MoveTemp(DeferredNarrativeEvents);
+	DeferredNarrativeEvents.Reset();
+	if (ChoiceDefinition && EffectResult != EDialogueEffectApplyResult::Failed)
+	{
+		FNarrativeTriggerEvent Event;
+		Event.EventID = FGuid::NewGuid(); Event.InstanceID = ChoiceSession;
+		Event.Fact.Key.Type = EStoryFactType::DialogueChoice;
+		Event.Fact.Key.SourceAsset = ChoiceDefinition;
+		Event.Fact.Key.SubID = ChoiceNodeID;
+		Event.Fact.Value = FStoryFactValue::MakeName(ChoiceID);
+		Event.Fact.DayNumber = ResolveCurrentStoryDay();
+		PublishNarrativeEvent(Event);
+	}
+	for (const FNarrativeTriggerEvent& Event : Deferred) PublishNarrativeEvent(Event);
 	if (EffectResult == EDialogueEffectApplyResult::Failed)
 	{
 		return false;
@@ -699,6 +738,12 @@ void UDialogueSubsystem::EndDialogueInternal(const bool bBroadcastCompletion)
 	const EDialogueSessionMode EndingMode = SessionMode;
 
 	const FName EndedID = ActiveDialogueID;
+	UDialogueDefinition* EndedDefinition = ActiveDialogueDefinition;
+	const FGuid EndedSession = NarrativeSessionID;
+	const FDialogueNodeRow* EndingNode = GetCurrentNode();
+	const FName Result = !bBroadcastCompletion ? FName(TEXT("Failed"))
+		: (bFinishingDialogue || (EndingNode && EndingNode->NodeType == EDialogueNodeType::ExitNode))
+		? FName(TEXT("Completed")) : FName(TEXT("Cancelled"));
 	ActiveDialogueID = NAME_None;
 	CurrentNodeID = NAME_None;
 	ActiveDialogueDefinition = nullptr;
@@ -717,6 +762,7 @@ void UDialogueSubsystem::EndDialogueInternal(const bool bBroadcastCompletion)
 	}
 	CurrentDialogueNPC.Reset();
 	bHasNPCStateSnapshot = false;
+	PublishDialogueResult(EndedDefinition, EndedSession, Result);
 
 	if (bBroadcastCompletion)
 	{
@@ -1009,7 +1055,10 @@ EDialogueEffectApplyResult UDialogueSubsystem::ApplyCurrentNodeEffects()
 			}
 			break;
 		case EDialogueEffectType::FinishDialogue:
-			CloseDialogueSession();
+			{
+				TGuardValue<bool> Finishing(bFinishingDialogue, true);
+				CloseDialogueSession();
+			}
 			return EDialogueEffectApplyResult::Finished;
 		default:
 			AbortDialogueSession();
