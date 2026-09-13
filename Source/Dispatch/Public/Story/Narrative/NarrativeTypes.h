@@ -25,12 +25,14 @@ enum class EStoryFactType : uint8
 	NodeCompleted,
 	EpisodeExit,
 	TriggerFired,
-	TriggerEventReceived
+	TriggerEventReceived,
+	/** Per-day sealed hidden-stance contribution; appended to preserve existing serialized values. */
+	WritingStance
 };
 
 inline bool IsKnownStoryFactType(const EStoryFactType Type)
 {
-	return static_cast<uint8>(Type) <= static_cast<uint8>(EStoryFactType::TriggerEventReceived);
+	return static_cast<uint8>(Type) <= static_cast<uint8>(EStoryFactType::WritingStance);
 }
 
 inline bool IsRuntimeOwnedStoryFactType(const EStoryFactType Type)

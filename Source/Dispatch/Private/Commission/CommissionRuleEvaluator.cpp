@@ -58,6 +58,16 @@ bool FCommissionRuleEvaluator::ValidateRuleSet(
 		return SetValidationError(OutError, CommissionID, RuleSetID,
 			FString::Printf(TEXT("QuestID '%s' does not match the source quest."), *RuleSet.QuestID.ToString()));
 	}
+	if (RuleSet.ExecutionDays < 1)
+	{
+		return SetValidationError(OutError, CommissionID, RuleSetID,
+			FString::Printf(TEXT("ExecutionDays must be at least 1, got %d."), RuleSet.ExecutionDays));
+	}
+	if (RuleSet.EarliestDispatchDay < 1)
+	{
+		return SetValidationError(OutError, CommissionID, RuleSetID,
+			FString::Printf(TEXT("EarliestDispatchDay must be at least 1, got %d."), RuleSet.EarliestDispatchDay));
+	}
 	if (RuleSet.MaxPreparationSlots != 3)
 	{
 		return SetValidationError(OutError, CommissionID, RuleSetID,

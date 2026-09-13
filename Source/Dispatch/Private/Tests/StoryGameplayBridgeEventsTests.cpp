@@ -101,6 +101,113 @@ struct FFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryGameplayBridgeClueInstanceTest,
+	"Dispatch.Narrative.GameplayBridge.ClueInstanceIdentity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryGameplayBridgeClueInstanceTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryGameplayBridgeEventsTests;
+	FFixture Fixture;
+	if (!TestTrue(TEXT("Standalone bridge fixture initializes"), Fixture.Initialize())) return false;
+	UClueSubsystem* Clues = Fixture.GI->GetSubsystem<UClueSubsystem>();
+	if (!TestNotNull(TEXT("Clue subsystem"), Clues)) return false;
+
+	UClueDefinition* Clue = NewObject<UClueDefinition>();
+	Clue->ClueID = TEXT("InstanceEvidence");
+	Clue->Title = FText::FromString(TEXT("Instance evidence"));
+	Fixture.Campaign->ContentCatalog->Clues.Add(Clue);
+	FNarrativeTriggerDefinition Trigger;
+	Trigger.RuleID = TEXT("ClueOncePerInstance");
+	Trigger.EventKey = Key(EStoryFactType::ClueCollected, Clue);
+	Trigger.Repeat = ENarrativeTriggerRepeat::OncePerInstance;
+	FNarrativeEffect Effect;
+	Effect.Key = Key(EStoryFactType::StoryTag, Fixture.Episode, TEXT("ClueInstanceReward"));
+	Effect.Value = FStoryFactValue::MakeBool(true);
+	Trigger.Effects.Add(Effect);
+	Fixture.Episode->Triggers.Add(Trigger);
+
+	FText Error;
+	TestTrue(TEXT("Campaign accepts instance-scoped clue trigger"), Fixture.Bridge->StartCampaign(Fixture.Campaign, Error));
+	TestTrue(TEXT("Real clue collection commits"), Clues->CollectClueWithContext(Clue->ClueID, 1, NAME_None, NAME_None));
+	TestTrue(TEXT("Instance-scoped clue event flushes"), Fixture.Bridge->FlushGameplayEvents());
+	TestTrue(TEXT("Instance-scoped clue reward is applied"), Fixture.Runtime->GetFactLedger().HasFact(Effect.Key));
+
+	const auto CountReceipts = [&Fixture, &Trigger]()
+	{
+		int32 Count = 0;
+		for (const FStoryFactRecord& Fact : Fixture.Runtime->GetFactLedger().GetHistory())
+		{
+			if (Fact.Key.Type == EStoryFactType::TriggerFired
+				&& Fact.Key.SourceAsset.Get() == Fixture.Episode
+				&& Fact.Key.SubID == Trigger.RuleID)
+			{
+				++Count;
+			}
+		}
+		return Count;
+	};
+	TestEqual(TEXT("First collection fires once"), CountReceipts(), 1);
+	Clues->OnClueCollectedNative.Broadcast(Clue->ClueID);
+	TestTrue(TEXT("Repeated source notification remains flushable"), Fixture.Bridge->FlushGameplayEvents());
+	TestEqual(TEXT("Repeated source notification retains discovery identity"), CountReceipts(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryGameplayBridgeWritingSourceTest,
+	"Dispatch.Narrative.GameplayBridge.WritingSourceIdentity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryGameplayBridgeWritingSourceTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryGameplayBridgeEventsTests;
+	FFixture Fixture;
+	if (!TestTrue(TEXT("Standalone bridge fixture initializes"), Fixture.Initialize())) return false;
+	UDailyWritingSubsystem* Writing = Fixture.GI->GetSubsystem<UDailyWritingSubsystem>();
+	if (!TestNotNull(TEXT("Writing subsystem"), Writing)) return false;
+
+	const auto MakeDay = [](const TCHAR* OptionSuffix)
+	{
+		UDayDefinition* Day = NewObject<UDayDefinition>();
+		Day->DayNumber = 1;
+		for (const FName SectionID : {FName(TEXT("Event")), FName(TEXT("People")), FName(TEXT("Judgement"))})
+		{
+			FDailyWritingSection Section;
+			Section.SectionID = SectionID;
+			FDailyWritingOption Option;
+			Option.OptionID = FName(*(SectionID.ToString() + OptionSuffix));
+			Option.bDefaultOption = true;
+			Section.Options.Add(Option);
+			Day->DailyWriting.Sections.Add(Section);
+		}
+		return Day;
+	};
+	UDayDefinition* SourceDay = MakeDay(TEXT(".Source"));
+	UDayDefinition* ReplacementDay = MakeDay(TEXT(".Replacement"));
+	TestTrue(TEXT("Source day begins"), Writing->BeginDay(SourceDay));
+	for (const FDailyWritingSection& Section : SourceDay->DailyWriting.Sections)
+	{
+		TestTrue(TEXT("Source selection succeeds"), Writing->SelectOption(Section.SectionID, Section.Options[0].OptionID));
+	}
+	FSubmittedDailyRecord Submitted;
+	TestTrue(TEXT("Source day submission commits"), Writing->SubmitCurrentDay(Submitted));
+
+	Fixture.Campaign->ContentCatalog->Days.Add(SourceDay);
+	FText Error;
+	TestTrue(TEXT("Campaign with original day starts"), Fixture.Bridge->StartCampaign(Fixture.Campaign, Error));
+	const FStoryFactKey SourceKey = Key(EStoryFactType::WritingOption, SourceDay, TEXT("Event"));
+	TestTrue(TEXT("Snapshot restores writing under its original day asset"), Fixture.Runtime->GetFactLedger().HasFact(SourceKey));
+	Fixture.Bridge->StopCampaign();
+
+	Fixture.Campaign->ContentCatalog->Days.Reset();
+	Fixture.Campaign->ContentCatalog->Days.Add(ReplacementDay);
+	TestTrue(TEXT("Campaign with replacement day starts"), Fixture.Bridge->StartCampaign(Fixture.Campaign, Error));
+	const FStoryFactKey ReplacementKey = Key(EStoryFactType::WritingOption, ReplacementDay, TEXT("Event"));
+	TestFalse(TEXT("Same day number cannot inherit another asset's submission"),
+		Fixture.Runtime->GetFactLedger().HasFact(ReplacementKey));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryGameplayBridgeEventsTest,
 	"Dispatch.Narrative.GameplayBridge.WritingInferenceDialogue",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -150,6 +257,7 @@ bool FStoryGameplayBridgeEventsTest::RunTest(const FString& Parameters)
 
 	const FStoryFactKey WritingKey = Key(EStoryFactType::WritingOption, Day, TEXT("Event"));
 	const FStoryFactKey GradeKey = Key(EStoryFactType::WritingCredibility, Day);
+	const FStoryFactKey StanceKey = Key(EStoryFactType::WritingStance, Day, TEXT("Truthful"));
 	const FStoryFactKey InferenceKey = Inference->MakeProducedFactRecord(1).Key;
 	const FStoryFactKey ChoiceKey = Key(EStoryFactType::DialogueChoice, Definition, TEXT("Ask"));
 	const FStoryFactKey ResultKey = Key(EStoryFactType::DialogueResult, Definition);
@@ -191,6 +299,8 @@ bool FStoryGameplayBridgeEventsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Writing option uses authored option name"), Fact.Value.NameValue, FName(TEXT("Event.Default")));
 	TestTrue(TEXT("Credibility fact exists"), Fixture.Runtime->GetFactLedger().TryGetLatestFact(GradeKey, Fact));
 	TestEqual(TEXT("Credibility uses enum name"), Fact.Value.NameValue, FName(TEXT("Strong")));
+	TestTrue(TEXT("Hidden stance contribution fact exists"), Fixture.Runtime->GetFactLedger().TryGetLatestFact(StanceKey, Fact));
+	TestEqual(TEXT("Hidden stance contribution uses the sealed daily total"), Fact.Value.IntegerValue, 3);
 	TestTrue(TEXT("Inference produced fact exists"), Fixture.Runtime->GetFactLedger().TryGetLatestFact(InferenceKey, Fact));
 	TestTrue(TEXT("Inference retains original produced value"), Fact.Value == Inference->MakeProducedFactRecord(1).Value);
 	TestTrue(TEXT("Latest choice exists"), Fixture.Runtime->GetFactLedger().TryGetLatestFact(ChoiceKey, Fact));

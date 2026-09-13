@@ -2,9 +2,11 @@
 
 #include "Characters/NPCCharacter.h"
 #include "Characters/PlayerCharacter.h"
+#include "Commission/CommissionDefinition.h"
 #include "Commission/CommissionSubsystem.h"
 #include "Component/NPCCommissionComponent.h"
 #include "Component/NPCInfoComponent.h"
+#include "Component/NPCRoutineComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "Misc/AutomationTest.h"
@@ -16,6 +18,7 @@
 #include "Quest/LetterDefinition.h"
 #include "Quest/QuestContentSubsystem.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
+#include "Story/Flow/DayFlowManager.h"
 #include "Story/StoryDirector.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -51,6 +54,7 @@ struct FFixture
 	UDialogueSubsystem* Dialogue = nullptr;
 	UNPCSceneSubsystem* Scenes = nullptr;
 	AStoryDirector* Director = nullptr;
+	ADayFlowManager* DayFlow = nullptr;
 	UDataTable* QuestTable = nullptr;
 	UDataTable* DocumentTable = nullptr;
 	UDataTable* ClueTable = nullptr;
@@ -139,7 +143,13 @@ struct FFixture
 			Scenes->SetNPCSceneTableForTesting(SceneTable);
 			Scenes->SetDialogueSubsystemForTesting(Dialogue);
 		}
-		Director = NewObject<AStoryDirector>();
+		DayFlow = World ? World->SpawnActor<ADayFlowManager>() : nullptr;
+		if (DayFlow)
+		{
+			DayFlow->CurrentDay = 1;
+			DayFlow->Phase = EStoryDayPhase::PlayingDay;
+		}
+		Director = World ? World->SpawnActor<AStoryDirector>() : nullptr;
 		Commissions->SetOutcomeDependenciesForTesting(Dialogue, Scenes, Director);
 
 		if (NPC)
@@ -293,11 +303,297 @@ bool FCommissionSubsystemDispatchTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Dispatch snapshots all three slots"), Instance.Preparations.Num(), 3);
 	TestEqual(TEXT("Dispatch consumes selected item exactly once"), Fixture.Player->GetItemCount(TEXT("Item.Rope")), 0);
 	TestEqual(TEXT("NPC stores the same instance"), Fixture.NPC->NPCCommissionComponent->ActiveCommissionInstanceID, Instance.InstanceID);
+	FCommissionInstance DuplicateInstance;
+	TestFalse(TEXT("Repeated confirmation cannot create a second instance"),
+		Fixture.Commissions->ConfirmDispatch(DuplicateInstance));
+	TestFalse(TEXT("Rejected repeated confirmation returns no instance ID"), DuplicateInstance.InstanceID.IsValid());
+	TestEqual(TEXT("Repeated confirmation does not change the consumed item count"),
+		Fixture.Player->GetItemCount(TEXT("Item.Rope")), 0);
+	TestEqual(TEXT("Repeated confirmation leaves exactly one stored instance"),
+		Fixture.Commissions->GetCommissionInstances().Num(), 1);
 	TestFalse(TEXT("NPC cannot begin a second draft while occupied"), Fixture.Commissions->BeginDraft(TEXT("Quest.Demo"), Fixture.NPC));
 
 	FCommissionInstance Stored;
 	TestTrue(TEXT("Active instance is queryable"), Fixture.Commissions->FindCommissionInstance(Instance.InstanceID, Stored));
 	TestEqual(TEXT("Stored outcome remains locked"), Stored.ResolvedOutcomeID, FName(TEXT("Outcome.Prepared")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSubsystemDepartureSnapshotTest,
+	"Dispatch.Commission.Subsystem.DepartureSnapshot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSubsystemDepartureSnapshotTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionSubsystemTests;
+	FFixture Fixture;
+	if (!Fixture.Commissions || !Fixture.NPC || !Fixture.Player || !Fixture.DayFlow)
+	{
+		return false;
+	}
+
+	UCommissionDefinition* Definition = NewObject<UCommissionDefinition>();
+	Definition->CommissionID = TEXT("Commission.Snapshot");
+	Definition->Display.QuestTitle = FText::FromString(TEXT("Snapshot commission"));
+	Definition->MaxPreparationSlots = 3;
+	Definition->AllowedPreparationTypes = {ECommissionPreparationType::Item};
+	Definition->ExecutionDays = 2;
+	Definition->DefaultOutcomeID = TEXT("Outcome.Snapshot.Original");
+	FCommissionBranchRule OriginalBranch = Branch(TEXT("Outcome.Snapshot.Original"), 0);
+	OriginalBranch.Outcome.GrantedItems.Add({TEXT("Item.Reward"), 1});
+	Definition->Branches.Add(OriginalBranch);
+
+	TestTrue(TEXT("Formal commission draft begins"),
+		Fixture.Commissions->BeginDraftFromDefinition(Definition, Fixture.NPC));
+	FCommissionInstance Instance;
+	TestTrue(TEXT("Dispatch captures a departure record"), Fixture.Commissions->ConfirmDispatch(Instance));
+	TestEqual(TEXT("Departure day comes from DayFlow"), Instance.DispatchDay, 1);
+	TestEqual(TEXT("Two execution days return on day three"), Instance.DueDay, 3);
+	TestEqual(TEXT("Departure stores the complete locked outcome"),
+		Instance.LockedOutcome.OutcomeID, FName(TEXT("Outcome.Snapshot.Original")));
+	TestEqual(TEXT("Departure stores the original reward payload"),
+		Instance.LockedOutcome.GrantedItems.Num(), 1);
+	TestEqual(TEXT("Departure records the matched rule index"), Instance.MatchedBranchIndex, 0);
+	TestEqual(TEXT("Departure records the evaluated NPC identity"),
+		Instance.DepartureContext.NPCID, FName(TEXT("NPC.Mara")));
+	TestEqual(TEXT("Departure records the evaluated trust state"),
+		Instance.DepartureContext.TrustLevel, ENPCTrustLevel::Friendly);
+	TestEqual(TEXT("Departure records the evaluated body state"),
+		Instance.DepartureContext.BodyState, ENPCBodyState::Healthy);
+
+	Definition->ExecutionDays = 6;
+	Definition->Branches.Reset();
+	TestTrue(TEXT("Stored instance becomes ready independently of later DA edits"),
+		Fixture.Commissions->MarkCommissionReady(Instance.InstanceID));
+	FCommissionOutcome SettledOutcome;
+	TestTrue(TEXT("Settlement uses the departure snapshot after the DA changes"),
+		Fixture.Commissions->ResolveCommission(Instance.InstanceID, SettledOutcome));
+	TestEqual(TEXT("Settlement returns the original locked outcome"),
+		SettledOutcome.OutcomeID, FName(TEXT("Outcome.Snapshot.Original")));
+	TestEqual(TEXT("Settlement grants only the original snapshot reward"),
+		Fixture.Player->GetItemCount(TEXT("Item.Reward")), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSubsystemDueReturnTest,
+	"Dispatch.Commission.Subsystem.DueReturn",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSubsystemDueReturnTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionSubsystemTests;
+	FFixture Fixture;
+	if (!Fixture.Commissions || !Fixture.NPC)
+	{
+		return false;
+	}
+
+	FCommissionRuleSetRow TwoDayRule = Fixture.RuleSet;
+	TwoDayRule.ExecutionDays = 2;
+	Fixture.ReplaceRuleSet(TwoDayRule);
+	TestTrue(TEXT("Two-day commission draft begins"),
+		Fixture.Commissions->BeginDraft(TEXT("Quest.Demo"), Fixture.NPC));
+	FCommissionInstance Instance;
+	TestTrue(TEXT("Two-day commission dispatches on day one"),
+		Fixture.Commissions->ConfirmDispatch(Instance));
+
+	int32 ReadyNotifications = 0;
+	const FDelegateHandle Handle = Fixture.Commissions->OnStateCommittedNative.AddLambda(
+		[&ReadyNotifications, InstanceID = Instance.InstanceID](const FCommissionInstance& Committed)
+		{
+			if (Committed.InstanceID == InstanceID
+				&& Committed.State == ECommissionInstanceState::ReadyToResolve)
+			{
+				++ReadyNotifications;
+			}
+		});
+	TestEqual(TEXT("Repeated departure-day checks do not return early"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(1), 0);
+	TestEqual(TEXT("First day change does not complete a two-day commission"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(2), 0);
+	TestEqual(TEXT("Repeated day-two checks remain idempotent"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(2), 0);
+	TestEqual(TEXT("Second day change returns the commission on day three"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(3), 1);
+	TestEqual(TEXT("Repeated day-three checks do not return it twice"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(3), 0);
+	Fixture.Commissions->OnStateCommittedNative.Remove(Handle);
+	TestEqual(TEXT("Due return emits exactly one waiting-report notification"), ReadyNotifications, 1);
+
+	const TArray<FCommissionInstance> AwaitingReport = Fixture.Commissions->GetAwaitingReportInstances();
+	TestEqual(TEXT("Awaiting-report query contains one returned instance"), AwaitingReport.Num(), 1);
+	if (AwaitingReport.Num() == 1)
+	{
+		TestEqual(TEXT("Awaiting-report query returns the exact instance"),
+			AwaitingReport[0].InstanceID, Instance.InstanceID);
+		TestEqual(TEXT("Awaiting-report instance preserves due day"), AwaitingReport[0].DueDay, 3);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSubsystemReportTransactionTest,
+	"Dispatch.Commission.Subsystem.ReportTransaction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSubsystemReportTransactionTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionSubsystemTests;
+	FFixture Fixture;
+	if (!Fixture.Commissions || !Fixture.NPC || !Fixture.Player || !Fixture.Clues || !Fixture.WorldState)
+	{
+		return false;
+	}
+
+	FCommissionRuleSetRow Rule = Fixture.RuleSet;
+	FCommissionOutcome& Outcome = Rule.Branches[0].Outcome;
+	Outcome.GrantedItems.Add({TEXT("Item.Reward"), 1});
+	Outcome.GrantedClueIDs.Add(TEXT("Clue.Reward"));
+	Outcome.NamedResults.Add({TEXT("Commission.Report.Result"), TEXT("Learned")});
+	Outcome.bSetNPCBodyState = true;
+	Outcome.ResultNPCBodyState = ENPCBodyState::Injured;
+	Outcome.bSetNPCCommissionState = true;
+	Outcome.ResultNPCCommissionState = ENPCCommissionState::Resting;
+	Fixture.ReplaceRuleSet(Rule);
+	TestTrue(TEXT("Report transaction draft begins"),
+		Fixture.Commissions->BeginDraft(TEXT("Quest.Demo"), Fixture.NPC));
+	FCommissionInstance Instance;
+	TestTrue(TEXT("Report transaction dispatches"), Fixture.Commissions->ConfirmDispatch(Instance));
+	TestEqual(TEXT("Dispatch marks the NPC runtime state on commission"),
+		Fixture.NPC->NPCInfoComponent->GetNPCInfo().CurrentState, ENPCCurrentState::OnCommission);
+	TestEqual(TEXT("One-day commission returns on day two"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(2), 1);
+
+	FCommissionInstance Stored;
+	TestTrue(TEXT("Returned instance remains queryable"),
+		Fixture.Commissions->FindCommissionInstance(Instance.InstanceID, Stored));
+	TestTrue(TEXT("Physical return is committed once"), Stored.bPhysicalReturnApplied);
+	TestFalse(TEXT("Physical return frees the NPC from the active assignment"),
+		Fixture.NPC->NPCCommissionComponent->bHasActiveCommission);
+	TestEqual(TEXT("Physical return applies NPC injury before the report"),
+		Fixture.NPC->NPCInfoComponent->NPCInfo.BodyState, ENPCBodyState::Injured);
+	TestEqual(TEXT("Physical return applies NPC resting state before the report"),
+		Fixture.NPC->NPCCommissionComponent->CommissionState, ENPCCommissionState::Resting);
+	TestEqual(TEXT("Physical return synchronizes the NPC runtime activity state"),
+		Fixture.NPC->NPCInfoComponent->GetNPCInfo().CurrentState, ENPCCurrentState::Resting);
+	TestEqual(TEXT("Physical return exits the on-commission routine"),
+		Fixture.NPC->NPCRoutineComponent->GetRoutineState(), ENPCRoutineState::Idle);
+	TestEqual(TEXT("Return alone grants no report reward"),
+		Fixture.Player->GetItemCount(TEXT("Item.Reward")), 0);
+	TestFalse(TEXT("Return alone reveals no report clue"), Fixture.Clues->HasClue(TEXT("Clue.Reward")));
+	TestEqual(TEXT("Return alone writes no learned result"),
+		Fixture.WorldState->GetNamedResult(TEXT("Commission.Report.Result")), NAME_None);
+
+	FCommissionOutcome ReportOutcome;
+	TestTrue(TEXT("Returned commission can begin its report"),
+		Fixture.Commissions->BeginCommissionReport(Instance.InstanceID, ReportOutcome));
+	TestEqual(TEXT("Report presentation reads the locked outcome"),
+		ReportOutcome.OutcomeID, FName(TEXT("Outcome.Default")));
+	TestTrue(TEXT("Cancelling the report returns to the waiting state"),
+		Fixture.Commissions->CancelCommissionReport(Instance.InstanceID));
+	TestEqual(TEXT("Cancelled report remains available to reopen"),
+		Fixture.Commissions->GetAwaitingReportInstances().Num(), 1);
+	TestEqual(TEXT("Cancelled report grants no reward"),
+		Fixture.Player->GetItemCount(TEXT("Item.Reward")), 0);
+	TestFalse(TEXT("Cancelled report reveals no clue"), Fixture.Clues->HasClue(TEXT("Clue.Reward")));
+
+	TestTrue(TEXT("Cancelled report can reopen"),
+		Fixture.Commissions->BeginCommissionReport(Instance.InstanceID, ReportOutcome));
+	TestTrue(TEXT("Completing the open report applies learned effects"),
+		Fixture.Commissions->ResolveCommission(Instance.InstanceID, ReportOutcome));
+	TestEqual(TEXT("Completed report grants its reward once"),
+		Fixture.Player->GetItemCount(TEXT("Item.Reward")), 1);
+	TestTrue(TEXT("Completed report reveals its clue"), Fixture.Clues->HasClue(TEXT("Clue.Reward")));
+	TestEqual(TEXT("Completed report writes its learned result"),
+		Fixture.WorldState->GetNamedResult(TEXT("Commission.Report.Result")), FName(TEXT("Learned")));
+	TestFalse(TEXT("Completed report cannot resolve twice"),
+		Fixture.Commissions->ResolveCommission(Instance.InstanceID, ReportOutcome));
+	TestEqual(TEXT("Repeated completion does not duplicate reward"),
+		Fixture.Player->GetItemCount(TEXT("Item.Reward")), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSubsystemDispatchWindowTest,
+	"Dispatch.Commission.Subsystem.DispatchWindowAndFinalDay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSubsystemDispatchWindowTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionSubsystemTests;
+	FFixture Fixture;
+	if (!Fixture.Commissions || !Fixture.NPC || !Fixture.DayFlow)
+	{
+		return false;
+	}
+	Fixture.DayFlow->MaxDays = 3;
+
+	auto MakeDefinition = []()
+	{
+		UCommissionDefinition* Definition = NewObject<UCommissionDefinition>();
+		Definition->CommissionID = TEXT("Commission.FinalDay");
+		Definition->Display.QuestTitle = FText::FromString(TEXT("Final-day commission"));
+		Definition->AllowedPreparationTypes = {ECommissionPreparationType::Item};
+		Definition->ExecutionDays = 3;
+		Definition->DefaultOutcomeID = TEXT("Outcome.FinalDay");
+		FCommissionBranchRule DefaultBranch;
+		DefaultBranch.OutcomeID = Definition->DefaultOutcomeID;
+		DefaultBranch.Outcome.OutcomeID = Definition->DefaultOutcomeID;
+		Definition->Branches.Add(DefaultBranch);
+		return Definition;
+	};
+
+	UCommissionDefinition* LockedUntilDayTwo = MakeDefinition();
+	LockedUntilDayTwo->EarliestDispatchDay = 2;
+	TestTrue(TEXT("Date-locked commission remains valid content"),
+		Fixture.Commissions->SetPendingDispatchCommissionDefinition(LockedUntilDayTwo));
+	TestFalse(TEXT("Date-locked commission cannot open before its authored day"),
+		Fixture.Commissions->CanOpenPendingCommissionForNPC(Fixture.NPC));
+	TestFalse(TEXT("Commission cannot be accepted before its authored opening day"),
+		Fixture.Commissions->BeginDraftFromDefinition(LockedUntilDayTwo, Fixture.NPC));
+	TestFalse(TEXT("Rejected acceptance creates no draft"), Fixture.Commissions->HasCurrentDraft());
+	UCommissionDefinition* InvalidWindow = MakeDefinition();
+	InvalidWindow->EarliestDispatchDay = 0;
+	FString TimingError;
+	TestFalse(TEXT("Zero opening day is invalid authored content"),
+		InvalidWindow->ValidateDefinition(TimingError));
+
+	UCommissionDefinition* RejectBeyondFinalDay = MakeDefinition();
+	TestTrue(TEXT("Default-policy draft can be prepared within its date window"),
+		Fixture.Commissions->BeginDraftFromDefinition(RejectBeyondFinalDay, Fixture.NPC));
+	FCommissionInstance RejectedInstance;
+	TestFalse(TEXT("Default final-day policy rejects a dispatch due after day three"),
+		Fixture.Commissions->ConfirmDispatch(RejectedInstance));
+	TestFalse(TEXT("Rejected final-day dispatch does not occupy the NPC"),
+		Fixture.NPC->NPCCommissionComponent->bHasActiveCommission);
+	Fixture.Commissions->CancelDraft();
+
+	UCommissionDefinition* KeepUnresolved = MakeDefinition();
+	KeepUnresolved->FinalDayPolicy = ECommissionFinalDayPolicy::KeepUnresolved;
+	TestTrue(TEXT("Explicit unresolved-policy draft begins"),
+		Fixture.Commissions->BeginDraftFromDefinition(KeepUnresolved, Fixture.NPC));
+	FCommissionInstance UnresolvedInstance;
+	TestTrue(TEXT("Explicit policy allows a dispatch extending past the final day"),
+		Fixture.Commissions->ConfirmDispatch(UnresolvedInstance));
+	TestTrue(TEXT("Departure snapshot records final-day unresolved intent"),
+		UnresolvedInstance.bRemainUnresolvedAtCampaignEnd);
+	TestEqual(TEXT("Final day does not forge an early physical return"),
+		Fixture.Commissions->ProcessDueCommissionsForDay(3), 0);
+	FCommissionInstance Stored;
+	TestTrue(TEXT("Unresolved instance remains queryable"),
+		Fixture.Commissions->FindCommissionInstance(UnresolvedInstance.InstanceID, Stored));
+	TestEqual(TEXT("Unresolved instance remains active at campaign end"),
+		Stored.State, ECommissionInstanceState::Active);
+	const TArray<FCommissionInstance> EndingUnresolved =
+		Fixture.Commissions->GetCampaignEndUnresolvedInstances();
+	TestEqual(TEXT("Ending query contains the explicitly retained instance"), EndingUnresolved.Num(), 1);
+	if (EndingUnresolved.Num() == 1)
+	{
+		TestEqual(TEXT("Ending query preserves exact instance identity"),
+			EndingUnresolved[0].InstanceID, UnresolvedInstance.InstanceID);
+	}
 	return true;
 }
 
@@ -466,7 +762,8 @@ bool FCommissionSubsystemSettlementFailureTest::RunTest(const FString& Parameter
 		TestFalse(TEXT("Missing consumed item rejects the whole core settlement"), Fixture.Commissions->ResolveCommission(Instance.InstanceID, ResolvedOutcome));
 		TestEqual(TEXT("Failed preflight grants no reward"), Fixture.Player->GetItemCount(TEXT("Item.Reward")), 0);
 		TestEqual(TEXT("Failed preflight writes no named result"), Fixture.WorldState->GetNamedResult(TEXT("Commission.Atomic")), NAME_None);
-		TestTrue(TEXT("Failed preflight leaves NPC commission active"), Fixture.NPC->NPCCommissionComponent->bHasActiveCommission);
+		TestFalse(TEXT("Failed report preflight does not undo the physical NPC return"),
+			Fixture.NPC->NPCCommissionComponent->bHasActiveCommission);
 		FCommissionInstance Stored;
 		TestTrue(TEXT("Failed-preflight instance remains queryable"), Fixture.Commissions->FindCommissionInstance(Instance.InstanceID, Stored));
 		TestEqual(TEXT("Failed-preflight instance remains ready for a corrected retry"), Stored.State, ECommissionInstanceState::ReadyToResolve);

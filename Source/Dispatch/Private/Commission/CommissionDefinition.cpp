@@ -61,6 +61,9 @@ FCommissionRuleSetRow UCommissionDefinition::BuildRuleSet() const
 {
 	FCommissionRuleSetRow Result;
 	Result.QuestID = CommissionID;
+	Result.ExecutionDays = ExecutionDays;
+	Result.EarliestDispatchDay = EarliestDispatchDay;
+	Result.FinalDayPolicy = FinalDayPolicy;
 	Result.MaxPreparationSlots = MaxPreparationSlots;
 	Result.AllowedPreparationTypes = AllowedPreparationTypes;
 	Result.DefaultOutcomeID = DefaultOutcomeID;

@@ -120,6 +120,10 @@ bool ANPCCharacter::TryAssignCommission(FName CommissionID)
 	{
 		NPCRoutineComponent->SetRoutineState(ENPCRoutineState::OnCommission);
 	}
+	if (NPCInfoComponent)
+	{
+		NPCInfoComponent->SetCurrentState(ENPCCurrentState::OnCommission);
+	}
 
 	OnNPCStateChanged();
 	OnCommissionAssigned(CommissionID);
@@ -136,6 +140,10 @@ bool ANPCCharacter::TryAssignCommissionInstance(const FCommissionInstance& Insta
 	if (NPCRoutineComponent)
 	{
 		NPCRoutineComponent->SetRoutineState(ENPCRoutineState::OnCommission);
+	}
+	if (NPCInfoComponent)
+	{
+		NPCInfoComponent->SetCurrentState(ENPCCurrentState::OnCommission);
 	}
 
 	OnNPCStateChanged();

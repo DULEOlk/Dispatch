@@ -6,11 +6,36 @@
 #include "Components/StaticMeshComponent.h"
 #include "DayNight/ADayNightManager.h"
 #include "Editor.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Interface/InteractInterface.h"
 #include "Items/ABedInteractable.h"
+#include "Story/Flow/DayFlowManager.h"
+#include "Story/Rules/StoryRuleTypes.h"
+#include "Story/State/StoryWorldStateSubsystem.h"
 #include "Story/StoryDirector.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "Writing/DailyWritingSubsystem.h"
+
+namespace Dispatch::BedInteractableTests
+{
+UDayDefinition* MakeWritingDay(const int32 DayNumber)
+{
+	UDayDefinition* Day = NewObject<UDayDefinition>();
+	Day->DayNumber = DayNumber;
+	for (const FName SectionID : {FName(TEXT("Event")), FName(TEXT("People")), FName(TEXT("Judgement"))})
+	{
+		FDailyWritingSection Section;
+		Section.SectionID = SectionID;
+		FDailyWritingOption Option;
+		Option.OptionID = FName(*(SectionID.ToString() + TEXT(".Default")));
+		Option.bDefaultOption = true;
+		Section.Options.Add(Option);
+		Day->DailyWriting.Sections.Add(Section);
+	}
+	return Day;
+}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FBedInteractableApiTest,
@@ -58,6 +83,49 @@ bool FBedInteractableStorySignalTest::RunTest(const FString& Parameters)
 		FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.SleepRequested"), false));
 	TestEqual(TEXT("Bed identifies itself as the source"),
 		Director->LastSubmittedSignal.SourceID, FName(TEXT("Bed")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FBedInteractableSleepTransactionTest,
+	"Dispatch.Items.Bed.SleepTransaction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FBedInteractableSleepTransactionTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::BedInteractableTests;
+	FAutomationEditorCommonUtils::CreateNewMap();
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	ADayFlowManager* Flow = World ? World->SpawnActor<ADayFlowManager>() : nullptr;
+	AStoryDirector* Director = World ? World->SpawnActor<AStoryDirector>() : nullptr;
+	ABedInteractable* Bed = World ? World->SpawnActor<ABedInteractable>() : nullptr;
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UDailyWritingSubsystem* Writing = NewObject<UDailyWritingSubsystem>(GameInstance);
+	UStoryWorldStateSubsystem* State = NewObject<UStoryWorldStateSubsystem>(GameInstance);
+	if (!Flow || !Director || !Bed || !Writing || !State)
+	{
+		return false;
+	}
+
+	Writing->SetDependenciesForTesting(nullptr, nullptr, State);
+	Flow->SetWritingSubsystemForTesting(Writing);
+	Flow->DayDefinitions = {MakeWritingDay(1), MakeWritingDay(2)};
+	Flow->MaxDays = 2;
+	TestTrue(TEXT("Bed transaction day starts"), Flow->StartDayFlow(1));
+	TestTrue(TEXT("Bed transaction requests end day"), Flow->RequestEndCurrentDay());
+	for (const FName SectionID : {FName(TEXT("Event")), FName(TEXT("People")), FName(TEXT("Judgement"))})
+	{
+		TestTrue(TEXT("Default writing option selects"), Writing->SelectOption(
+			SectionID, FName(*(SectionID.ToString() + TEXT(".Default")))));
+	}
+	FSubmittedDailyRecord Record;
+	TestTrue(TEXT("Bed transaction writing submits"), Writing->SubmitCurrentDay(Record));
+
+	Bed->Interact(nullptr);
+	TestEqual(TEXT("Bed advances the submitted end-day transaction"), Flow->CurrentDay, 2);
+	TestEqual(TEXT("Bed restores free-play on the new day"), Flow->Phase, EStoryDayPhase::PlayingDay);
+	Bed->Interact(nullptr);
+	TestEqual(TEXT("Repeated bed interaction cannot advance twice"), Flow->CurrentDay, 2);
 	return true;
 }
 

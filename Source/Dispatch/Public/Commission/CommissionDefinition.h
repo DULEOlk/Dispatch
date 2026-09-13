@@ -25,6 +25,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Dispatch", meta = (ClampMin = "3", ClampMax = "3"))
 	int32 MaxPreparationSlots = 3;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lifecycle", meta = (ClampMin = "1"))
+	int32 ExecutionDays = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lifecycle", meta = (ClampMin = "1"))
+	int32 EarliestDispatchDay = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Lifecycle")
+	ECommissionFinalDayPolicy FinalDayPolicy = ECommissionFinalDayPolicy::RejectDispatch;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Dispatch")
 	TArray<ECommissionPreparationType> AllowedPreparationTypes;
 

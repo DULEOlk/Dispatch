@@ -2,6 +2,7 @@
 #include "Story/Narrative/StoryGameplayBridgeComponent.h"
 #include "Story/Narrative/StoryActionExecutorComponent.h"
 #include "Story/Narrative/NarrativeRuntimeSubsystem.h"
+#include "Story/Narrative/StoryCampaignDefinition.h"
 
 #include "Components/StateTreeComponent.h"
 #include "Component/GuideCommentSystemComponent.h"
@@ -72,18 +73,53 @@ bool AStoryDirector::StartStoryFlow()
 	{
 		if (!GameplayBridge) return false;
 		if (GameplayBridge->IsCampaignActive()) return true;
+		ADayFlowManager* CampaignDayFlow = ResolveDayFlowManager();
+		if (CampaignDayFlow && !CampaignDayFlow->ConfigureCampaign(Campaign))
+		{
+			UE_LOG(LogStoryDirector, Error,
+				TEXT("Campaign did not start: DayFlow must be configured before the day begins."));
+			return false;
+		}
 		FText Error;
 		UNarrativeRuntimeSubsystem* Runtime = GetGameInstance() ? GetGameInstance()->GetSubsystem<UNarrativeRuntimeSubsystem>() : nullptr;
-		if (!Runtime || Runtime->GetActiveCampaign() || !ActionExecutor || !ActionExecutor->StartExecutor(Runtime)) return false;
+		if (!Runtime || Runtime->GetActiveCampaign() || !ActionExecutor || !ActionExecutor->StartExecutor(Runtime))
+		{
+			if (CampaignDayFlow) CampaignDayFlow->ClearCampaignConfiguration(Campaign);
+			return false;
+		}
 		ActionExecutor->AddTickPrerequisiteComponent(GameplayBridge);
 		if (!GameplayBridge->StartCampaign(Campaign, Error))
 		{
 			ActionExecutor->StopExecutor();
+			if (CampaignDayFlow) CampaignDayFlow->ClearCampaignConfiguration(Campaign);
 			UE_LOG(LogStoryDirector, Error, TEXT("Campaign did not start: %s"), *Error.ToString());
 			return false;
 		}
 		if (StoryStateTreeComponent && StoryStateTreeComponent->IsRunning())
+		{
 			StoryStateTreeComponent->StopLogic(TEXT("Campaign entry selected"));
+		}
+		if (!Campaign->RootStateTree.IsNull())
+		{
+			UStateTree* CampaignRoot = Campaign->RootStateTree.LoadSynchronous();
+			if (!StoryStateTreeComponent || !CampaignRoot)
+			{
+				UE_LOG(LogStoryDirector, Error, TEXT("Campaign did not start: RootStateTree could not be loaded."));
+				StopStoryFlow();
+				return false;
+			}
+			StoryStateTreeComponent->SetStateTree(CampaignRoot);
+			StoryStateTreeComponent->StartLogic();
+			const EStateTreeRunStatus RootStatus = StoryStateTreeComponent->GetStateTreeRunStatus();
+			if (RootStatus != EStateTreeRunStatus::Running && RootStatus != EStateTreeRunStatus::Succeeded)
+			{
+				UE_LOG(LogStoryDirector, Error,
+					TEXT("Campaign did not start: RootStateTree ended with status %s."),
+					*UEnum::GetValueAsString(RootStatus));
+				StopStoryFlow();
+				return false;
+			}
+		}
 		return true;
 	}
 	if (!IsValid(StoryStateTreeComponent) || !IsValid(RootStoryTree))
@@ -125,6 +161,13 @@ void AStoryDirector::StopStoryFlow()
 	if (IsValid(StoryStateTreeComponent) && StoryStateTreeComponent->IsRunning())
 	{
 		StoryStateTreeComponent->StopLogic(TEXT("Story flow stopped"));
+	}
+	if (Campaign)
+	{
+		if (ADayFlowManager* Flow = ResolveDayFlowManager())
+		{
+			Flow->ClearCampaignConfiguration(Campaign);
+		}
 	}
 }
 
@@ -239,7 +282,7 @@ bool AStoryDirector::TryEndStoryDay()
 {
 	if (ADayFlowManager* Flow = ResolveDayFlowManager())
 	{
-		return Flow->TryEndCurrentDay();
+		return Flow->RequestEndCurrentDay();
 	}
 	return false;
 }
@@ -248,9 +291,27 @@ bool AStoryDirector::CompleteStoryDayTransition()
 {
 	if (ADayFlowManager* Flow = ResolveDayFlowManager())
 	{
-		return Flow->CompleteDayTransition();
+		return Flow->TrySleepAndAdvanceDay();
 	}
 	return false;
+}
+
+bool AStoryDirector::TrySleepAndAdvanceStoryDay()
+{
+	if (ADayFlowManager* Flow = ResolveDayFlowManager())
+	{
+		return Flow->TrySleepAndAdvanceDay();
+	}
+	return false;
+}
+
+bool AStoryDirector::CanStartDailyWritingSession() const
+{
+	if (const ADayFlowManager* Flow = ResolveDayFlowManager())
+	{
+		return Flow->Phase == EStoryDayPhase::ResolvingDay;
+	}
+	return true;
 }
 
 int32 AStoryDirector::GetCurrentStoryDay() const
@@ -258,6 +319,15 @@ int32 AStoryDirector::GetCurrentStoryDay() const
 	if (const ADayFlowManager* Flow = ResolveDayFlowManager())
 	{
 		return Flow->CurrentDay;
+	}
+	return 0;
+}
+
+int32 AStoryDirector::GetMaxStoryDays() const
+{
+	if (const ADayFlowManager* Flow = ResolveDayFlowManager())
+	{
+		return Flow->GetEffectiveMaxDays();
 	}
 	return 0;
 }

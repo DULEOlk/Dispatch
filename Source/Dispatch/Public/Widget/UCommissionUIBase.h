@@ -53,6 +53,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Commission|Unified")
 	FText CurrentErrorMessage;
 
+	/** Legacy compatibility only. Hidden branch outcomes are never exposed before departure. */
 	UPROPERTY(BlueprintReadOnly, Category = "Commission|Unified")
 	FName CurrentOutcomeID = NAME_None;
 

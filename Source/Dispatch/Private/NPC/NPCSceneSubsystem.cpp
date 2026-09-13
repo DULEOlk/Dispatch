@@ -317,7 +317,13 @@ FName UNPCSceneSubsystem::GetNPCIDForScene(const FName SceneID) const
 			return Pair.Key;
 		}
 	}
-	return NAME_None;
+	const UDataTable* Table = ResolveSceneTable();
+	if (!Table || Table->GetRowStruct() != FNPCSceneRow::StaticStruct())
+	{
+		return NAME_None;
+	}
+	const FNPCSceneRow* Row = Table->FindRow<FNPCSceneRow>(SceneID, TEXT("GetNPCIDForScene"), false);
+	return Row ? Row->NPCID : NAME_None;
 }
 
 void UNPCSceneSubsystem::RegisterAnchor(ANPCSceneAnchor* Anchor)

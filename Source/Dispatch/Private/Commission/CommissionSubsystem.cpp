@@ -6,6 +6,7 @@
 #include "Commission/CommissionRuleEvaluator.h"
 #include "Component/NPCCommissionComponent.h"
 #include "Component/NPCInfoComponent.h"
+#include "Component/NPCRoutineComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
@@ -81,7 +82,25 @@ void UCommissionSubsystem::Deinitialize()
 	}
 	OutcomeDialogueEndedHandle.Reset();
 	PendingOutcomePresentations.Reset();
+	PendingStateNotifications.Reset();
 	Super::Deinitialize();
+}
+
+void UCommissionSubsystem::BroadcastCommittedState(const FCommissionInstance& Instance)
+{
+	PendingStateNotifications.Add(Instance);
+	if (bBroadcastingStateNotifications)
+	{
+		return;
+	}
+
+	TGuardValue<bool> BroadcastGuard(bBroadcastingStateNotifications, true);
+	while (!PendingStateNotifications.IsEmpty())
+	{
+		const FCommissionInstance Committed = PendingStateNotifications[0];
+		PendingStateNotifications.RemoveAt(0);
+		OnStateCommittedNative.Broadcast(Committed);
+	}
 }
 
 bool UCommissionSubsystem::SetPendingDispatchCommission(const FName CommissionID)
@@ -273,9 +292,10 @@ bool UCommissionSubsystem::CanOpenPendingCommissionForNPC(ANPCCharacter* TargetN
 		return false;
 	}
 	FResolvedCommissionDefinition Definition;
-	return PendingDispatchCommissionDefinition
+	const bool bResolved = PendingDispatchCommissionDefinition
 		? ResolveCommissionDefinitionAsset(PendingDispatchCommissionDefinition, Definition)
 		: ResolveCommissionDefinition(PendingDispatchCommissionID, Definition);
+	return bResolved && ResolveCurrentStoryDay() >= Definition.RuleSet.EarliestDispatchDay;
 }
 
 bool UCommissionSubsystem::BeginDraft(const FName CommissionID, ANPCCharacter* TargetNPC)
@@ -296,6 +316,13 @@ bool UCommissionSubsystem::BeginDraft(const FName CommissionID, ANPCCharacter* T
 	if (!ResolveCommissionDefinition(CommissionID, Definition))
 	{
 		return false;
+	}
+	const int32 CurrentDay = ResolveCurrentStoryDay();
+	if (CurrentDay < Definition.RuleSet.EarliestDispatchDay)
+	{
+		return SetError(CommissionID, Definition.RuleSetID, NPCID, FGuid(), NAME_None,
+			TEXT("BeginDraft"), FString::Printf(TEXT("Commission is not available until day %d."),
+				Definition.RuleSet.EarliestDispatchDay));
 	}
 
 	CancelDraft();
@@ -379,6 +406,13 @@ bool UCommissionSubsystem::ClearPreparationSlot(const int32 SlotIndex)
 
 bool UCommissionSubsystem::EvaluateCurrentDraft(FCommissionEvaluation& OutEvaluation) const
 {
+	return EvaluateCurrentDraftInternal(OutEvaluation, nullptr);
+}
+
+bool UCommissionSubsystem::EvaluateCurrentDraftInternal(
+	FCommissionEvaluation& OutEvaluation,
+	FCommissionEvaluationContext* OutContext) const
+{
 	OutEvaluation = FCommissionEvaluation();
 	if (!bHasCurrentDraft || !CurrentDraft.TargetNPC.IsValid())
 	{
@@ -422,6 +456,10 @@ bool UCommissionSubsystem::EvaluateCurrentDraft(FCommissionEvaluation& OutEvalua
 	{
 		return SetError(CurrentDraft.CommissionID, Definition.RuleSetID, CurrentDraft.NPCID, FGuid(), NAME_None,
 			TEXT("EvaluateDraft"), Error);
+	}
+	if (OutContext)
+	{
+		*OutContext = MoveTemp(Context);
 	}
 	LastErrorText = FText::GetEmpty();
 	return true;
@@ -514,7 +552,8 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 {
 	OutInstance = FCommissionInstance();
 	FCommissionEvaluation Evaluation;
-	if (!EvaluateCurrentDraft(Evaluation))
+	FCommissionEvaluationContext DepartureContext;
+	if (!EvaluateCurrentDraftInternal(Evaluation, &DepartureContext))
 	{
 		return false;
 	}
@@ -524,6 +563,32 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	{
 		return SetError(CurrentDraft.CommissionID, NAME_None, CurrentDraft.NPCID, FGuid(), Evaluation.OutcomeID,
 			TEXT("ConfirmDispatch"), TEXT("Target NPC became invalid."));
+	}
+
+	FResolvedCommissionDefinition Definition;
+	if (!ResolveCurrentDraftDefinition(Definition))
+	{
+		return false;
+	}
+	const int32 DispatchDay = ResolveCurrentStoryDay();
+	if (DispatchDay < 1)
+	{
+		return SetError(CurrentDraft.CommissionID, Definition.RuleSetID, CurrentDraft.NPCID, FGuid(), Evaluation.OutcomeID,
+			TEXT("ConfirmDispatch"), TEXT("A valid current story day is required."));
+	}
+	const int32 CampaignMaxDays = ResolveCampaignMaxDays();
+	if (CampaignMaxDays < DispatchDay)
+	{
+		return SetError(CurrentDraft.CommissionID, Definition.RuleSetID, CurrentDraft.NPCID, FGuid(), Evaluation.OutcomeID,
+			TEXT("ConfirmDispatch"), TEXT("A valid campaign maximum day is required."));
+	}
+	const int32 DueDay = DispatchDay + Definition.RuleSet.ExecutionDays;
+	const bool bRemainsUnresolved = DueDay > CampaignMaxDays;
+	if (bRemainsUnresolved && Definition.RuleSet.FinalDayPolicy == ECommissionFinalDayPolicy::RejectDispatch)
+	{
+		return SetError(CurrentDraft.CommissionID, Definition.RuleSetID, CurrentDraft.NPCID, FGuid(), Evaluation.OutcomeID,
+			TEXT("ConfirmDispatch"), FString::Printf(
+				TEXT("Commission due day %d exceeds campaign maximum day %d."), DueDay, CampaignMaxDays));
 	}
 
 	TArray<FCommissionItemAmount> RemovedItems;
@@ -547,10 +612,18 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	FCommissionInstance Instance;
 	Instance.InstanceID = FGuid::NewGuid();
 	Instance.CommissionID = CurrentDraft.CommissionID;
+	Instance.RuleSetID = Definition.RuleSetID;
 	Instance.Definition = CurrentDraft.Definition;
 	Instance.NPCID = CurrentDraft.NPCID;
 	Instance.Preparations = CurrentDraft.Preparations;
+	Instance.DispatchDay = DispatchDay;
+	Instance.ExecutionDays = Definition.RuleSet.ExecutionDays;
+	Instance.DueDay = DueDay;
+	Instance.bRemainUnresolvedAtCampaignEnd = bRemainsUnresolved;
 	Instance.ResolvedOutcomeID = Evaluation.OutcomeID;
+	Instance.MatchedBranchIndex = Evaluation.MatchedBranchIndex;
+	Instance.DepartureContext = MoveTemp(DepartureContext);
+	Instance.LockedOutcome = Evaluation.Outcome;
 	Instance.State = ECommissionInstanceState::Active;
 	Instance.StateChangeSerial = LastStateChangeSerial + 1;
 
@@ -586,7 +659,7 @@ bool UCommissionSubsystem::ConfirmDispatch(FCommissionInstance& OutInstance)
 	bHasCurrentDraft = false;
 	OutInstance = Instance;
 	LastErrorText = FText::GetEmpty();
-	OnStateCommittedNative.Broadcast(Instance);
+	BroadcastCommittedState(Instance);
 	return true;
 }
 
@@ -640,6 +713,10 @@ bool UCommissionSubsystem::MarkCommissionReady(const FGuid InstanceID)
 		return SetError(NAME_None, NAME_None, NAME_None, InstanceID, NAME_None,
 			TEXT("MarkReady"), TEXT("Instance does not exist or is not Active."));
 	}
+	if (!ApplyPhysicalReturn(*Instance))
+	{
+		return false;
+	}
 	Instance->State = ECommissionInstanceState::ReadyToResolve;
 	Instance->StateChangeSerial = ++LastStateChangeSerial;
 	if (ANPCCharacter* NPC = ResolveInstanceNPC(*Instance);
@@ -650,7 +727,177 @@ bool UCommissionSubsystem::MarkCommissionReady(const FGuid InstanceID)
 	}
 	LastErrorText = FText::GetEmpty();
 	const FCommissionInstance Committed = *Instance;
-	OnStateCommittedNative.Broadcast(Committed);
+	BroadcastCommittedState(Committed);
+	return true;
+}
+
+bool UCommissionSubsystem::ApplyPhysicalReturn(FCommissionInstance& Instance)
+{
+	if (Instance.bPhysicalReturnApplied)
+	{
+		return true;
+	}
+	if (Instance.LockedOutcome.OutcomeID.IsNone()
+		|| Instance.LockedOutcome.OutcomeID != Instance.ResolvedOutcomeID)
+	{
+		return SetError(Instance.CommissionID, Instance.RuleSetID, Instance.NPCID, Instance.InstanceID,
+			Instance.ResolvedOutcomeID, TEXT("ApplyPhysicalReturn"),
+			TEXT("The departure outcome snapshot is missing or inconsistent."));
+	}
+
+	ANPCCharacter* NPC = ResolveInstanceNPC(Instance);
+	if (!NPC || !NPC->NPCInfoComponent || !NPC->NPCCommissionComponent
+		|| NPC->NPCCommissionComponent->ActiveCommissionInstanceID != Instance.InstanceID)
+	{
+		return SetError(Instance.CommissionID, Instance.RuleSetID, Instance.NPCID, Instance.InstanceID,
+			Instance.ResolvedOutcomeID, TEXT("ApplyPhysicalReturn"),
+			TEXT("The exact NPC or its active commission assignment could not be resolved."));
+	}
+
+	const FCommissionOutcome& Outcome = Instance.LockedOutcome;
+	if (Outcome.bSetNPCBodyState)
+	{
+		NPC->NPCInfoComponent->SetBodyState(Outcome.ResultNPCBodyState);
+	}
+	NPC->NPCCommissionComponent->ClearCommission();
+	if (Outcome.bSetNPCCommissionState)
+	{
+		NPC->NPCCommissionComponent->SetCommissionState(Outcome.ResultNPCCommissionState);
+	}
+
+	ENPCCurrentState ReturnState = ENPCCurrentState::Idle;
+	if (Outcome.bSetNPCCommissionState)
+	{
+		switch (Outcome.ResultNPCCommissionState)
+		{
+		case ENPCCommissionState::Busy:
+			ReturnState = ENPCCurrentState::Working;
+			break;
+		case ENPCCommissionState::Resting:
+		case ENPCCommissionState::Injured:
+			ReturnState = ENPCCurrentState::Resting;
+			break;
+		default:
+			break;
+		}
+	}
+	else if (NPC->NPCInfoComponent->NPCInfo.BodyState == ENPCBodyState::Injured
+		|| NPC->NPCInfoComponent->NPCInfo.BodyState == ENPCBodyState::SeriouslyInjured)
+	{
+		ReturnState = ENPCCurrentState::Resting;
+	}
+	NPC->NPCInfoComponent->SetCurrentState(ReturnState);
+	if (NPC->NPCRoutineComponent && NPC->NPCRoutineComponent->GetRoutineState() == ENPCRoutineState::OnCommission)
+	{
+		NPC->NPCRoutineComponent->SetRoutineState(ENPCRoutineState::Idle);
+	}
+	Instance.bPhysicalReturnApplied = true;
+	return true;
+}
+
+int32 UCommissionSubsystem::ProcessDueCommissionsForDay(const int32 CurrentDay)
+{
+	if (CurrentDay < 1)
+	{
+		SetError(NAME_None, NAME_None, NAME_None, FGuid(), NAME_None,
+			TEXT("ProcessDueCommissions"), TEXT("CurrentDay must be at least 1."));
+		return 0;
+	}
+
+	TArray<FGuid> DueInstanceIDs;
+	for (const TPair<FGuid, FCommissionInstance>& Pair : CommissionInstances)
+	{
+		if (Pair.Value.State == ECommissionInstanceState::Active
+			&& Pair.Value.DueDay > 0
+			&& Pair.Value.DueDay <= CurrentDay)
+		{
+			DueInstanceIDs.Add(Pair.Key);
+		}
+	}
+	DueInstanceIDs.Sort([this](const FGuid& LeftID, const FGuid& RightID)
+	{
+		const FCommissionInstance& Left = CommissionInstances.FindChecked(LeftID);
+		const FCommissionInstance& Right = CommissionInstances.FindChecked(RightID);
+		return Left.StateChangeSerial < Right.StateChangeSerial;
+	});
+
+	int32 ReturnedCount = 0;
+	for (const FGuid InstanceID : DueInstanceIDs)
+	{
+		ReturnedCount += MarkCommissionReady(InstanceID) ? 1 : 0;
+	}
+	LastErrorText = FText::GetEmpty();
+	return ReturnedCount;
+}
+
+TArray<FCommissionInstance> UCommissionSubsystem::GetAwaitingReportInstances() const
+{
+	TArray<FCommissionInstance> Result;
+	for (const TPair<FGuid, FCommissionInstance>& Pair : CommissionInstances)
+	{
+		if (Pair.Value.State == ECommissionInstanceState::ReadyToResolve)
+		{
+			Result.Add(Pair.Value);
+		}
+	}
+	Result.Sort([](const FCommissionInstance& Left, const FCommissionInstance& Right)
+	{
+		return Left.StateChangeSerial < Right.StateChangeSerial;
+	});
+	return Result;
+}
+
+TArray<FCommissionInstance> UCommissionSubsystem::GetCampaignEndUnresolvedInstances() const
+{
+	TArray<FCommissionInstance> Result;
+	for (const TPair<FGuid, FCommissionInstance>& Pair : CommissionInstances)
+	{
+		if (Pair.Value.State == ECommissionInstanceState::Active
+			&& Pair.Value.bRemainUnresolvedAtCampaignEnd)
+		{
+			Result.Add(Pair.Value);
+		}
+	}
+	Result.Sort([](const FCommissionInstance& Left, const FCommissionInstance& Right)
+	{
+		return Left.StateChangeSerial < Right.StateChangeSerial;
+	});
+	return Result;
+}
+
+bool UCommissionSubsystem::BeginCommissionReport(
+	const FGuid InstanceID,
+	FCommissionOutcome& OutOutcome)
+{
+	OutOutcome = FCommissionOutcome();
+	FCommissionInstance* Instance = CommissionInstances.Find(InstanceID);
+	if (!Instance || Instance->State != ECommissionInstanceState::ReadyToResolve
+		|| !Instance->bPhysicalReturnApplied || Instance->bOutcomeEffectsApplied)
+	{
+		return SetError(NAME_None, NAME_None, NAME_None, InstanceID, NAME_None,
+			TEXT("BeginReport"), TEXT("Instance is not waiting for a report."));
+	}
+	Instance->State = ECommissionInstanceState::Reporting;
+	Instance->StateChangeSerial = ++LastStateChangeSerial;
+	OutOutcome = Instance->LockedOutcome;
+	LastErrorText = FText::GetEmpty();
+	BroadcastCommittedState(*Instance);
+	return true;
+}
+
+bool UCommissionSubsystem::CancelCommissionReport(const FGuid InstanceID)
+{
+	FCommissionInstance* Instance = CommissionInstances.Find(InstanceID);
+	if (!Instance || Instance->State != ECommissionInstanceState::Reporting
+		|| Instance->bOutcomeEffectsApplied)
+	{
+		return SetError(NAME_None, NAME_None, NAME_None, InstanceID, NAME_None,
+			TEXT("CancelReport"), TEXT("Instance does not have an open report."));
+	}
+	Instance->State = ECommissionInstanceState::ReadyToResolve;
+	Instance->StateChangeSerial = ++LastStateChangeSerial;
+	LastErrorText = FText::GetEmpty();
+	BroadcastCommittedState(*Instance);
 	return true;
 }
 
@@ -663,36 +910,27 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 		return SetError(NAME_None, NAME_None, NAME_None, InstanceID, NAME_None,
 			TEXT("ResolveCommission"), TEXT("Commission instance does not exist."));
 	}
-	if (Instance->State != ECommissionInstanceState::ReadyToResolve || Instance->bOutcomeEffectsApplied)
+	if ((Instance->State != ECommissionInstanceState::ReadyToResolve
+		&& Instance->State != ECommissionInstanceState::Reporting)
+		|| !Instance->bPhysicalReturnApplied || Instance->bOutcomeEffectsApplied)
 	{
 		return SetError(Instance->CommissionID, NAME_None, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("ResolveCommission"),
-			TEXT("Instance is not ReadyToResolve or its outcome effects were already applied."));
+			TEXT("Instance is not ReadyToResolve/Reporting, has not physically returned, or its report effects were already applied."));
 	}
 
-	FResolvedCommissionDefinition Definition;
-	if (!ResolveInstanceDefinition(*Instance, Definition))
+	if (Instance->LockedOutcome.OutcomeID.IsNone()
+		|| Instance->LockedOutcome.OutcomeID != Instance->ResolvedOutcomeID)
 	{
-		return false;
-	}
-	const FCommissionBranchRule* LockedBranch = Definition.RuleSet.Branches.FindByPredicate(
-		[Instance](const FCommissionBranchRule& Branch)
-		{
-			return Branch.OutcomeID == Instance->ResolvedOutcomeID
-				&& Branch.Outcome.OutcomeID == Instance->ResolvedOutcomeID;
-		});
-	if (!LockedBranch)
-	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("ResolveCommission"),
-			TEXT("The locked OutcomeID no longer resolves in the commission rule set."));
+			TEXT("The departure outcome snapshot is missing or inconsistent."));
 	}
-	const FCommissionOutcome Outcome = LockedBranch->Outcome;
+	const FCommissionOutcome Outcome = Instance->LockedOutcome;
 	ANPCCharacter* NPC = ResolveInstanceNPC(*Instance);
-	if (!NPC || !NPC->NPCInfoComponent || !NPC->NPCCommissionComponent
-		|| NPC->NPCCommissionComponent->ActiveCommissionInstanceID != InstanceID)
+	if (!NPC || !NPC->NPCInfoComponent || !NPC->NPCCommissionComponent)
 	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("ResolveCommission"),
 			TEXT("The exact NPC or its active commission instance could not be resolved."));
 	}
@@ -701,7 +939,7 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 	if ((!Outcome.ConsumedItems.IsEmpty() || !Outcome.GrantedItems.IsEmpty())
 		&& (!Player || !Player->CanApplyItemTransaction(Outcome.ConsumedItems, Outcome.GrantedItems)))
 	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 			TEXT("The outcome inventory transaction could not be applied atomically."));
 	}
@@ -716,7 +954,7 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 			|| (!Player->FindCollectedLetter(Outcome.ResultLetter->LetterID)
 				&& Player->GetItemCount(Outcome.ResultLetter->LetterID) > 0))
 		{
-			return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+			return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 				Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 				TEXT("The direct result letter cannot be added to the player inventory."));
 		}
@@ -726,7 +964,7 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 	{
 		if (!Clues || !Clues->HasClueDefinition(ClueID))
 		{
-			return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+			return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 				Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 				FString::Printf(TEXT("Granted clue '%s' is unavailable."), *ClueID.ToString()));
 		}
@@ -734,27 +972,27 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 	UStoryWorldStateSubsystem* WorldState = ResolveWorldState();
 	if (!Outcome.NamedResults.IsEmpty() && !WorldState)
 	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 			TEXT("Story world state is unavailable for configured named results."));
 	}
 	AStoryDirector* StoryDirector = ResolveStoryDirector();
 	if (!Outcome.StorySignalTags.IsEmpty() && !StoryDirector)
 	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 			TEXT("Story director is unavailable for configured story signals."));
 	}
 
 	if (Player && !Player->ApplyItemTransaction(Outcome.ConsumedItems, Outcome.GrantedItems))
 	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
 			TEXT("Inventory transaction unexpectedly failed after successful preflight."));
 	}
 	if (Outcome.ResultLetter && !Player->CollectLetter(Outcome.ResultLetter))
 	{
-		return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
 			TEXT("The direct result letter failed to enter the player inventory after preflight."));
 	}
@@ -764,7 +1002,7 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 		if (!Clues->CollectClueWithContext(
 			ClueID, AcquiredDay, Outcome.OutcomeID, Instance->CommissionID))
 		{
-			return SetError(Instance->CommissionID, Definition.RuleSetID, Instance->NPCID, InstanceID,
+			return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 				Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
 				FString::Printf(TEXT("Granted clue '%s' failed after preflight."), *ClueID.ToString()));
 		}
@@ -783,16 +1021,6 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 		Signal.ContextName = Instance->ResolvedOutcomeID;
 		StoryDirector->SubmitStorySignal(Signal);
 	}
-	if (Outcome.bSetNPCBodyState)
-	{
-		NPC->NPCInfoComponent->NPCInfo.BodyState = Outcome.ResultNPCBodyState;
-	}
-	NPC->NPCCommissionComponent->ClearCommission();
-	if (Outcome.bSetNPCCommissionState)
-	{
-		NPC->NPCCommissionComponent->SetCommissionState(Outcome.ResultNPCCommissionState);
-	}
-
 	Instance->bOutcomeEffectsApplied = true;
 	Instance->State = ECommissionInstanceState::Resolved;
 	Instance->StateChangeSerial = ++LastStateChangeSerial;
@@ -800,7 +1028,7 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 	LastErrorText = FText::GetEmpty();
 	// Copies remain valid if a notification/presentation starts another dispatch and grows the map.
 	const FCommissionInstance Committed = *Instance;
-	OnStateCommittedNative.Broadcast(Committed);
+	BroadcastCommittedState(Committed);
 	PresentOutcome(Committed, Outcome, NPC);
 	return true;
 }
@@ -1097,6 +1325,18 @@ AStoryDirector* UCommissionSubsystem::ResolveStoryDirector() const
 		}
 	}
 	return Match;
+}
+
+int32 UCommissionSubsystem::ResolveCurrentStoryDay() const
+{
+	const AStoryDirector* StoryDirector = ResolveStoryDirector();
+	return StoryDirector ? StoryDirector->GetCurrentStoryDay() : 0;
+}
+
+int32 UCommissionSubsystem::ResolveCampaignMaxDays() const
+{
+	const AStoryDirector* StoryDirector = ResolveStoryDirector();
+	return StoryDirector ? StoryDirector->GetMaxStoryDays() : 0;
 }
 
 ANPCCharacter* UCommissionSubsystem::ResolveInstanceNPC(const FCommissionInstance& Instance) const

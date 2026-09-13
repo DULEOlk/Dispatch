@@ -15,6 +15,7 @@
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
+#include "Components/WidgetSwitcher.h"
 #include "Components/WrapBox.h"
 #include "Components/WrapBoxSlot.h"
 #include "Controller/DispatchPlayerController.h"
@@ -41,6 +42,43 @@ const FName SimpleClueTestA(TEXT("Clue.NotebookTest.A"));
 const FName SimpleClueTestB(TEXT("Clue.NotebookTest.B"));
 const FName SimpleClueTestC(TEXT("Clue.NotebookTest.C"));
 const FName SimpleClueTestD(TEXT("Clue.NotebookTest.D"));
+}
+
+float UPlayerNotebookWidget::ResolveQuestTabBodyOffset(
+	const bool bSelected,
+	const bool bHovered,
+	const bool bPressed)
+{
+	if (bPressed)
+	{
+		return 1.0f;
+	}
+	if (bHovered)
+	{
+		return -2.0f;
+	}
+	return bSelected ? -1.0f : 0.0f;
+}
+
+float UPlayerNotebookWidget::ResolveQuestTabBodyScale(
+	const bool bSelected,
+	const bool bHovered,
+	const bool bPressed)
+{
+	if (bPressed)
+	{
+		return 0.98f;
+	}
+	if (bHovered)
+	{
+		return 1.05f;
+	}
+	return bSelected ? 1.02f : 1.0f;
+}
+
+void UPlayerNotebookWidget::InitializeNotebookTabInteraction()
+{
+	BindNotebookTabInteraction();
 }
 
 bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
@@ -676,6 +714,7 @@ void UPlayerNotebookWidget::BindInventoryItemAction()
 void UPlayerNotebookWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	InitializeNotebookTabInteraction();
 	BindInventoryItemAction();
 	RebuildInventoryGrid();
 	#if !UE_BUILD_SHIPPING
@@ -695,6 +734,7 @@ void UPlayerNotebookWidget::NativeConstruct()
 
 void UPlayerNotebookWidget::NativeDestruct()
 {
+	UnbindNotebookTabInteraction();
 	ClearClueInferenceTimer();
 	if (Button_ItemAction)
 	{
@@ -706,6 +746,368 @@ void UPlayerNotebookWidget::NativeDestruct()
 	ReleaseGeneratedClueItems();
 	DeactivateModalPresentation();
 	Super::NativeDestruct();
+}
+
+void UPlayerNotebookWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	auto TickTabBody = [InDeltaTime](
+		UImage* BodyImage,
+		const bool bPressed,
+		float& CurrentOffsetX,
+		const float TargetOffsetX,
+		float& CurrentScale,
+		const float TargetScale)
+	{
+		if (!BodyImage)
+		{
+			return;
+		}
+
+		const float MovementSpeed = bPressed ? 60.0f : 30.0f;
+		CurrentOffsetX = FMath::FInterpConstantTo(
+			CurrentOffsetX,
+			TargetOffsetX,
+			InDeltaTime,
+			MovementSpeed);
+		CurrentScale = FMath::FInterpConstantTo(
+			CurrentScale,
+			TargetScale,
+			InDeltaTime,
+			0.5f);
+	};
+
+	TickTabBody(
+		QuestTabBodyImage,
+		bQuestTabPressed,
+		QuestTabBodyCurrentOffsetX,
+		QuestTabBodyTargetOffsetX,
+		QuestTabBodyCurrentScale,
+		QuestTabBodyTargetScale);
+	TickTabBody(
+		BagTabBodyImage,
+		bBagTabPressed,
+		BagTabBodyCurrentOffsetX,
+		BagTabBodyTargetOffsetX,
+		BagTabBodyCurrentScale,
+		BagTabBodyTargetScale);
+	TickTabBody(
+		ClueTabBodyImage,
+		bClueTabPressed,
+		ClueTabBodyCurrentOffsetX,
+		ClueTabBodyTargetOffsetX,
+		ClueTabBodyCurrentScale,
+		ClueTabBodyTargetScale);
+	ApplyNotebookTabBodyTransforms();
+}
+
+void UPlayerNotebookWidget::ResolveNotebookTabBindings()
+{
+	if (!WidgetTree)
+	{
+		return;
+	}
+
+	QuestTabButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("Button_TabQuest")));
+	BagTabButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("Button_TabBag")));
+	ClueTabButton = Cast<UButton>(WidgetTree->FindWidget(TEXT("Button_TabClue")));
+	QuestTabBodyImage = Cast<UImage>(WidgetTree->FindWidget(TEXT("Image_Body")));
+	QuestTabFixedRootImage = Cast<UImage>(WidgetTree->FindWidget(TEXT("Image_FixedRoot")));
+	BagTabBodyImage = Cast<UImage>(WidgetTree->FindWidget(TEXT("Image_Body01")));
+	BagTabFixedRootImage = Cast<UImage>(WidgetTree->FindWidget(TEXT("Image_FixedRoot01")));
+	ClueTabBodyImage = Cast<UImage>(WidgetTree->FindWidget(TEXT("Image_Body02")));
+	ClueTabFixedRootImage = Cast<UImage>(WidgetTree->FindWidget(TEXT("Image_FixedRoot02")));
+	PageSwitcher = Cast<UWidgetSwitcher>(WidgetTree->FindWidget(TEXT("WidgetSwitcher_Page")));
+}
+
+void UPlayerNotebookWidget::BindNotebookTabInteraction()
+{
+	UnbindNotebookTabInteraction();
+	ResolveNotebookTabBindings();
+	if (!QuestTabButton || !QuestTabBodyImage || !QuestTabFixedRootImage)
+	{
+		return;
+	}
+	if (!BagTabButton || !ClueTabButton)
+	{
+		return;
+	}
+	if (!BagTabBodyImage || !BagTabFixedRootImage)
+	{
+		return;
+	}
+	if (!ClueTabBodyImage || !ClueTabFixedRootImage)
+	{
+		return;
+	}
+
+	QuestTabButton->OnHovered.AddDynamic(this, &ThisClass::HandleQuestTabHovered);
+	QuestTabButton->OnUnhovered.AddDynamic(this, &ThisClass::HandleQuestTabUnhovered);
+	QuestTabButton->OnPressed.AddDynamic(this, &ThisClass::HandleQuestTabPressed);
+	QuestTabButton->OnReleased.AddDynamic(this, &ThisClass::HandleQuestTabReleased);
+	QuestTabButton->OnClicked.AddDynamic(this, &ThisClass::HandleQuestTabClicked);
+	if (BagTabButton)
+	{
+		BagTabButton->OnHovered.AddDynamic(this, &ThisClass::HandleBagTabHovered);
+		BagTabButton->OnUnhovered.AddDynamic(this, &ThisClass::HandleBagTabUnhovered);
+		BagTabButton->OnPressed.AddDynamic(this, &ThisClass::HandleBagTabPressed);
+		BagTabButton->OnReleased.AddDynamic(this, &ThisClass::HandleBagTabReleased);
+		BagTabButton->OnClicked.AddDynamic(this, &ThisClass::HandleBagTabClicked);
+	}
+	if (ClueTabButton)
+	{
+		ClueTabButton->OnHovered.AddDynamic(this, &ThisClass::HandleClueTabHovered);
+		ClueTabButton->OnUnhovered.AddDynamic(this, &ThisClass::HandleClueTabUnhovered);
+		ClueTabButton->OnPressed.AddDynamic(this, &ThisClass::HandleClueTabPressed);
+		ClueTabButton->OnReleased.AddDynamic(this, &ThisClass::HandleClueTabReleased);
+		ClueTabButton->OnClicked.AddDynamic(this, &ThisClass::HandleClueTabClicked);
+	}
+
+	bQuestTabInteractionBound = true;
+	bQuestTabSelected = !PageSwitcher || PageSwitcher->GetActiveWidgetIndex() == 0;
+	bBagTabSelected = PageSwitcher && PageSwitcher->GetActiveWidgetIndex() == 1;
+	bClueTabSelected = PageSwitcher && PageSwitcher->GetActiveWidgetIndex() == 2;
+	QuestTabBodyBaseTranslation = QuestTabBodyImage->GetRenderTransform().Translation - FVector2D(QuestTabBodyCurrentOffsetX, 0.0f);
+	const float SafeCurrentScale = FMath::IsNearlyZero(QuestTabBodyCurrentScale)
+		? 1.0f
+		: QuestTabBodyCurrentScale;
+	QuestTabBodyBaseScale = QuestTabBodyImage->GetRenderTransform().Scale / SafeCurrentScale;
+	BagTabBodyBaseTranslation = BagTabBodyImage->GetRenderTransform().Translation - FVector2D(BagTabBodyCurrentOffsetX, 0.0f);
+	const float SafeBagScale = FMath::IsNearlyZero(BagTabBodyCurrentScale)
+		? 1.0f
+		: BagTabBodyCurrentScale;
+	BagTabBodyBaseScale = BagTabBodyImage->GetRenderTransform().Scale / SafeBagScale;
+	ClueTabBodyBaseTranslation = ClueTabBodyImage->GetRenderTransform().Translation - FVector2D(ClueTabBodyCurrentOffsetX, 0.0f);
+	const float SafeClueScale = FMath::IsNearlyZero(ClueTabBodyCurrentScale)
+		? 1.0f
+		: ClueTabBodyCurrentScale;
+	ClueTabBodyBaseScale = ClueTabBodyImage->GetRenderTransform().Scale / SafeClueScale;
+	ConfigureNotebookTabAppearance();
+	UpdateNotebookTabTargets();
+	QuestTabBodyCurrentOffsetX = QuestTabBodyTargetOffsetX;
+	QuestTabBodyCurrentScale = QuestTabBodyTargetScale;
+	BagTabBodyCurrentOffsetX = BagTabBodyTargetOffsetX;
+	BagTabBodyCurrentScale = BagTabBodyTargetScale;
+	ClueTabBodyCurrentOffsetX = ClueTabBodyTargetOffsetX;
+	ClueTabBodyCurrentScale = ClueTabBodyTargetScale;
+	ApplyNotebookTabBodyTransforms();
+}
+
+void UPlayerNotebookWidget::UnbindNotebookTabInteraction()
+{
+	if (QuestTabButton)
+	{
+		QuestTabButton->OnHovered.RemoveDynamic(this, &ThisClass::HandleQuestTabHovered);
+		QuestTabButton->OnUnhovered.RemoveDynamic(this, &ThisClass::HandleQuestTabUnhovered);
+		QuestTabButton->OnPressed.RemoveDynamic(this, &ThisClass::HandleQuestTabPressed);
+		QuestTabButton->OnReleased.RemoveDynamic(this, &ThisClass::HandleQuestTabReleased);
+		QuestTabButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleQuestTabClicked);
+	}
+	if (BagTabButton)
+	{
+		BagTabButton->OnHovered.RemoveDynamic(this, &ThisClass::HandleBagTabHovered);
+		BagTabButton->OnUnhovered.RemoveDynamic(this, &ThisClass::HandleBagTabUnhovered);
+		BagTabButton->OnPressed.RemoveDynamic(this, &ThisClass::HandleBagTabPressed);
+		BagTabButton->OnReleased.RemoveDynamic(this, &ThisClass::HandleBagTabReleased);
+		BagTabButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleBagTabClicked);
+	}
+	if (ClueTabButton)
+	{
+		ClueTabButton->OnHovered.RemoveDynamic(this, &ThisClass::HandleClueTabHovered);
+		ClueTabButton->OnUnhovered.RemoveDynamic(this, &ThisClass::HandleClueTabUnhovered);
+		ClueTabButton->OnPressed.RemoveDynamic(this, &ThisClass::HandleClueTabPressed);
+		ClueTabButton->OnReleased.RemoveDynamic(this, &ThisClass::HandleClueTabReleased);
+		ClueTabButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleClueTabClicked);
+	}
+	bQuestTabInteractionBound = false;
+}
+
+void UPlayerNotebookWidget::ConfigureNotebookTabAppearance()
+{
+	FSlateBrush NoDrawBrush;
+	NoDrawBrush.DrawAs = ESlateBrushDrawType::NoDrawType;
+	auto ConfigureTab = [&NoDrawBrush](UButton* Button, UImage* BodyImage, UImage* FixedRootImage)
+	{
+		FButtonStyle TransparentStyle = Button->GetStyle();
+		TransparentStyle.SetNormal(NoDrawBrush);
+		TransparentStyle.SetHovered(NoDrawBrush);
+		TransparentStyle.SetPressed(NoDrawBrush);
+		TransparentStyle.SetDisabled(NoDrawBrush);
+		TransparentStyle.SetNormalPadding(FMargin(0.0f));
+		TransparentStyle.SetPressedPadding(FMargin(0.0f));
+		Button->SetStyle(TransparentStyle);
+		Button->SetBackgroundColor(FLinearColor::Transparent);
+
+		BodyImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+		FixedRootImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+		BodyImage->SetRenderTransformPivot(FVector2D(1.0f, 0.5f));
+	};
+
+	ConfigureTab(QuestTabButton, QuestTabBodyImage, QuestTabFixedRootImage);
+	ConfigureTab(BagTabButton, BagTabBodyImage, BagTabFixedRootImage);
+	ConfigureTab(ClueTabButton, ClueTabBodyImage, ClueTabFixedRootImage);
+}
+
+void UPlayerNotebookWidget::UpdateNotebookTabTargets()
+{
+	QuestTabBodyTargetOffsetX = ResolveQuestTabBodyOffset(
+		bQuestTabSelected,
+		bQuestTabHovered,
+		bQuestTabPressed);
+	QuestTabBodyTargetScale = ResolveQuestTabBodyScale(
+		bQuestTabSelected,
+		bQuestTabHovered,
+		bQuestTabPressed);
+	BagTabBodyTargetOffsetX = ResolveQuestTabBodyOffset(
+		bBagTabSelected,
+		bBagTabHovered,
+		bBagTabPressed);
+	BagTabBodyTargetScale = ResolveQuestTabBodyScale(
+		bBagTabSelected,
+		bBagTabHovered,
+		bBagTabPressed);
+	ClueTabBodyTargetOffsetX = ResolveQuestTabBodyOffset(
+		bClueTabSelected,
+		bClueTabHovered,
+		bClueTabPressed);
+	ClueTabBodyTargetScale = ResolveQuestTabBodyScale(
+		bClueTabSelected,
+		bClueTabHovered,
+		bClueTabPressed);
+}
+
+void UPlayerNotebookWidget::ApplyNotebookTabBodyTransforms()
+{
+	if (QuestTabBodyImage)
+	{
+		QuestTabBodyImage->SetRenderTranslation(
+			QuestTabBodyBaseTranslation + FVector2D(QuestTabBodyCurrentOffsetX, 0.0f));
+		QuestTabBodyImage->SetRenderScale(
+			QuestTabBodyBaseScale * QuestTabBodyCurrentScale);
+	}
+	if (BagTabBodyImage)
+	{
+		BagTabBodyImage->SetRenderTranslation(
+			BagTabBodyBaseTranslation + FVector2D(BagTabBodyCurrentOffsetX, 0.0f));
+		BagTabBodyImage->SetRenderScale(
+			BagTabBodyBaseScale * BagTabBodyCurrentScale);
+	}
+	if (ClueTabBodyImage)
+	{
+		ClueTabBodyImage->SetRenderTranslation(
+			ClueTabBodyBaseTranslation + FVector2D(ClueTabBodyCurrentOffsetX, 0.0f));
+		ClueTabBodyImage->SetRenderScale(
+			ClueTabBodyBaseScale * ClueTabBodyCurrentScale);
+	}
+}
+
+void UPlayerNotebookWidget::HandleQuestTabHovered()
+{
+	bQuestTabHovered = true;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleQuestTabUnhovered()
+{
+	bQuestTabHovered = false;
+	bQuestTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleQuestTabPressed()
+{
+	bQuestTabPressed = true;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleQuestTabReleased()
+{
+	bQuestTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleBagTabHovered()
+{
+	bBagTabHovered = true;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleBagTabUnhovered()
+{
+	bBagTabHovered = false;
+	bBagTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleBagTabPressed()
+{
+	bBagTabPressed = true;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleBagTabReleased()
+{
+	bBagTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleClueTabHovered()
+{
+	bClueTabHovered = true;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleClueTabUnhovered()
+{
+	bClueTabHovered = false;
+	bClueTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleClueTabPressed()
+{
+	bClueTabPressed = true;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleClueTabReleased()
+{
+	bClueTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleQuestTabClicked()
+{
+	bQuestTabSelected = true;
+	bBagTabSelected = false;
+	bClueTabSelected = false;
+	bQuestTabPressed = false;
+	bBagTabPressed = false;
+	bClueTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleBagTabClicked()
+{
+	bQuestTabSelected = false;
+	bBagTabSelected = true;
+	bClueTabSelected = false;
+	bQuestTabPressed = false;
+	bBagTabPressed = false;
+	bClueTabPressed = false;
+	UpdateNotebookTabTargets();
+}
+
+void UPlayerNotebookWidget::HandleClueTabClicked()
+{
+	bQuestTabSelected = false;
+	bBagTabSelected = false;
+	bClueTabSelected = true;
+	bQuestTabPressed = false;
+	bBagTabPressed = false;
+	bClueTabPressed = false;
+	UpdateNotebookTabTargets();
 }
 
 void UPlayerNotebookWidget::RebuildInventoryGrid()

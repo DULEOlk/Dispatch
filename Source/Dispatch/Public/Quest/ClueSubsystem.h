@@ -17,6 +17,7 @@ struct DISPATCH_API FCollectedClueRecord
 {
 	GENERATED_BODY()
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") FGuid CollectionID;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") FName ClueID = NAME_None;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") int32 AcquiredDay = INDEX_NONE;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Clue") FName SourceID = NAME_None;

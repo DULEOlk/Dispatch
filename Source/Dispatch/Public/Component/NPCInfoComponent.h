@@ -4,6 +4,8 @@
 #include "Components/ActorComponent.h"
 #include "NPCInfoComponent.generated.h"
 
+class UNPCDefinition;
+
 UENUM(BlueprintType)
 enum class ENPCBodyState : uint8
 {
@@ -58,6 +60,9 @@ struct DISPATCH_API FNPCInfo
 	FText Description;
 };
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnNPCInfoChanged, FNPCInfo, PreviousInfo, FNPCInfo, NewInfo);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnNPCInfoChangedNative, const FNPCInfo&, const FNPCInfo&);
+
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class DISPATCH_API UNPCInfoComponent : public UActorComponent
 {
@@ -66,8 +71,33 @@ class DISPATCH_API UNPCInfoComponent : public UActorComponent
 public:
 	UNPCInfoComponent();
 
+	/** Optional authored profile. Runtime state remains stored in NPCInfo. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Definition")
+	TObjectPtr<UNPCDefinition> NPCDefinition;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Info")
 	FNPCInfo NPCInfo;
+
+	/** Binds an authored profile and initializes the runtime state exactly when called. */
+	UFUNCTION(BlueprintCallable, Category = "NPC|Definition")
+	bool InitializeFromDefinition(UNPCDefinition* Definition);
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Definition")
+	UNPCDefinition* GetNPCDefinition() const;
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
+	bool SetBodyState(ENPCBodyState NewState);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
+	bool SetCurrentState(ENPCCurrentState NewState);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
+	bool SetTrustLevel(ENPCTrustLevel NewLevel);
+
+	UPROPERTY(BlueprintAssignable, Category = "NPC|Info")
+	FOnNPCInfoChanged OnNPCInfoChanged;
+
+	FOnNPCInfoChangedNative OnNPCInfoChangedNative;
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
 	FNPCInfo GetNPCInfo() const;

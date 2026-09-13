@@ -130,6 +130,7 @@ bool UDailyWritingSubsystem::BeginDay(UDayDefinition* DayDefinition)
 	}
 	ActiveDayDefinition = DayDefinition;
 	SelectedOptionIDs.Reset();
+	bSubmissionEnabled = true;
 	return true;
 }
 
@@ -177,7 +178,7 @@ FName UDailyWritingSubsystem::GetSelectedOptionID(const FName SectionID) const
 
 bool UDailyWritingSubsystem::CanSubmitCurrentDay() const
 {
-	if (!ActiveDayDefinition || HasSubmittedDay(ActiveDayDefinition->DayNumber))
+	if (!bSubmissionEnabled || !ActiveDayDefinition || HasSubmittedDay(ActiveDayDefinition->DayNumber))
 	{
 		return false;
 	}
@@ -207,6 +208,7 @@ bool UDailyWritingSubsystem::SubmitCurrentDay(FSubmittedDailyRecord& OutRecord)
 
 	UDayDefinition* const SubmittedDayDefinition = ActiveDayDefinition;
 	FSubmittedDailyRecord Record;
+	Record.SourceDay = SubmittedDayDefinition;
 	Record.Day = ActiveDayDefinition->DayNumber;
 	Record.SelectedOptionIDs = SelectedOptionIDs;
 	int32 CredibilityTotal = 0;

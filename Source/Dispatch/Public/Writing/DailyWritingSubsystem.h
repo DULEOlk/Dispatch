@@ -51,6 +51,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Writing")
 	bool CanSubmitCurrentDay() const;
 
+	/** DayFlow uses this gate to keep a draft editable while preventing an early commit. */
+	void SetSubmissionEnabled(bool bEnabled) { bSubmissionEnabled = bEnabled; }
+
 	UFUNCTION(BlueprintCallable, Category = "Writing")
 	bool SubmitCurrentDay(FSubmittedDailyRecord& OutRecord);
 
@@ -79,6 +82,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UDayDefinition> ActiveDayDefinition = nullptr;
 	UPROPERTY(Transient) TMap<FName, FName> SelectedOptionIDs;
 	UPROPERTY(Transient) TMap<int32, FSubmittedDailyRecord> SubmittedRecords;
+	bool bSubmissionEnabled = true;
 
 	UPROPERTY(Transient) TObjectPtr<UClueSubsystem> CluesForTesting = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UCommissionSubsystem> CommissionsForTesting = nullptr;

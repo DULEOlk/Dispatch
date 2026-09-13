@@ -96,6 +96,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Commission|Instance")
 	bool MarkCommissionReady(FGuid InstanceID);
 
+	/** Moves every due Active instance to the returned/waiting-report state exactly once. */
+	UFUNCTION(BlueprintCallable, Category = "Commission|Instance")
+	int32 ProcessDueCommissionsForDay(int32 CurrentDay);
+
+	UFUNCTION(BlueprintPure, Category = "Commission|Instance")
+	TArray<FCommissionInstance> GetAwaitingReportInstances() const;
+
+	UFUNCTION(BlueprintPure, Category = "Commission|Instance")
+	TArray<FCommissionInstance> GetCampaignEndUnresolvedInstances() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Commission|Report")
+	bool BeginCommissionReport(FGuid InstanceID, FCommissionOutcome& OutOutcome);
+
+	UFUNCTION(BlueprintCallable, Category = "Commission|Report")
+	bool CancelCommissionReport(FGuid InstanceID);
+
 	UFUNCTION(BlueprintCallable, Category = "Commission|Instance")
 	bool ResolveCommission(FGuid InstanceID, FCommissionOutcome& OutOutcome);
 
@@ -122,6 +138,7 @@ private:
 		bool bDirectDefinition = false) const;
 	bool ResolveCurrentDraftDefinition(FResolvedCommissionDefinition& OutDefinition) const;
 	bool ResolveInstanceDefinition(const FCommissionInstance& Instance, FResolvedCommissionDefinition& OutDefinition) const;
+	bool EvaluateCurrentDraftInternal(FCommissionEvaluation& OutEvaluation, FCommissionEvaluationContext* OutContext) const;
 	bool BuildEvaluationContext(FCommissionEvaluationContext& OutContext) const;
 	bool IsPreparationAvailable(const FCommissionPreparationRef& Preparation, FString& OutDetail) const;
 	bool SetError(FName CommissionID, FName RuleSetID, FName NPCID, FGuid InstanceID,
@@ -138,6 +155,10 @@ private:
 	UNPCSceneSubsystem* ResolveSceneSubsystem() const;
 	AStoryDirector* ResolveStoryDirector() const;
 	ANPCCharacter* ResolveInstanceNPC(const FCommissionInstance& Instance) const;
+	int32 ResolveCurrentStoryDay() const;
+	int32 ResolveCampaignMaxDays() const;
+	bool ApplyPhysicalReturn(FCommissionInstance& Instance);
+	void BroadcastCommittedState(const FCommissionInstance& Instance);
 	void PresentOutcome(const FCommissionInstance& Instance, const FCommissionOutcome& Outcome, ANPCCharacter* NPC);
 	void EnsureOutcomeDialogueBinding();
 	void HandleOutcomeDialogueEnded(FName DialogueTreeID, ANPCCharacter* NPC);
@@ -159,6 +180,8 @@ private:
 
 	TMap<FGuid, TWeakObjectPtr<ANPCCharacter>> CommissionInstanceNPCs;
 	int64 LastStateChangeSerial = 0;
+	TArray<FCommissionInstance> PendingStateNotifications;
+	bool bBroadcastingStateNotifications = false;
 
 	UPROPERTY(Transient)
 	mutable FText LastErrorText;

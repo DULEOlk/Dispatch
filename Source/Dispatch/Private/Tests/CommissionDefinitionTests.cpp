@@ -92,6 +92,11 @@ bool FCommissionDefinitionValidationTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Rule set quest mismatch fails"), FCommissionRuleEvaluator::ValidateRuleSet(TEXT("Quest.Demo"), TEXT("Rule.Demo"), RuleSet, Error));
 
 	RuleSet = MakeValidRuleSet();
+	RuleSet.ExecutionDays = 0;
+	TestFalse(TEXT("Commission must execute for at least one day"),
+		FCommissionRuleEvaluator::ValidateRuleSet(TEXT("Quest.Demo"), TEXT("Rule.Demo"), RuleSet, Error));
+
+	RuleSet = MakeValidRuleSet();
 	RuleSet.MaxPreparationSlots = 2;
 	TestFalse(TEXT("First increment requires exactly three slots"), FCommissionRuleEvaluator::ValidateRuleSet(TEXT("Quest.Demo"), TEXT("Rule.Demo"), RuleSet, Error));
 

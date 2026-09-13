@@ -41,13 +41,21 @@ enum class ECommissionResultGrade : uint8
 };
 
 UENUM(BlueprintType)
+enum class ECommissionFinalDayPolicy : uint8
+{
+	RejectDispatch,
+	KeepUnresolved
+};
+
+UENUM(BlueprintType)
 enum class ECommissionInstanceState : uint8
 {
 	Draft,
 	Active,
 	ReadyToResolve,
 	Resolved,
-	Cancelled
+	Cancelled,
+	Reporting
 };
 
 USTRUCT(BlueprintType)
@@ -261,6 +269,15 @@ struct DISPATCH_API FCommissionRuleSetRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission")
 	FName QuestID = NAME_None;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Lifecycle", meta = (ClampMin = "1"))
+	int32 ExecutionDays = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Lifecycle", meta = (ClampMin = "1"))
+	int32 EarliestDispatchDay = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Lifecycle")
+	ECommissionFinalDayPolicy FinalDayPolicy = ECommissionFinalDayPolicy::RejectDispatch;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission", meta = (ClampMin = "3", ClampMax = "3"))
 	int32 MaxPreparationSlots = 3;
 
@@ -367,11 +384,20 @@ struct DISPATCH_API FCommissionInstance
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FGuid InstanceID;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName CommissionID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName RuleSetID = NAME_None;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") TObjectPtr<UCommissionDefinition> Definition = nullptr;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName NPCID = NAME_None;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") TArray<FCommissionPreparationRef> Preparations;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") int32 DispatchDay = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") int32 DueDay = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") int32 ExecutionDays = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") bool bRemainUnresolvedAtCampaignEnd = false;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FName ResolvedOutcomeID = NAME_None;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") int32 MatchedBranchIndex = INDEX_NONE;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FCommissionEvaluationContext DepartureContext;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") FCommissionOutcome LockedOutcome;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") ECommissionInstanceState State = ECommissionInstanceState::Draft;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") bool bPhysicalReturnApplied = false;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") bool bOutcomeEffectsApplied = false;
 	/** Runtime ordering only; not elapsed time or an authored property. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Commission|Instance") int64 StateChangeSerial = 0;

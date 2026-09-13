@@ -127,8 +127,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Story|Day")
 	bool CompleteStoryDayTransition();
 
+	UFUNCTION(BlueprintCallable, Category = "Story|Day")
+	bool TrySleepAndAdvanceStoryDay();
+
+	UFUNCTION(BlueprintPure, Category = "Story|Day")
+	bool CanStartDailyWritingSession() const;
+
 	UFUNCTION(BlueprintPure, Category = "Story|Day")
 	int32 GetCurrentStoryDay() const;
+
+	UFUNCTION(BlueprintPure, Category = "Story|Day")
+	int32 GetMaxStoryDays() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Story|HUD")
 	void SetCurrentObjective(const FText& Objective);

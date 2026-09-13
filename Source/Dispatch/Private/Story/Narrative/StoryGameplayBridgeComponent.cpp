@@ -77,17 +77,11 @@ bool UStoryGameplayBridgeComponent::StartCampaign(UStoryCampaignDefinition* Camp
 	}
 	for (const FSubmittedDailyRecord& Record : Writing->GetSubmittedRecords())
 	{
-		// Historical writing records carry a day number, not an asset. Resolve only an unambiguous catalog day.
-		UDayDefinition* MatchingDay = nullptr;
-		bool bAmbiguous = false;
-		for (const TSoftObjectPtr<UDayDefinition>& DayRef : Campaign->ContentCatalog->Days)
+		UDayDefinition* SourceDay = Record.SourceDay.LoadSynchronous();
+		if (SourceDay && Campaign->ContentCatalog->ContainsContent(SourceDay))
 		{
-			UDayDefinition* Day = DayRef.LoadSynchronous();
-			if (!Day || Day->DayNumber != Record.Day) continue;
-			if (MatchingDay && MatchingDay != Day) { bAmbiguous = true; break; }
-			MatchingDay = Day;
+			BuildWritingFacts(SourceDay, Record, InitialFacts);
 		}
-		if (!bAmbiguous) BuildWritingFacts(MatchingDay, Record, InitialFacts);
 	}
 	for (const FNarrativeTriggerEvent& Event : Dialogue->GetNarrativeEventHistory())
 	{
@@ -159,9 +153,16 @@ void UStoryGameplayBridgeComponent::HandleClue(FName ClueID)
 	Fact.Key.Type = EStoryFactType::ClueCollected; Fact.Key.SourceAsset = Definition;
 	Fact.Value = FStoryFactValue::MakeBool(true);
 	Fact.DayNumber = ResolveDay();
+	FGuid CollectionID;
 	for (const FCollectedClueRecord& Record : Clues->GetCollectedClueRecords())
-		if (Record.ClueID == ClueID && Record.AcquiredDay > 0) { Fact.DayNumber = Record.AcquiredDay; break; }
-	QueueFact(Fact, FGuid());
+	{
+		if (Record.ClueID != ClueID) continue;
+		CollectionID = Record.CollectionID;
+		if (Record.AcquiredDay > 0) Fact.DayNumber = Record.AcquiredDay;
+		break;
+	}
+	if (!CollectionID.IsValid()) return;
+	QueueFact(Fact, CollectionID);
 }
 
 void UStoryGameplayBridgeComponent::QueueFact(const FStoryFactRecord& Fact, FGuid InstanceID)
@@ -219,7 +220,7 @@ bool UStoryGameplayBridgeComponent::IsFormalFact(const FStoryFactRecord& Fact) c
 void UStoryGameplayBridgeComponent::BuildWritingFacts(UDayDefinition* Day, const FSubmittedDailyRecord& Record,
 	TArray<FStoryFactRecord>& OutFacts) const
 {
-	if (!bActive || !ActiveCampaign || !Day || Day->DayNumber != Record.Day
+	if (!bActive || !ActiveCampaign || !Day || Record.SourceDay.Get() != Day || Day->DayNumber != Record.Day
 		|| !ActiveCampaign->ContentCatalog->ContainsContent(Day)) return;
 	TArray<FName> Sections;
 	Record.SelectedOptionIDs.GetKeys(Sections);
@@ -249,6 +250,21 @@ void UStoryGameplayBridgeComponent::BuildWritingFacts(UDayDefinition* Day, const
 	Fact.Value = FStoryFactValue::MakeName(Grade);
 	Fact.DayNumber = Record.Day;
 	OutFacts.Add(Fact);
+
+	const auto AddStanceFact = [&](const FName Stance, const int32 Contribution)
+	{
+		FStoryFactRecord StanceFact;
+		StanceFact.Key.Type = EStoryFactType::WritingStance;
+		StanceFact.Key.SourceAsset = Day;
+		StanceFact.Key.SubID = Stance;
+		StanceFact.Value = FStoryFactValue::MakeInteger(Contribution);
+		StanceFact.DayNumber = Record.Day;
+		OutFacts.Add(StanceFact);
+	};
+	AddStanceFact(TEXT("Truthful"), Record.Contributions.Truthful);
+	AddStanceFact(TEXT("Cautious"), Record.Contributions.Cautious);
+	AddStanceFact(TEXT("Concealing"), Record.Contributions.Concealing);
+	AddStanceFact(TEXT("Official"), Record.Contributions.Official);
 }
 
 void UStoryGameplayBridgeComponent::HandleWriting(UDayDefinition* Day, const FSubmittedDailyRecord& Record)

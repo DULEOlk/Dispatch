@@ -185,7 +185,6 @@ void UCommissionUIBase::RefreshDraftPresentation()
 	FCommissionEvaluation Evaluation;
 	if (Commissions->EvaluateCurrentDraft(Evaluation))
 	{
-		CurrentOutcomeID = Evaluation.OutcomeID;
 		CurrentPreviewReaction = Evaluation.PreviewReactionText;
 		CurrentErrorMessage = FText::GetEmpty();
 		bCanDispatch = true;

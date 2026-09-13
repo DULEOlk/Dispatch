@@ -43,6 +43,7 @@ bool UClueSubsystem::CollectClueWithContext(
 	else
 	{
 		FCollectedClueRecord Record;
+		Record.CollectionID = FGuid::NewGuid();
 		Record.ClueID = ClueID;
 		Record.AcquiredDay = AcquiredDay;
 		Record.SourceID = SourceID;

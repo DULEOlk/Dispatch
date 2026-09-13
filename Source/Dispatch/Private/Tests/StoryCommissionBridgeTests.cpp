@@ -9,10 +9,12 @@
 #include "Commission/CommissionSubsystem.h"
 #include "Quest/ClueDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
+#include "Story/Flow/DayFlowManager.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
 #include "Story/Narrative/StoryGameplayBridgeComponent.h"
 #include "Story/Narrative/NarrativeRuntimeSubsystem.h"
+#include "Story/StoryDirector.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryCommissionBridgeTest, "Dispatch.Narrative.GameplayBridge.Commission",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -21,6 +23,10 @@ bool FStoryCommissionBridgeTest::RunTest(const FString& Parameters)
 	UGameInstance* GI = NewObject<UGameInstance>(GEngine);
 	GI->InitializeStandalone();
 	UWorld* World = GI->GetWorld();
+	ADayFlowManager* DayFlow = World->SpawnActor<ADayFlowManager>();
+	DayFlow->CurrentDay = 1;
+	DayFlow->Phase = EStoryDayPhase::PlayingDay;
+	AStoryDirector* Director = World->SpawnActor<AStoryDirector>();
 	AActor* Owner = World->SpawnActor<AActor>();
 	auto* Bridge = NewObject<UStoryGameplayBridgeComponent>(Owner);
 	Owner->AddInstanceComponent(Bridge); Bridge->RegisterComponent();
@@ -119,8 +125,44 @@ bool FStoryCommissionBridgeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Two resolved instances do not invalidate startup"), Bridge->StartCampaign(Campaign, Error));
 	TestTrue(TEXT("Repeated outcome snapshot retained"), Runtime->GetFactLedger().HasFact(OutcomeKey));
 	TestFalse(TEXT("Repeated snapshots never replay rewards"), Runtime->GetFactLedger().HasFact(Returns));
+	ANPCCharacter* ReentrantNPC = World->SpawnActor<ANPCCharacter>();
+	ReentrantNPC->NPCInfoComponent->NPCInfo.NPCID = TEXT("ReentrantHunter");
+	TestTrue(TEXT("Reentrant commission draft begins"), Commissions->BeginDraftFromDefinition(Definition, ReentrantNPC));
+	FCommissionInstance ReentrantInstance;
+	TArray<FCommissionInstance> ReentrantDeliveryOrder;
+	bool bNestedReadySucceeded = false;
+	const FDelegateHandle ReentrantHandle = Commissions->OnStateCommittedNative.AddLambda(
+		[Commissions, &ReentrantInstance, &ReentrantDeliveryOrder, &bNestedReadySucceeded](const FCommissionInstance& Committed)
+		{
+			if (Committed.InstanceID != ReentrantInstance.InstanceID) return;
+			if (Committed.State == ECommissionInstanceState::Active)
+			{
+				bNestedReadySucceeded = Commissions->MarkCommissionReady(Committed.InstanceID);
+			}
+			ReentrantDeliveryOrder.Add(Committed);
+		});
+	TestTrue(TEXT("Dispatch can synchronously advance from its Active callback"), Commissions->ConfirmDispatch(ReentrantInstance));
+	Commissions->OnStateCommittedNative.Remove(ReentrantHandle);
+	TestTrue(TEXT("Nested Ready transition succeeds"), bNestedReadySucceeded);
+	TestEqual(TEXT("Observer receives both committed states"), ReentrantDeliveryOrder.Num(), 2);
+	if (ReentrantDeliveryOrder.Num() == 2)
+	{
+		TestEqual(TEXT("Observer receives Active before nested Ready"),
+			ReentrantDeliveryOrder[0].State, ECommissionInstanceState::Active);
+		TestEqual(TEXT("Observer receives nested Ready second"),
+			ReentrantDeliveryOrder[1].State, ECommissionInstanceState::ReadyToResolve);
+		TestTrue(TEXT("Observer serials increase with delivery order"),
+			ReentrantDeliveryOrder[0].StateChangeSerial < ReentrantDeliveryOrder[1].StateChangeSerial);
+	}
+	FCommissionInstance LatestInstance;
+	TestTrue(TEXT("Source subsystem commits the nested state"),
+		Commissions->FindCommissionInstance(ReentrantInstance.InstanceID, LatestInstance));
+	TestEqual(TEXT("Source subsystem ends ready"), LatestInstance.State, ECommissionInstanceState::ReadyToResolve);
+	TestTrue(TEXT("Reentrant commission events flush"), Bridge->FlushGameplayEvents());
+	TestTrue(TEXT("Reentrant state reaches the narrative ledger"), Runtime->GetFactLedger().TryGetLatestFact(StateKey, Fact));
+	TestEqual(TEXT("Narrative ledger preserves committed serial order"), Fact.Value.NameValue, FName(TEXT("ReadyToResolve")));
 	Bridge->StopCampaign();
-	SecondNPC->Destroy(); NPC->Destroy(); Owner->Destroy(); GI->Shutdown(); GEngine->DestroyWorldContext(World); World->DestroyWorld(false);
+	ReentrantNPC->Destroy(); SecondNPC->Destroy(); NPC->Destroy(); Owner->Destroy(); Director->Destroy(); DayFlow->Destroy(); GI->Shutdown(); GEngine->DestroyWorldContext(World); World->DestroyWorld(false);
 	return true;
 }
 #endif

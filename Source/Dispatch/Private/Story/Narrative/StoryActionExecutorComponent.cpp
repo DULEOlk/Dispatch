@@ -148,7 +148,8 @@ void UStoryActionExecutorComponent::HandleRequest(const FNarrativeActionRequest&
 		UCommissionSubsystem* Commissions = GI->GetSubsystem<UCommissionSubsystem>();
 		CommissionUI = PC && PC->GetLocalPlayer() ? PC->GetLocalPlayer()->GetSubsystem<UDialogueUIControllerSubsystem>() : nullptr;
 		UDialogueSubsystem* CurrentDialogue = GI->GetSubsystem<UDialogueSubsystem>();
-		if (!Definition || !NPC || !Commissions || !CommissionUI.IsValid() || !Player.IsValid() || Player->IsWriting()
+		if (!Definition || !NPC || !Commissions || !CommissionUI.IsValid() || !Player.IsValid()
+			|| Player->IsWriting() || Player->IsInspecting() || Player->IsInNPCDialogueMode()
 			|| CommissionUI->GetCommissionWidget() || Commissions->HasCurrentDraft()
 			|| (CurrentDialogue && CurrentDialogue->IsDialogueSessionActive())) break;
 		if (!Commissions->SetPendingDispatchCommissionDefinition(Definition) || !CommissionUI->OpenStoryCommission(NPC)) break;
@@ -166,10 +167,15 @@ void UStoryActionExecutorComponent::HandleRequest(const FNarrativeActionRequest&
 		Writing = GI->GetSubsystem<UDailyWritingSubsystem>();
 		if (!Day || !Writing.IsValid() || !Player.IsValid() || Player->IsWriting() || Player->IsInNPCDialogueMode() || !IsValid(WritingDesk)
 			|| WritingDesk->GetWorld() != World || Writing->GetActiveDayDefinition() != Day
+			|| !WritingDesk->CanStartWritingSession()
 			|| Writing->HasSubmittedDay(Writing->GetCurrentDay())) break;
 		WritingHandle = Writing->OnSubmittedNative.AddWeakLambda(this, [this, ID, Day](UDayDefinition* SubmittedDay, const FSubmittedDailyRecord&)
 			{ if (bOwnsWriting && SubmittedDay == Day && Player.IsValid() && Player->GetCurrentWritingDesk() == WritingDesk) QueueResult(ID, true); });
-		WritingExitHandle = Player->OnWritingExitedNative.AddWeakLambda(this, [this, ID]() { QueueResult(ID, false, TEXT("WritingCancelled")); });
+		WritingExitHandle = Player->OnWritingExitedNative.AddWeakLambda(this, [this, ID]()
+		{
+			bOwnsWriting = false;
+			QueueResult(ID, false, TEXT("WritingCancelled"));
+		});
 		bOwnsWriting = true;
 		if (Player->TryEnterWritingMode(WritingDesk)) return;
 		bOwnsWriting = false;
@@ -213,10 +219,17 @@ void UStoryActionExecutorComponent::ClearOwnedPresentation()
 		Player->OnWritingExitedNative.Remove(WritingExitHandle);
 		if (bOwnsWriting && Player->GetCurrentWritingDesk() == WritingDesk) Player->ExitWritingMode();
 	}
-	if (bOwnsScene && SceneNPC.IsValid() && GetWorld())
+	if (bOwnsScene && GetWorld())
+	{
 		if (UNPCSceneSubsystem* Scenes = GetWorld()->GetSubsystem<UNPCSceneSubsystem>())
-			if (SceneNPC->NPCInfoComponent && Scenes->GetActiveSceneID(SceneNPC->NPCInfoComponent->NPCInfo.NPCID) == OwnedSceneID)
-				Scenes->StopNPCScene(SceneNPC->NPCInfoComponent->NPCInfo.NPCID, true);
+		{
+			const FName SceneNPCID = Scenes->GetNPCIDForScene(OwnedSceneID);
+			if (!SceneNPCID.IsNone() && Scenes->GetActiveSceneID(SceneNPCID) == OwnedSceneID)
+			{
+				Scenes->StopNPCScene(SceneNPCID, true);
+			}
+		}
+	}
 	bOwnsScene = false;
 	OwnedSceneID = NAME_None;
 	bOwnsWriting = false;

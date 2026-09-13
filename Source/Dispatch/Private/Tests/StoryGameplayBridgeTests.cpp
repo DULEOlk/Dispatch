@@ -6,6 +6,7 @@
 #include "Quest/ClueDefinition.h"
 #include "Quest/ClueSubsystem.h"
 #include "Story/Content/StoryContentCatalog.h"
+#include "Story/Flow/DayFlowManager.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
 #include "Story/Narrative/StoryGameplayBridgeComponent.h"
@@ -110,9 +111,19 @@ bool FStoryGameplayBridgeClueTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Inactive flush cannot erase diagnostic"), Bridge->FlushGameplayEvents());
 	TestFalse(TEXT("Diagnostic retained"), Bridge->GetLastError().IsEmpty());
 	Episode->Nodes[1].EntryConditionAlternatives.Reset();
+	UDayDefinition* CampaignDay = NewObject<UDayDefinition>();
+	CampaignDay->DayNumber = 1;
+	CampaignDay->bAllowLegacyDayWithoutWriting = true;
+	Campaign->ContentCatalog->Days.Add(CampaignDay);
+	Campaign->MaxDays = 2;
+	ADayFlowManager* DayFlow = World->SpawnActor<ADayFlowManager>();
+	DayFlow->MaxDays = 1;
 	AStoryDirector* Director = World->SpawnActor<AStoryDirector>();
 	Director->Campaign = Campaign;
 	TestTrue(TEXT("Director starts campaign without legacy root"), Director->StartStoryFlow());
+	TestEqual(TEXT("Director configures day flow from the campaign"), DayFlow->GetEffectiveMaxDays(), 2);
+	TestTrue(TEXT("Director starts the campaign-authored day"), Director->StartStoryDay(1));
+	TestEqual(TEXT("Director day flow uses the campaign catalog"), DayFlow->GetCurrentDefinition(), CampaignDay);
 	TestFalse(TEXT("Second bridge cannot take over active runtime"), Bridge->StartCampaign(Campaign, Error));
 	Bridge->StopCampaign();
 	TestTrue(TEXT("Non-owner stop preserves director session"), Director->IsStoryFlowRunning());
@@ -120,6 +131,36 @@ bool FStoryGameplayBridgeClueTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Director stop closes campaign"), Director->IsStoryFlowRunning());
 	Director->Destroy();
 	Owner->Destroy();
+	GI->Shutdown();
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryDirectorCampaignRollbackTest,
+	"Dispatch.Narrative.GameplayBridge.DirectorCampaignRollback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryDirectorCampaignRollbackTest::RunTest(const FString& Parameters)
+{
+	UGameInstance* GI = NewObject<UGameInstance>(GEngine);
+	GI->InitializeStandalone();
+	UWorld* World = GI->GetWorld();
+	if (!TestNotNull(TEXT("Standalone world"), World)) return false;
+	ADayFlowManager* DayFlow = World->SpawnActor<ADayFlowManager>();
+	AStoryDirector* Director = World->SpawnActor<AStoryDirector>();
+	UStoryCampaignDefinition* InvalidCampaign = NewObject<UStoryCampaignDefinition>();
+	InvalidCampaign->CampaignID = TEXT("InvalidRollback");
+	InvalidCampaign->ContentCatalog = NewObject<UStoryContentCatalog>();
+	InvalidCampaign->MaxDays = 2;
+	DayFlow->MaxDays = 1;
+	Director->Campaign = InvalidCampaign;
+	AddExpectedError(TEXT("Campaign did not start:"), EAutomationExpectedErrorFlags::Contains, 1);
+	TestFalse(TEXT("Invalid Campaign startup fails"), Director->StartStoryFlow());
+	TestEqual(TEXT("Failed startup restores the legacy day limit"), DayFlow->GetEffectiveMaxDays(), 1);
+	Director->Destroy();
+	DayFlow->Destroy();
 	GI->Shutdown();
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);

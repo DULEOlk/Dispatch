@@ -25,6 +25,7 @@ class URichTextBlock;
 class UScrollBox;
 class UTextBlock;
 class UTexture2D;
+class UWidgetSwitcher;
 class UWrapBox;
 
 UENUM(BlueprintType)
@@ -57,6 +58,9 @@ public:
 	static constexpr float InventorySlotPadding = 1.0f;
 	static constexpr float InventoryGridWrapWidth =
 		InventoryColumnsPerPage * (InventorySlotWidth + InventorySlotPadding * 2.0f);
+	static float ResolveQuestTabBodyOffset(bool bSelected, bool bHovered, bool bPressed);
+	static float ResolveQuestTabBodyScale(bool bSelected, bool bHovered, bool bPressed);
+	void InitializeNotebookTabInteraction();
 
 	void RebuildInventoryGrid();
 	void BuildInventoryGrid(const TArray<FDispatchItemInfo>& InventoryItems);
@@ -188,6 +192,7 @@ protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Quest|Notebook")
 	TObjectPtr<UScrollBox> ScrollBox_QuestList;
@@ -297,6 +302,57 @@ private:
 	void ScheduleClueFeedbackDismissal(float Duration);
 	void DismissClueFeedback();
 	void ClearClueInferenceTimer();
+	void ResolveNotebookTabBindings();
+	void BindNotebookTabInteraction();
+	void UnbindNotebookTabInteraction();
+	void ConfigureNotebookTabAppearance();
+	void UpdateNotebookTabTargets();
+	void ApplyNotebookTabBodyTransforms();
+
+	UFUNCTION()
+	void HandleQuestTabHovered();
+
+	UFUNCTION()
+	void HandleQuestTabUnhovered();
+
+	UFUNCTION()
+	void HandleQuestTabPressed();
+
+	UFUNCTION()
+	void HandleQuestTabReleased();
+
+	UFUNCTION()
+	void HandleQuestTabClicked();
+
+	UFUNCTION()
+	void HandleBagTabClicked();
+
+	UFUNCTION()
+	void HandleClueTabClicked();
+
+	UFUNCTION()
+	void HandleBagTabHovered();
+
+	UFUNCTION()
+	void HandleBagTabUnhovered();
+
+	UFUNCTION()
+	void HandleBagTabPressed();
+
+	UFUNCTION()
+	void HandleBagTabReleased();
+
+	UFUNCTION()
+	void HandleClueTabHovered();
+
+	UFUNCTION()
+	void HandleClueTabUnhovered();
+
+	UFUNCTION()
+	void HandleClueTabPressed();
+
+	UFUNCTION()
+	void HandleClueTabReleased();
 
 	UFUNCTION()
 	void HandleItemActionClicked();
@@ -341,6 +397,36 @@ private:
 	TObjectPtr<UDailyWritingSubsystem> DailyWritingSubsystemForTesting;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UButton> QuestTabButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> BagTabButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> ClueTabButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> QuestTabBodyImage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> QuestTabFixedRootImage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> BagTabBodyImage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> BagTabFixedRootImage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ClueTabBodyImage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ClueTabFixedRootImage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetSwitcher> PageSwitcher;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UDayDefinition> SimpleClueTestDayDefinition;
 
 	UPROPERTY(Transient)
@@ -363,4 +449,32 @@ private:
 	bool bModalPresentationActive = false;
 	bool bRestorePlayerHUDOnDeactivate = false;
 	bool bPlayerHUDWasVisibleBeforeNotebook = true;
+	bool bQuestTabSelected = true;
+	bool bQuestTabHovered = false;
+	bool bQuestTabPressed = false;
+	bool bBagTabSelected = false;
+	bool bBagTabHovered = false;
+	bool bBagTabPressed = false;
+	bool bClueTabSelected = false;
+	bool bClueTabHovered = false;
+	bool bClueTabPressed = false;
+	bool bQuestTabInteractionBound = false;
+	float QuestTabBodyCurrentOffsetX = 0.0f;
+	float QuestTabBodyTargetOffsetX = 0.0f;
+	float QuestTabBodyCurrentScale = 1.0f;
+	float QuestTabBodyTargetScale = 1.0f;
+	FVector2D QuestTabBodyBaseTranslation = FVector2D::ZeroVector;
+	FVector2D QuestTabBodyBaseScale = FVector2D(1.0f, 1.0f);
+	float BagTabBodyCurrentOffsetX = 0.0f;
+	float BagTabBodyTargetOffsetX = 0.0f;
+	float BagTabBodyCurrentScale = 1.0f;
+	float BagTabBodyTargetScale = 1.0f;
+	FVector2D BagTabBodyBaseTranslation = FVector2D::ZeroVector;
+	FVector2D BagTabBodyBaseScale = FVector2D(1.0f, 1.0f);
+	float ClueTabBodyCurrentOffsetX = 0.0f;
+	float ClueTabBodyTargetOffsetX = 0.0f;
+	float ClueTabBodyCurrentScale = 1.0f;
+	float ClueTabBodyTargetScale = 1.0f;
+	FVector2D ClueTabBodyBaseTranslation = FVector2D::ZeroVector;
+	FVector2D ClueTabBodyBaseScale = FVector2D(1.0f, 1.0f);
 };

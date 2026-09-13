@@ -16,6 +16,8 @@
 #include "Quest/QuestContentSubsystem.h"
 #include "Quest/QuestTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
+#include "Story/Flow/DayFlowManager.h"
+#include "Story/StoryDirector.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "Widget/CommissionPreparationViewModel.h"
 #include "Widget/UCommissionUIBase.h"
@@ -132,13 +134,17 @@ bool FCommissionUIBaseUnifiedBehaviorTest::RunTest(const FString& Parameters)
 	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 	APlayerCharacter* Player = World ? World->SpawnActor<APlayerCharacter>() : nullptr;
 	ANPCCharacter* NPC = World ? World->SpawnActor<ANPCCharacter>() : nullptr;
+	ADayFlowManager* DayFlow = World ? World->SpawnActor<ADayFlowManager>() : nullptr;
+	AStoryDirector* Director = World ? World->SpawnActor<AStoryDirector>() : nullptr;
 	UGameInstance* GameInstance = NewObject<UGameInstance>();
-	if (!World || !Player || !NPC || !GameInstance)
+	if (!World || !Player || !NPC || !DayFlow || !Director || !GameInstance)
 	{
 		return false;
 	}
 	NPC->NPCInfoComponent->NPCInfo.NPCID = TEXT("NPC.Mara");
 	NPC->NPCInfoComponent->NPCInfo.DisplayName = FText::FromString(TEXT("Mara"));
+	DayFlow->CurrentDay = 1;
+	DayFlow->Phase = EStoryDayPhase::PlayingDay;
 
 	FDispatchItemInfo Rope;
 	Rope.ItemID = TEXT("Item.Rope");
@@ -206,6 +212,7 @@ bool FCommissionUIBaseUnifiedBehaviorTest::RunTest(const FString& Parameters)
 	UStoryWorldStateSubsystem* State = NewObject<UStoryWorldStateSubsystem>(GameInstance);
 	UCommissionSubsystem* Commissions = NewObject<UCommissionSubsystem>(GameInstance);
 	Commissions->SetDependenciesForTesting(QuestContent, RuleTable, DialogueTable, SceneTable, Clues, State, Player);
+	Commissions->SetOutcomeDependenciesForTesting(nullptr, nullptr, Director);
 	TestTrue(TEXT("Pending demo commission is valid"), Commissions->SetPendingDispatchCommission(TEXT("Quest.Demo")));
 
 	UCommissionUIBase* Widget = NewObject<UCommissionUIBase>(World);
@@ -214,7 +221,7 @@ bool FCommissionUIBaseUnifiedBehaviorTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Unified UI stores current definition"), Widget->CurrentDefinition.CommissionID, FName(TEXT("Quest.Demo")));
 	TestEqual(TEXT("Unified UI stores current NPC"), Widget->CurrentNPCInfo.NPCID, FName(TEXT("NPC.Mara")));
 	TestEqual(TEXT("Unified UI exposes exactly three slots"), Widget->PreparationSlots.Num(), 3);
-	TestEqual(TEXT("Empty slots preview default"), Widget->CurrentOutcomeID, FName(TEXT("Outcome.Default")));
+	TestTrue(TEXT("Empty slots do not expose the hidden default outcome"), Widget->CurrentOutcomeID.IsNone());
 	TestTrue(TEXT("Valid default evaluation enables dispatch"), Widget->bCanDispatch);
 
 	TestTrue(TEXT("First mixed slot can be selected"), Widget->SelectPreparationSlot(0));
@@ -231,11 +238,11 @@ bool FCommissionUIBaseUnifiedBehaviorTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("C++ view models include owned rope"), RopeViewModel);
 	TestTrue(TEXT("Choosing view model updates the draft"), Widget->ChoosePreparation(RopeViewModel));
 	TestEqual(TEXT("Slot mirrors selected rope"), Widget->PreparationSlots[0], RequiredRope);
-	TestEqual(TEXT("Slot change refreshes locked preview branch"), Widget->CurrentOutcomeID, FName(TEXT("Outcome.Prepared")));
+	TestTrue(TEXT("Slot change does not expose the hidden matched outcome"), Widget->CurrentOutcomeID.IsNone());
 	TestEqual(TEXT("Slot change refreshes NPC reaction"), Widget->CurrentPreviewReaction.ToString(), FString(TEXT("That rope will help.")));
 
 	TestTrue(TEXT("Unified UI clears a slot"), Widget->ClearUnifiedPreparationSlot(0));
-	TestEqual(TEXT("Cleared slot returns to default"), Widget->CurrentOutcomeID, FName(TEXT("Outcome.Default")));
+	TestTrue(TEXT("Cleared slot still exposes no hidden outcome"), Widget->CurrentOutcomeID.IsNone());
 	Widget->CancelCommission();
 	TestFalse(TEXT("Cancel discards subsystem draft"), Commissions->HasCurrentDraft());
 	TestTrue(TEXT("Cancel leaves NPC available"), NPC->NPCCommissionComponent->IsAvailable());

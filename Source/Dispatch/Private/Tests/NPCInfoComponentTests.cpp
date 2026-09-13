@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "Component/NPCInfoComponent.h"
+#include "NPC/NPCDefinition.h"
 #include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -120,6 +121,90 @@ bool FNPCInfoSchemaTest::RunTest(const FString& Parameters)
 			FString::Printf(TEXT("Legacy function %s is removed"), *LegacyFunctionName.ToString()),
 			UNPCInfoComponent::StaticClass()->FindFunctionByName(LegacyFunctionName));
 	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FNPCInfoDefinitionRuntimeBoundaryTest,
+	"Dispatch.NPC.Info.DefinitionRuntimeBoundary",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNPCInfoDefinitionRuntimeBoundaryTest::RunTest(const FString& Parameters)
+{
+	UNPCDefinition* Definition = NewObject<UNPCDefinition>();
+	Definition->NPCID = TEXT("NPC.Stage5.Runtime");
+	Definition->DisplayName = FText::FromString(TEXT("Initial Name"));
+	Definition->Description = FText::FromString(TEXT("Initial Description"));
+	Definition->InitialBodyState = ENPCBodyState::Fatigued;
+	Definition->InitialCurrentState = ENPCCurrentState::Working;
+	Definition->InitialTrustLevel = ENPCTrustLevel::Friendly;
+
+	UNPCInfoComponent* Component = NewObject<UNPCInfoComponent>();
+	TestTrue(TEXT("A valid definition initializes the component"), Component->InitializeFromDefinition(Definition));
+	TestEqual(TEXT("The component retains its definition"), Component->GetNPCDefinition(), Definition);
+
+	Component->NPCInfo.BodyState = ENPCBodyState::Injured;
+	Component->NPCInfo.CurrentState = ENPCCurrentState::Resting;
+	Component->NPCInfo.TrustLevel = ENPCTrustLevel::Trusted;
+	Definition->DisplayName = FText::FromString(TEXT("Authored Name"));
+	Definition->Description = FText::FromString(TEXT("Authored Description"));
+	Definition->InitialBodyState = ENPCBodyState::Healthy;
+	Definition->InitialCurrentState = ENPCCurrentState::Idle;
+	Definition->InitialTrustLevel = ENPCTrustLevel::Stranger;
+
+	const FNPCInfo RuntimeInfo = Component->GetNPCInfo();
+	TestEqual(TEXT("Fixed ID comes from the definition"), RuntimeInfo.NPCID, Definition->NPCID);
+	TestEqual(TEXT("Fixed name comes from the definition"), RuntimeInfo.DisplayName.ToString(), Definition->DisplayName.ToString());
+	TestEqual(TEXT("Fixed description comes from the definition"), RuntimeInfo.Description.ToString(), Definition->Description.ToString());
+	TestEqual(TEXT("Runtime body state is not reset by definition edits"), RuntimeInfo.BodyState, ENPCBodyState::Injured);
+	TestEqual(TEXT("Runtime current state is not reset by definition edits"), RuntimeInfo.CurrentState, ENPCCurrentState::Resting);
+	TestEqual(TEXT("Runtime trust is not reset by definition edits"), RuntimeInfo.TrustLevel, ENPCTrustLevel::Trusted);
+
+	TestFalse(TEXT("A null definition is rejected"), Component->InitializeFromDefinition(nullptr));
+	TestEqual(TEXT("A rejected definition does not replace the binding"), Component->GetNPCDefinition(), Definition);
+
+	UNPCInfoComponent* LegacyComponent = NewObject<UNPCInfoComponent>();
+	LegacyComponent->NPCInfo.NPCID = TEXT("NPC.Legacy");
+	LegacyComponent->NPCInfo.DisplayName = FText::FromString(TEXT("Legacy Name"));
+	TestEqual(TEXT("An unbound component preserves legacy authored info"), LegacyComponent->GetNPCInfo().NPCID, FName(TEXT("NPC.Legacy")));
+	TestEqual(TEXT("An unbound component preserves legacy authored display name"), LegacyComponent->GetNPCInfo().DisplayName.ToString(), FString(TEXT("Legacy Name")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FNPCInfoRuntimeStateNotificationTest,
+	"Dispatch.NPC.Info.RuntimeStateNotification",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FNPCInfoRuntimeStateNotificationTest::RunTest(const FString& Parameters)
+{
+	UNPCInfoComponent* Component = NewObject<UNPCInfoComponent>();
+	int32 NotificationCount = 0;
+	FNPCInfo LastPrevious;
+	FNPCInfo LastCurrent;
+	const FDelegateHandle Handle = Component->OnNPCInfoChangedNative.AddLambda(
+		[&NotificationCount, &LastPrevious, &LastCurrent](const FNPCInfo& Previous, const FNPCInfo& Current)
+		{
+			++NotificationCount;
+			LastPrevious = Previous;
+			LastCurrent = Current;
+		});
+
+	TestTrue(TEXT("Body state changes once"), Component->SetBodyState(ENPCBodyState::Injured));
+	TestFalse(TEXT("Repeating the body state is idempotent"), Component->SetBodyState(ENPCBodyState::Injured));
+	TestTrue(TEXT("Current state changes once"), Component->SetCurrentState(ENPCCurrentState::Resting));
+	TestFalse(TEXT("Repeating the current state is idempotent"), Component->SetCurrentState(ENPCCurrentState::Resting));
+	TestTrue(TEXT("Trust changes once"), Component->SetTrustLevel(ENPCTrustLevel::Friendly));
+	TestFalse(TEXT("Repeating trust is idempotent"), Component->SetTrustLevel(ENPCTrustLevel::Friendly));
+
+	Component->OnNPCInfoChangedNative.Remove(Handle);
+	TestEqual(TEXT("Only real mutations notify"), NotificationCount, 3);
+	TestEqual(TEXT("The last notification includes previous trust"), LastPrevious.TrustLevel, ENPCTrustLevel::Stranger);
+	TestEqual(TEXT("The last notification includes current trust"), LastCurrent.TrustLevel, ENPCTrustLevel::Friendly);
+	TestEqual(TEXT("Earlier runtime state remains in the notification"), LastCurrent.BodyState, ENPCBodyState::Injured);
+	TestEqual(TEXT("Current runtime state remains in the notification"), LastCurrent.CurrentState, ENPCCurrentState::Resting);
 
 	return true;
 }

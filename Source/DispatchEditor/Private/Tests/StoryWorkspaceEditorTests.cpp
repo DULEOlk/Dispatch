@@ -18,9 +18,11 @@
 #include "Quest/LetterDefinition.h"
 #include "StateTree.h"
 #include "Story/Content/StoryContentCatalog.h"
+#include "Story/Flow/DayFlowManager.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Narrative/StoryEpisodeDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
+#include "Story/StoryDirector.h"
 #include "StoryWorkspace/SStoryContentLibrary.h"
 #include "StoryWorkspace/SStoryValidationPreview.h"
 #include "StoryWorkspace/SStoryWorkspaceSummary.h"
@@ -558,6 +560,48 @@ bool FStoryWorkspaceSummaryTest::RunTest(const FString& Parameters)
 		AssignedFlow->CanOpenFlowForTesting());
 	TestEqual(TEXT("Flow summary never mutates the RootStateTree"),
 		Campaign->RootStateTree.Get(), StateTree.Get());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryFormalCampaignAssetContractTest,
+	"Dispatch.Editor.StoryWorkspace.Editor.FormalCampaignAssetContract",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryFormalCampaignAssetContractTest::RunTest(const FString& Parameters)
+{
+	UStoryCampaignDefinition* Campaign = LoadObject<UStoryCampaignDefinition>(
+		nullptr,
+		TEXT("/Game/BluePrints/Story/Definition/Narrative/DA_StoryCampaign_Demo.DA_StoryCampaign_Demo"));
+	UClass* DirectorClass = LoadClass<AStoryDirector>(
+		nullptr, TEXT("/Game/BluePrints/Story/BP_StoryDirector.BP_StoryDirector_C"));
+	UClass* DayFlowClass = LoadClass<ADayFlowManager>(
+		nullptr, TEXT("/Game/BluePrints/Story/DayManager/BP_DayFlowManager.BP_DayFlowManager_C"));
+	if (!TestNotNull(TEXT("Formal demo Campaign loads"), Campaign)
+		|| !TestNotNull(TEXT("Formal StoryDirector Blueprint loads"), DirectorClass)
+		|| !TestNotNull(TEXT("Formal DayFlow Blueprint loads"), DayFlowClass))
+	{
+		return false;
+	}
+
+	const AStoryDirector* DirectorDefaults = DirectorClass->GetDefaultObject<AStoryDirector>();
+	const ADayFlowManager* DayFlowDefaults = DayFlowClass->GetDefaultObject<ADayFlowManager>();
+	TArray<FText> CampaignErrors;
+	const bool bCampaignValid = Campaign->ValidateDefinition(CampaignErrors);
+	TestNotNull(TEXT("Formal Campaign references its content catalog"), Campaign->ContentCatalog.Get());
+	TestNotNull(TEXT("Formal Campaign references its root StateTree"), Campaign->RootStateTree.LoadSynchronous());
+	TestEqual(TEXT("Formal StoryDirector activation matches Campaign validity"),
+		DirectorDefaults && DirectorDefaults->Campaign == Campaign, bCampaignValid);
+	for (const FText& Error : CampaignErrors)
+	{
+		AddInfo(FString::Printf(TEXT("Formal Campaign validation: %s"), *Error.ToString()));
+	}
+	AddInfo(FString::Printf(TEXT("Formal Campaign Valid=%d MaxDays=%d CatalogDays=%d; DayFlow fallback MaxDays=%d DayDefinitions=%d"),
+		bCampaignValid,
+		Campaign->MaxDays,
+		Campaign->ContentCatalog ? Campaign->ContentCatalog->Days.Num() : -1,
+		DayFlowDefaults ? DayFlowDefaults->MaxDays : -1,
+		DayFlowDefaults ? DayFlowDefaults->DayDefinitions.Num() : -1));
 	return true;
 }
 

@@ -43,6 +43,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "WritingDesk")
 	bool SubmitDailyWriting(FSubmittedDailyRecord& OutRecord);
 
+	UFUNCTION(BlueprintPure, Category = "WritingDesk")
+	bool CanStartWritingSession() const;
+
 	UFUNCTION(BlueprintCallable, Category = "WritingDesk",
 		meta = (DeprecatedFunction, DeprecationMessage = "Use SubmitDailyWriting. This function now forwards to the daily writing system."))
 	void SubmitWritingCompleteSignal();

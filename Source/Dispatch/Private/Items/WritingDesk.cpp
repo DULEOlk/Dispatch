@@ -43,12 +43,19 @@ FText AWritingDesk::GetInteractText_Implementation() const
 void AWritingDesk::Interact(AActor* Interactor)
 {
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(Interactor);
-	if (!PlayerCharacter || !IsInteractorInRange(PlayerCharacter))
+	if (!PlayerCharacter || !IsInteractorInRange(PlayerCharacter) || !CanStartWritingSession())
 	{
 		return;
 	}
 
 	PlayerCharacter->EnterWritingMode(this);
+}
+
+bool AWritingDesk::CanStartWritingSession() const
+{
+	const AStoryDirector* Director = Cast<AStoryDirector>(
+		UGameplayStatics::GetActorOfClass(GetWorld(), AStoryDirector::StaticClass()));
+	return !Director || Director->CanStartDailyWritingSession();
 }
 
 bool AWritingDesk::SubmitDailyWriting(FSubmittedDailyRecord& OutRecord)

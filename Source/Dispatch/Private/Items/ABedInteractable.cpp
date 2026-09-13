@@ -58,6 +58,11 @@ void ABedInteractable::Interact(AActor* Interactor)
 		FGameplayTag::RequestGameplayTag(TEXT("Story.Trigger.SleepRequested"), false);
 	Signal.SourceID = TEXT("Bed");
 	Director->SubmitStorySignal(Signal);
+	if (!Director->TrySleepAndAdvanceStoryDay())
+	{
+		UE_LOG(LogBedInteractable, Warning,
+			TEXT("Sleep request did not advance the day; finish required work and submit today's writing first."));
+	}
 }
 
 void ABedInteractable::OnInteractionBoxBeginOverlap(

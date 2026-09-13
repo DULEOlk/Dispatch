@@ -95,7 +95,8 @@ void FNarrativeDataContract::ValidateReferences(const UStoryCampaignDefinition& 
 		case EStoryFactType::NPCState:
 		case EStoryFactType::NPCTrust: ExpectedClass = UNPCDefinition::StaticClass(); break;
 		case EStoryFactType::WritingOption:
-		case EStoryFactType::WritingCredibility: ExpectedClass = UDayDefinition::StaticClass(); break;
+		case EStoryFactType::WritingCredibility:
+		case EStoryFactType::WritingStance: ExpectedClass = UDayDefinition::StaticClass(); break;
 		case EStoryFactType::NodeCompleted:
 		case EStoryFactType::EpisodeExit: ExpectedClass = UStoryEpisodeDefinition::StaticClass(); break;
 		default: break;

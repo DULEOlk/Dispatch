@@ -7,6 +7,7 @@
 #include "Quest/LetterDefinition.h"
 #include "Widget/LetterWidgetBase.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryActionExecutorBindingTest, "Dispatch.Narrative.ActionExecutor.Binding",
@@ -14,7 +15,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryActionExecutorBindingTest, "Dispatch.Narr
 bool FStoryActionExecutorBindingTest::RunTest(const FString& Parameters)
 {
 	UStoryActionExecutorComponent* Executor = NewObject<UStoryActionExecutorComponent>();
-	UNarrativeRuntimeSubsystem* Runtime = NewObject<UNarrativeRuntimeSubsystem>();
+	UGameInstance* GameInstance = NewObject<UGameInstance>();
+	UNarrativeRuntimeSubsystem* Runtime = NewObject<UNarrativeRuntimeSubsystem>(GameInstance);
 	TestFalse(TEXT("Missing runtime cannot be bound"), Executor->StartExecutor(nullptr));
 	TestTrue(TEXT("Runtime binds before campaign startup"), Executor->StartExecutor(Runtime));
 	TestTrue(TEXT("Native action consumer is installed"), Runtime->OnNarrativeActionRequestedNative().IsBound());

@@ -4,6 +4,8 @@
 #include "GameplayTagContainer.h"
 #include "DailyWritingTypes.generated.h"
 
+class UDayDefinition;
+
 UENUM(BlueprintType)
 enum class EWritingCredibilityGrade : uint8
 {
@@ -117,6 +119,7 @@ struct DISPATCH_API FSubmittedDailyRecord
 {
 	GENERATED_BODY()
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Writing") TSoftObjectPtr<UDayDefinition> SourceDay;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Writing") int32 Day = INDEX_NONE;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Writing") TMap<FName, FName> SelectedOptionIDs;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Writing") EWritingCredibilityGrade CredibilityGrade = EWritingCredibilityGrade::Unformed;
