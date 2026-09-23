@@ -42,5 +42,6 @@ public:
 	virtual FText GetStoryContentDisplayName() const override;
 	virtual EStoryContentType GetStoryContentType() const override;
 	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const override;
+	virtual void GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const override;
 	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 };

@@ -183,6 +183,7 @@ private:
 	UStoryWorldStateSubsystem* ResolveWorldState() const;
 	UCommissionSubsystem* ResolveCommissionSubsystem() const;
 	const FDialogueNodeRow* FindNodeRow(FName NodeID) const;
+	EDialogueEffectApplyResult ApplyDialogueEffects(const TArray<FDialogueEffect>& Effects);
 	EDialogueEffectApplyResult ApplyCurrentNodeEffects();
 	int32 ResolveCurrentStoryDay() const;
 	TArray<FNPCInteractionOption> EvaluateInteractionOptions(ANPCCharacter* NPC, FName InteractionSetID) const;

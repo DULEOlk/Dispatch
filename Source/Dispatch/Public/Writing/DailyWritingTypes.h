@@ -5,6 +5,7 @@
 #include "DailyWritingTypes.generated.h"
 
 class UDayDefinition;
+class UClueDefinition;
 
 UENUM(BlueprintType)
 enum class EWritingCredibilityGrade : uint8
@@ -57,7 +58,10 @@ struct DISPATCH_API FDailyWritingCondition
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Writing|Condition") TArray<FName> RequiredClueIDs;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Writing|Condition") TArray<TSoftObjectPtr<UClueDefinition>> RequiredClues;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Writing|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Use RequiredClues. Kept as a serialized fallback until migration is complete."))
+	TArray<FName> RequiredClueIDs;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Writing|Condition") TArray<FWritingLeadRequirement> RequiredLeads;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Writing|Condition") TArray<FWritingCommissionOutcomeRequirement> RequiredCommissionOutcomes;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Writing|Condition") FGameplayTagContainer RequiredStoryTags;
@@ -65,10 +69,12 @@ struct DISPATCH_API FDailyWritingCondition
 
 	bool HasRequirements() const
 	{
-		return !RequiredClueIDs.IsEmpty() || !RequiredLeads.IsEmpty()
+		return !RequiredClues.IsEmpty() || !RequiredClueIDs.IsEmpty() || !RequiredLeads.IsEmpty()
 			|| !RequiredCommissionOutcomes.IsEmpty() || !RequiredStoryTags.IsEmpty()
 			|| !RequiredNamedResults.IsEmpty();
 	}
+
+	void GetResolvedRequiredClueIDs(TArray<FName>& OutClueIDs) const;
 };
 
 USTRUCT(BlueprintType)

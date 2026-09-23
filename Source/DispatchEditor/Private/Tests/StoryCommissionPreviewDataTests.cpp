@@ -40,7 +40,7 @@ bool FStoryCommissionPreviewDataIsolationTest::RunTest(const FString& Parameters
 		TestEqual(FString::Printf(TEXT("Definition %d has stable preview ID"), Index),
 			Definition->CommissionID, ExpectedIDs[Index]);
 		TestEqual(FString::Printf(TEXT("Definition %d has recognizable title"), Index),
-			Definition->Display.QuestTitle.ToString(), ExpectedTitles[Index]);
+			Definition->GetResolvedPresentation().Title.ToString(), ExpectedTitles[Index]);
 		TestTrue(FString::Printf(TEXT("Definition %d is owned by the preview session"), Index),
 			Definition->GetOuter() == SessionOwner);
 		TestTrue(FString::Printf(TEXT("Definition %d is transient"), Index),

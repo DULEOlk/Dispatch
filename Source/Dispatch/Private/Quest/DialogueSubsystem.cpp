@@ -456,11 +456,15 @@ bool UDialogueSubsystem::SelectDialogueChoice(const FName ChoiceID)
 	}
 
 	const FName ChoiceNodeID = CurrentNodeID;
-	CurrentNodeID = SelectedChoice->NextNodeID;
 	const TObjectPtr<UDialogueDefinition> ChoiceDefinition = ActiveDialogueDefinition;
 	const FGuid ChoiceSession = NarrativeSessionID;
 	bDeferringNarrativeEvents = true;
-	const EDialogueEffectApplyResult EffectResult = ApplyCurrentNodeEffects();
+	EDialogueEffectApplyResult EffectResult = ApplyDialogueEffects(SelectedChoice->Effects);
+	if (EffectResult == EDialogueEffectApplyResult::Succeeded)
+	{
+		CurrentNodeID = SelectedChoice->NextNodeID;
+		EffectResult = ApplyCurrentNodeEffects();
+	}
 	bDeferringNarrativeEvents = false;
 	TArray<FNarrativeTriggerEvent> Deferred = MoveTemp(DeferredNarrativeEvents);
 	DeferredNarrativeEvents.Reset();
@@ -1007,7 +1011,12 @@ EDialogueEffectApplyResult UDialogueSubsystem::ApplyCurrentNodeEffects()
 		return EDialogueEffectApplyResult::Failed;
 	}
 
-	for (const FDialogueEffect& Effect : Node->Effects)
+	return ApplyDialogueEffects(Node->Effects);
+}
+
+EDialogueEffectApplyResult UDialogueSubsystem::ApplyDialogueEffects(const TArray<FDialogueEffect>& Effects)
+{
+	for (const FDialogueEffect& Effect : Effects)
 	{
 		switch (Effect.Type)
 		{

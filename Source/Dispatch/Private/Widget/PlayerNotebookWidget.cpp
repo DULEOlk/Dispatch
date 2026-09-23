@@ -299,7 +299,9 @@ bool UPlayerNotebookWidget::CompareSelectedClues()
 		ScheduleClueInferenceResult();
 		return true;
 	}
-	for (UCommissionDefinition* Commission : DisplayedClueDayDefinition->NotebookCommissions)
+	TArray<UCommissionDefinition*> NotebookCommissions;
+	DisplayedClueDayDefinition->GetResolvedNotebookCommissions(NotebookCommissions);
+	for (UCommissionDefinition* Commission : NotebookCommissions)
 	{
 		if (!IsValid(Commission))
 		{

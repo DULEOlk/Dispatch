@@ -67,7 +67,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") FText NotebookLocation;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") TObjectPtr<UTexture2D> NotebookImage = nullptr;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook", meta = (MultiLine = "true")) FText NotebookMarginNote;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") TArray<TObjectPtr<UCommissionDefinition>> NotebookCommissions;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Notebook") TArray<TSoftObjectPtr<UCommissionDefinition>> NotebookCommissionReferences;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Use NotebookCommissionReferences. Kept as a serialized fallback until migration is complete."))
+	TArray<TObjectPtr<UCommissionDefinition>> NotebookCommissions;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing") FDailyWritingTemplate DailyWriting;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Day|Writing|Migration",
 		meta = (DeprecatedProperty, DeprecationMessage = "Temporary migration escape hatch. Configure exactly three writing sections, then disable this."))
@@ -77,7 +80,9 @@ public:
 	virtual FText GetStoryContentDisplayName() const override;
 	virtual EStoryContentType GetStoryContentType() const override;
 	virtual TSoftObjectPtr<UTexture2D> GetStoryContentIcon() const override;
+	void GetResolvedNotebookCommissions(TArray<UCommissionDefinition*>& OutCommissions) const;
 	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const override;
+	virtual void GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const override;
 	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;

@@ -9,6 +9,8 @@ struct FStoryWorkspaceDeferredCommandExitRequests
 {
 	bool bDemoCommand = false;
 	bool bPreviewMapCommand = false;
+	bool bFoundationSampleDryRunCommand = false;
+	bool bFoundationSampleApplyCommand = false;
 };
 
 class FDispatchEditorModule : public IModuleInterface
@@ -32,7 +34,12 @@ private:
 	TSharedPtr<IAssetTypeActions> StoryCampaignAssetActions;
 	IConsoleCommand* StoryWorkspaceDemoCommand = nullptr;
 	IConsoleCommand* StoryWorkspacePreviewMapCommand = nullptr;
+	IConsoleCommand* StoryMigrationReportCommand = nullptr;
+	IConsoleCommand* StoryFoundationSampleDryRunCommand = nullptr;
+	IConsoleCommand* StoryFoundationSampleApplyCommand = nullptr;
 	FDelegateHandle DeferredCommandNormalizationHandle;
 	bool bRequestExitAfterStoryWorkspaceDemoCommand = false;
 	bool bRequestExitAfterStoryWorkspacePreviewMapCommand = false;
+	bool bRequestExitAfterFoundationSampleDryRunCommand = false;
+	bool bRequestExitAfterFoundationSampleApplyCommand = false;
 };

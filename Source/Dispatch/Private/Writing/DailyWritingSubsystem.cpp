@@ -2,6 +2,7 @@
 
 #include "Commission/CommissionSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Quest/ClueDefinition.h"
 #include "Quest/ClueSubsystem.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
@@ -21,6 +22,24 @@ FName ContributionKey(const EWritingStance Stance)
 	default: return NAME_None;
 	}
 }
+
+}
+
+void FDailyWritingCondition::GetResolvedRequiredClueIDs(TArray<FName>& OutClueIDs) const
+{
+	OutClueIDs.Reset();
+	if (!RequiredClues.IsEmpty())
+	{
+		for (const TSoftObjectPtr<UClueDefinition>& ClueReference : RequiredClues)
+		{
+			if (const UClueDefinition* Clue = ClueReference.LoadSynchronous())
+			{
+				OutClueIDs.Add(Clue->ClueID);
+			}
+		}
+		return;
+	}
+	OutClueIDs = RequiredClueIDs;
 }
 
 bool UDailyWritingSubsystem::ValidateTemplate(const FDailyWritingTemplate& Template, FString& OutError)
@@ -57,7 +76,15 @@ bool UDailyWritingSubsystem::ValidateTemplate(const FDailyWritingTemplate& Templ
 				return false;
 			}
 			OptionIDs.Add(Option.OptionID);
-			for (const FName ClueID : Option.Conditions.RequiredClueIDs)
+			TArray<FName> RequiredClueIDs;
+			Option.Conditions.GetResolvedRequiredClueIDs(RequiredClueIDs);
+			if (Option.Conditions.RequiredClues.ContainsByPredicate(
+				[](const TSoftObjectPtr<UClueDefinition>& Clue) { return Clue.IsNull(); }))
+			{
+				OutError = FString::Printf(TEXT("Option '%s' has an empty required Clue reference."), *Option.OptionID.ToString());
+				return false;
+			}
+			for (const FName ClueID : RequiredClueIDs)
 			{
 				if (ClueID.IsNone())
 				{
@@ -296,7 +323,9 @@ bool UDailyWritingSubsystem::IsOptionVisible(const FDailyWritingOption& Option) 
 		return true;
 	}
 	const UClueSubsystem* Clues = ResolveClues();
-	for (const FName ClueID : Option.Conditions.RequiredClueIDs)
+	TArray<FName> RequiredClueIDs;
+	Option.Conditions.GetResolvedRequiredClueIDs(RequiredClueIDs);
+	for (const FName ClueID : RequiredClueIDs)
 	{
 		if (!Clues || !Clues->HasClue(ClueID)) return false;
 	}

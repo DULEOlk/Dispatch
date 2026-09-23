@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "Commission/CommissionTypes.h"
 #include "StoryCommissionPreviewSession.generated.h"
 
 class UCommissionDefinition;
@@ -17,6 +18,9 @@ struct DISPATCHEDITOR_API FStoryCommissionPreviewAssetEntry
 	TSoftObjectPtr<UCommissionDefinition> Commission;
 	UPROPERTY(EditAnywhere, meta=(DisplayName="执行 NPC DA"))
 	TSoftObjectPtr<UNPCDefinition> NPC;
+	/** Editor-only preview preparations. Never derived from hidden Commission branches. */
+	UPROPERTY(EditAnywhere, meta=(DisplayName="预览交付物"))
+	TArray<FCommissionPreparationViewData> PreviewPreparations;
 };
 
 USTRUCT()
@@ -25,6 +29,7 @@ struct FStoryCommissionPreviewSnapshot
 	GENERATED_BODY()
 	UPROPERTY(Transient) TObjectPtr<UCommissionDefinition> Commission;
 	UPROPERTY(Transient) TObjectPtr<UNPCDefinition> NPC;
+	UPROPERTY(Transient) TArray<FCommissionPreparationViewData> PreviewPreparations;
 };
 
 /** One run's transient copies. Rebuilding reads the latest loaded authoring assets. */
@@ -37,6 +42,8 @@ public:
 	bool Initialize(bool bUseAssets, const TArray<FStoryCommissionPreviewAssetEntry>& Entries, FText& Error);
 	TArray<UCommissionDefinition*> GetCommissions() const;
 	bool Present(UCommissionDefinition* Selected, UCommissionDispatchUIBase* Widget) const;
+	/** Finds the exact snapshot and initializes the Widget's UI-only preview draft. */
+	bool InitializeDraft(UCommissionDefinition* Selected, UCommissionDispatchUIBase* Widget) const;
 	void Reset();
 private:
 	UPROPERTY(Transient) TArray<FStoryCommissionPreviewSnapshot> Snapshots;

@@ -63,6 +63,23 @@ bool FStoryContentDefinitionContractTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Day display"), DayContent->GetStoryContentDisplayName().ToString(), FString(TEXT("Second day")));
 		TestEqual(TEXT("Day type"), DayContent->GetStoryContentType(), EStoryContentType::Day);
 	}
+	UCommissionDefinition* LegacyDayCommission = NewObject<UCommissionDefinition>();
+	LegacyDayCommission->CommissionID = TEXT("Commission.LegacyDay");
+	UCommissionDefinition* FormalDayCommission = NewObject<UCommissionDefinition>();
+	FormalDayCommission->CommissionID = TEXT("Commission.FormalDay");
+	Day->NotebookCommissions.Add(LegacyDayCommission);
+	Day->NotebookCommissionReferences.Add(FormalDayCommission);
+	TArray<UCommissionDefinition*> ResolvedDayCommissions;
+	Day->GetResolvedNotebookCommissions(ResolvedDayCommissions);
+	TestEqual(TEXT("Formal Day commission soft references override legacy hard references"),
+		ResolvedDayCommissions, TArray<UCommissionDefinition*>({FormalDayCommission}));
+	TArray<TSoftObjectPtr<UObject>> DayReferences;
+	Day->GetDirectStoryContentReferences(DayReferences);
+	TestTrue(TEXT("Day exposes formal commission soft references to Catalog discovery"),
+		DayReferences.ContainsByPredicate([FormalDayCommission](const TSoftObjectPtr<UObject>& Reference)
+		{
+			return Reference.Get() == FormalDayCommission;
+		}));
 
 	UDayDefinition* StrictEmptyWritingDay = NewObject<UDayDefinition>();
 	StrictEmptyWritingDay->bAllowLegacyDayWithoutWriting = false;

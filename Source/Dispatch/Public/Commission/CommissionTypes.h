@@ -12,6 +12,7 @@ class UTexture2D;
 class UCommissionDefinition;
 class UDialogueDefinition;
 class ULetterDefinition;
+class UClueDefinition;
 
 UENUM(BlueprintType)
 enum class ENPCCommissionState : uint8
@@ -196,10 +197,21 @@ struct DISPATCH_API FCommissionOutcome
 	FText ResultSummary;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation")
+	TSoftObjectPtr<UDialogueDefinition> ReturnDialogueReference;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Use ReturnDialogueReference. Kept as a serialized fallback until migration is complete."))
 	TObjectPtr<UDialogueDefinition> ReturnDialogue = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation")
+	TSoftObjectPtr<ULetterDefinition> ResultLetterReference;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Use ResultLetterReference. Kept as a serialized fallback until migration is complete."))
 	TObjectPtr<ULetterDefinition> ResultLetter = nullptr;
+
+	UDialogueDefinition* LoadResolvedReturnDialogue() const;
+	ULetterDefinition* LoadResolvedResultLetter() const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Presentation",
 		meta = (DeprecatedProperty, DeprecationMessage = "Legacy dialogue DataTable ID. Use ReturnDialogue."))
@@ -219,7 +231,13 @@ struct DISPATCH_API FCommissionOutcome
 	TArray<FCommissionItemAmount> ConsumedItems;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Clue")
+	TArray<TSoftObjectPtr<UClueDefinition>> GrantedClues;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Use GrantedClues. Kept as a serialized fallback until migration is complete."))
 	TArray<FName> GrantedClueIDs;
+
+	void GetResolvedGrantedClueIDs(TArray<FName>& OutClueIDs) const;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Outcome|Story")
 	TArray<FCommissionNamedResult> NamedResults;

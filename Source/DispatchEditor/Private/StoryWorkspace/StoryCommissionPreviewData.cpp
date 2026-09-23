@@ -60,11 +60,10 @@ TArray<UCommissionDefinition*> FStoryCommissionPreviewData::CreateTransientDefin
 			ObjectName,
 			RF_Transient);
 		Definition->CommissionID = FName(Seed.CommissionID);
-		Definition->Display.QuestID = Definition->CommissionID;
-		Definition->Display.QuestTitle = FText::FromString(Seed.Title);
-		Definition->Display.QuestSummary = FText::FromString(Seed.Summary);
-		Definition->Display.QuestDescription = FText::FromString(Seed.Description);
-		Definition->Display.QuestMeta = FText::FromString(TEXT("隔离预览测试数据"));
+		Definition->Presentation.Title = FText::FromString(Seed.Title);
+		Definition->Presentation.Summary = FText::FromString(Seed.Summary);
+		Definition->Presentation.Description = FText::FromString(Seed.Description);
+		Definition->Presentation.Meta = FText::FromString(TEXT("隔离预览测试数据"));
 		Definition->MaxPreparationSlots = 3;
 		Definition->AllowedPreparationTypes = {
 			ECommissionPreparationType::Item,
@@ -74,4 +73,3 @@ TArray<UCommissionDefinition*> FStoryCommissionPreviewData::CreateTransientDefin
 	}
 	return Definitions;
 }
-

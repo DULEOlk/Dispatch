@@ -57,6 +57,16 @@ void UInferenceDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr
 	}
 }
 
+void UInferenceDefinition::GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (int32 Index = 0; Index < RequiredClues.Num(); ++Index)
+	{
+		OutReferences.Add({FString::Printf(TEXT("RequiredClues[%d]"), Index),
+			TSoftObjectPtr<UObject>(RequiredClues[Index].ToSoftObjectPath())});
+	}
+}
+
 bool UInferenceDefinition::ValidateStoryContent(TArray<FText>& OutErrors) const
 {
 	OutErrors.Reset();

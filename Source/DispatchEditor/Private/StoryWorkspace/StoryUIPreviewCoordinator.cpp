@@ -14,7 +14,6 @@
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
 #include "Story/Rules/StoryRuleTypes.h"
-#include "StoryWorkspace/StoryCommissionPreviewData.h"
 #include "UObject/Package.h"
 #include "Widget/PlayerNotebookWidget.h"
 #include "Widget/CommissionCardWidgetBase.h"
@@ -522,7 +521,7 @@ void FStoryUIPreviewCoordinator::HandleCommissionSelected(
 		return;
 	}
 
-	if (!ActiveCommissionSession.IsValid() || !ActiveCommissionSession->Present(Definition, DispatchWidget))
+	if (!ActiveCommissionSession.IsValid() || !ActiveCommissionSession->InitializeDraft(Definition, DispatchWidget))
 	{
 		FailActivePreview(FText::FromString(TEXT("无法找到所选委托对应的预览 NPC 数据。")));
 		return;
@@ -531,12 +530,57 @@ void FStoryUIPreviewCoordinator::HandleCommissionSelected(
 	Selection->RemoveFromParent();
 	DispatchWidget->SetIsFocusable(true);
 	DispatchWidget->AddToViewport();
+	DispatchWidget->OnCommissionDispatchReturnRequestedNative.AddRaw(
+		this, &FStoryUIPreviewCoordinator::HandleCommissionDraftReturned);
+	DispatchWidget->OnCommissionDispatchPreviewConfirmedNative.AddRaw(
+		this, &FStoryUIPreviewCoordinator::HandleCommissionPreviewConfirmed);
 	ActiveCommissionDispatch.Reset(DispatchWidget);
 
 	FInputModeUIOnly InputMode;
 	InputMode.SetWidgetToFocus(DispatchWidget->TakeWidget());
 	PlayerController->SetInputMode(InputMode);
 	PlayerController->bShowMouseCursor = true;
+}
+
+void FStoryUIPreviewCoordinator::HandleCommissionDraftReturned()
+{
+	UCommissionDispatchUIBase* DispatchWidget = Cast<UCommissionDispatchUIBase>(ActiveCommissionDispatch.Get());
+	UCommissionSelectionUIBase* Selection = ActiveCommissionSelection.Get();
+	if (DispatchWidget == nullptr || Selection == nullptr || !PendingCommissionRequest.IsSet())
+	{
+		return;
+	}
+
+	DispatchWidget->OnCommissionDispatchReturnRequestedNative.RemoveAll(this);
+	DispatchWidget->OnCommissionDispatchPreviewConfirmedNative.RemoveAll(this);
+	DispatchWidget->RemoveFromParent();
+	ActiveCommissionDispatch.Reset();
+
+	Selection->SelectedCommission = nullptr;
+	Selection->SelectedCommissionIndex = INDEX_NONE;
+	Selection->OnCommissionSelectedNative.AddRaw(
+		this, &FStoryUIPreviewCoordinator::HandleCommissionSelected);
+	Selection->SetIsFocusable(true);
+	Selection->AddToViewport();
+
+	APlayerController* PlayerController = Selection->GetOwningPlayer();
+	if (PlayerController != nullptr)
+	{
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(Selection->TakeWidget());
+		PlayerController->SetInputMode(InputMode);
+		PlayerController->bShowMouseCursor = true;
+	}
+}
+
+void FStoryUIPreviewCoordinator::HandleCommissionPreviewConfirmed(
+	const FCommissionDispatchPreviewResult& Result)
+{
+	if (LastCommissionPreviewResult.IsSet())
+	{
+		return;
+	}
+	LastCommissionPreviewResult = Result;
 }
 
 void FStoryUIPreviewCoordinator::ResetCommissionPreviewUI()
@@ -551,10 +595,16 @@ void FStoryUIPreviewCoordinator::ResetCommissionPreviewUI()
 	}
 	if (UUserWidget* DispatchWidget = ActiveCommissionDispatch.Get())
 	{
+		if (UCommissionDispatchUIBase* Dossier = Cast<UCommissionDispatchUIBase>(DispatchWidget))
+		{
+			Dossier->OnCommissionDispatchReturnRequestedNative.RemoveAll(this);
+			Dossier->OnCommissionDispatchPreviewConfirmedNative.RemoveAll(this);
+		}
 		DispatchWidget->RemoveFromParent();
 	}
 	ActiveCommissionDispatch.Reset();
 	ActiveCommissionSelection.Reset();
+	LastCommissionPreviewResult.Reset();
 	if (ActiveCommissionSession.IsValid()) ActiveCommissionSession->Reset();
 	ActiveCommissionSession.Reset();
 }

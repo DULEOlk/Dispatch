@@ -3,9 +3,12 @@
 #include "Widget/CommissionDispatchUIBase.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
+#include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
 #include "Engine/Texture2D.h"
+#include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
 #include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionDispatchPresentationTest,
@@ -78,10 +81,133 @@ bool FCommissionDispatchAuthoredBindingsTest::RunTest(const FString& Parameters)
 	const FText DesignerTitle = Title->GetText();
 	UI->TakeWidget();
 	TestTrue(TEXT("No initialization preserves designer placeholder"), Title->GetText().EqualTo(DesignerTitle));
+	for (int32 SlotIndex = 0; SlotIndex < 3; ++SlotIndex)
+	{
+		const FName ButtonName(*FString::Printf(TEXT("Button_PreparationSlot%d"), SlotIndex));
+		TestNotNull(*FString::Printf(TEXT("Preparation slot %d has an interactive overlay"), SlotIndex),
+			Cast<UButton>(UI->GetWidgetFromName(ButtonName)));
+	}
 	FCommissionDispatchPresentation Data;
 	Data.CommissionTitle = FText::FromString(TEXT("Runtime replacement"));
 	UI->ApplyPresentation(Data);
 	TestEqual(TEXT("Real asset refreshes through native parent"), Title->GetText().ToString(), FString(TEXT("Runtime replacement")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionDispatchInteractionStateTest,
+	"Dispatch.Widget.CommissionDispatch.InteractionState", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionDispatchInteractionStateTest::RunTest(const FString& Parameters)
+{
+	auto* Commission = NewObject<UCommissionDefinition>();
+	Commission->CommissionID = TEXT("Interaction.Commission");
+	Commission->MaxPreparationSlots = 3;
+	Commission->DefaultPreviewReactionText = FText::FromString(TEXT("reaction"));
+
+	auto* NPC = NewObject<UNPCDefinition>();
+	NPC->NPCID = TEXT("Interaction.NPC");
+	NPC->DisplayName = FText::FromString(TEXT("NPC"));
+
+	TArray<FCommissionPreparationViewData> Available;
+	{
+		FCommissionPreparationViewData Rope;
+		Rope.Preparation.Type = ECommissionPreparationType::Item;
+		Rope.Preparation.ContentID = TEXT("Rope");
+		Rope.DisplayName = FText::FromString(TEXT("Rope"));
+		Rope.AvailableCount = 1;
+		Available.Add(Rope);
+
+		FCommissionPreparationViewData Lantern;
+		Lantern.Preparation.Type = ECommissionPreparationType::Item;
+		Lantern.Preparation.ContentID = TEXT("Lantern");
+		Lantern.DisplayName = FText::FromString(TEXT("Lantern"));
+		Lantern.AvailableCount = 2;
+		Available.Add(Lantern);
+	}
+
+	auto* UI = NewObject<UCommissionDispatchUIBase>();
+	UI->WidgetTree = NewObject<UWidgetTree>(UI);
+	UI->WidgetTree->RootWidget = UI->WidgetTree->ConstructWidget<UCanvasPanel>();
+
+	int32 ReturnCount = 0;
+	int32 ConfirmCount = 0;
+	FCommissionDispatchPreviewResult LastConfirmed;
+	UI->OnCommissionDispatchReturnRequestedNative.AddLambda([&]() { ++ReturnCount; });
+	UI->OnCommissionDispatchPreviewConfirmedNative.AddLambda(
+		[&](const FCommissionDispatchPreviewResult& Result) { ++ConfirmCount; LastConfirmed = Result; });
+
+	TestTrue(TEXT("Null commission rejects preview draft"),
+		!UI->InitializePreviewDraft(nullptr, NPC, Available));
+	TestTrue(TEXT("Null NPC rejects preview draft"),
+		!UI->InitializePreviewDraft(Commission, nullptr, Available));
+	TestTrue(TEXT("Valid commission/NPC initializes preview draft"),
+		UI->InitializePreviewDraft(Commission, NPC, Available));
+
+	TestEqual(TEXT("Draft starts with three empty slots"),
+		UI->GetPreviewDraftSlots().Num(), 3);
+	for (int32 I = 0; I < 3; ++I)
+	{
+		TestTrue(*FString::Printf(TEXT("Slot %d starts empty"), I),
+			!UI->GetPreviewDraftSlots()[I].IsValid());
+	}
+
+	TestTrue(TEXT("Out-of-range slot index is rejected"),
+		!UI->SelectPreparationSlot(3));
+	TestTrue(TEXT("Negative slot index is rejected"),
+		!UI->SelectPreparationSlot(-1));
+	TestTrue(TEXT("Choosing before any slot is selected is rejected"),
+		!UI->ChoosePreviewPreparation(0));
+
+	TestTrue(TEXT("Valid slot index is accepted"),
+		UI->SelectPreparationSlot(0));
+	TestTrue(TEXT("Choosing a valid preparation fills the selected slot"),
+		UI->ChoosePreviewPreparation(0));
+	TestTrue(TEXT("Selected slot receives the rope"),
+		UI->GetPreviewDraftSlots()[0] == Available[0].Preparation);
+
+	TestTrue(TEXT("Second slot can be selected"),
+		UI->SelectPreparationSlot(1));
+	TestTrue(TEXT("Same preparation cannot fill a second slot"),
+		!UI->ChoosePreviewPreparation(0));
+	TestTrue(TEXT("Second slot remains empty after duplicate rejection"),
+		!UI->GetPreviewDraftSlots()[1].IsValid());
+
+	TestTrue(TEXT("First slot can be selected again for replacement"),
+		UI->SelectPreparationSlot(0));
+	TestTrue(TEXT("A different preparation replaces the selected slot"),
+		UI->ChoosePreviewPreparation(1));
+	TestTrue(TEXT("First slot now holds the lantern"),
+		UI->GetPreviewDraftSlots()[0] == Available[1].Preparation);
+
+	UI->RequestReturn();
+	TestEqual(TEXT("Return broadcasts exactly one native event"),
+		ReturnCount, 1);
+	UI->RequestReturn();
+	TestEqual(TEXT("Repeated return is ignored"),
+		ReturnCount, 1);
+
+	TestTrue(TEXT("Draft can be reinitialized after return"),
+		UI->InitializePreviewDraft(Commission, NPC, Available));
+	TestTrue(TEXT("Slot is selected for confirmation"),
+		UI->SelectPreparationSlot(0));
+	TestTrue(TEXT("Preparation is chosen for confirmation"),
+		UI->ChoosePreviewPreparation(0));
+	TestTrue(TEXT("Preview dispatch confirms once"),
+		UI->RequestPreviewDispatch());
+	TestEqual(TEXT("Exactly one preview confirmation is broadcast"),
+		ConfirmCount, 1);
+	TestEqual(TEXT("Confirmed commission ID is preserved"),
+		LastConfirmed.CommissionID, FName(TEXT("Interaction.Commission")));
+	TestEqual(TEXT("Confirmed NPC ID is preserved"),
+		LastConfirmed.NPCID, FName(TEXT("Interaction.NPC")));
+
+	TestTrue(TEXT("A second confirmation request is refused"),
+		!UI->RequestPreviewDispatch());
+	TestEqual(TEXT("A second confirmation stays idempotent"),
+		ConfirmCount, 1);
+	const int32 ReturnAfterConfirm = ReturnCount;
+	UI->RequestReturn();
+	TestEqual(TEXT("Return after confirmation is ignored"),
+		ReturnCount, ReturnAfterConfirm);
 	return true;
 }
 #endif

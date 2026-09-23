@@ -6,6 +6,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Blueprint/UserWidget.h"
 #include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionDispatchUIBase.h"
 
 class UPlayerNotebookWidget;
 class UCommissionDefinition;
@@ -55,6 +56,10 @@ public:
 	{
 		return ActiveCommissionDispatch.Get();
 	}
+	const FCommissionDispatchPreviewResult* GetLastCommissionPreviewResultForTesting() const
+	{
+		return LastCommissionPreviewResult.GetPtrOrNull();
+	}
 
 private:
 	void BindPIEDelegates();
@@ -67,6 +72,8 @@ private:
 		class APlayerController* PlayerController);
 	bool StartCommissionPreviewInPIE(class APlayerController* PlayerController);
 	void HandleCommissionSelected(UCommissionDefinition* Definition);
+	void HandleCommissionDraftReturned();
+	void HandleCommissionPreviewConfirmed(const FCommissionDispatchPreviewResult& Result);
 	void ResetCommissionPreviewUI();
 	void HandleEndPIE(bool bIsSimulating);
 	void HandlePIECanceled();
@@ -86,6 +93,7 @@ private:
 	TStrongObjectPtr<UCommissionSelectionUIBase> ActiveCommissionSelection;
 	TStrongObjectPtr<UUserWidget> ActiveCommissionDispatch;
 	TStrongObjectPtr<UStoryCommissionPreviewSession> ActiveCommissionSession;
+	TOptional<FCommissionDispatchPreviewResult> LastCommissionPreviewResult;
 	FDelegateHandle PostPIEStartedHandle;
 	FDelegateHandle EndPIEHandle;
 	FDelegateHandle CancelPIEHandle;

@@ -24,14 +24,40 @@ EStoryContentType UDialogueDefinition::GetStoryContentType() const
 void UDialogueDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
 {
 	OutReferences.Reset();
-	for (const FDialogueNodeDefinition& Node : Nodes)
+	TArray<FStoryContentReference> References;
+	GetDirectStoryContentReferenceDetails(References);
+	for (const FStoryContentReference& Reference : References)
 	{
-		for (const FDialogueEffect& Effect : Node.Effects)
+		OutReferences.AddUnique(Reference.Reference);
+	}
+}
+
+void UDialogueDefinition::GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (int32 NodeIndex = 0; NodeIndex < Nodes.Num(); ++NodeIndex)
+	{
+		const FDialogueNodeDefinition& Node = Nodes[NodeIndex];
+		const auto AddCommissionReferences = [&OutReferences, NodeIndex](
+			const TArray<FDialogueEffect>& Effects, const FString& ContainerPath)
 		{
-			if (Effect.Type == EDialogueEffectType::OpenCommission && Effect.Commission)
+			for (int32 EffectIndex = 0; EffectIndex < Effects.Num(); ++EffectIndex)
 			{
-				OutReferences.Add(TSoftObjectPtr<UObject>(Effect.Commission.Get()));
+				const FDialogueEffect& Effect = Effects[EffectIndex];
+				if (Effect.Type == EDialogueEffectType::OpenCommission && Effect.Commission)
+				{
+					OutReferences.Add({
+						FString::Printf(TEXT("Nodes[%d].%s[%d].Commission"), NodeIndex, *ContainerPath, EffectIndex),
+						TSoftObjectPtr<UObject>(Effect.Commission.Get())});
+				}
 			}
+		};
+		AddCommissionReferences(Node.Effects, TEXT("Effects"));
+		for (int32 ChoiceIndex = 0; ChoiceIndex < Node.Node.Choices.Num(); ++ChoiceIndex)
+		{
+			AddCommissionReferences(
+				Node.Node.Choices[ChoiceIndex].Effects,
+				FString::Printf(TEXT("Node.Choices[%d].Effects"), ChoiceIndex));
 		}
 	}
 }
@@ -172,6 +198,10 @@ bool UDialogueDefinition::ValidateDefinition(FString& OutError) const
 				for (const FDialogueCondition& Condition : Choice.Conditions)
 				{
 					if (!ValidateCondition(Condition, Definition.NodeID)) return false;
+				}
+				for (const FDialogueEffect& Effect : Choice.Effects)
+				{
+					if (!ValidateEffect(Effect, Definition.NodeID)) return false;
 				}
 				bHasDefaultChoice |= Choice.Conditions.IsEmpty();
 			}

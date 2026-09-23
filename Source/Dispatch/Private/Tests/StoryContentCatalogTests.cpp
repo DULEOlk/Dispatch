@@ -149,6 +149,23 @@ bool FStoryContentCatalogTest::RunTest(const FString& Parameters)
 	UnregisteredDialogueCommissionCatalog->Dialogues = {CommissionDialogue};
 	TestFalse(TEXT("Dialogue OpenCommission reference must be registered"),
 		UnregisteredDialogueCommissionCatalog->ValidateDefinition(Errors));
+	TestTrue(TEXT("Unregistered reference diagnostic identifies the owning asset"),
+		Errors.ContainsByPredicate([CommissionDialogue](const FText& Error)
+		{
+			return Error.ToString().Contains(CommissionDialogue->GetPathName());
+		}));
+	TestTrue(TEXT("Unregistered reference diagnostic identifies the exact authored field"),
+		Errors.ContainsByPredicate([](const FText& Error)
+		{
+			return Error.ToString().Contains(TEXT("Nodes[0].Effects[0].Commission"));
+		}));
+	TestTrue(TEXT("Unregistered reference diagnostic identifies the referenced asset and reason"),
+		Errors.ContainsByPredicate([ReferencedCommission](const FText& Error)
+		{
+			const FString Message = Error.ToString();
+			return Message.Contains(ReferencedCommission->GetPathName())
+				&& Message.Contains(TEXT("not registered"));
+		}));
 
 	UStoryContentCatalog* RegisteredDialogueCommissionCatalog = NewObject<UStoryContentCatalog>();
 	RegisteredDialogueCommissionCatalog->Dialogues = {CommissionDialogue};

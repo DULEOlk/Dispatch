@@ -196,16 +196,18 @@ bool UStoryContentCatalog::ValidateDefinition(TArray<FText>& OutErrors) const
 			}
 		}
 
-		TArray<TSoftObjectPtr<UObject>> DirectReferences;
-		Definition->GetDirectStoryContentReferences(DirectReferences);
-		for (const TSoftObjectPtr<UObject>& DirectReference : DirectReferences)
+		TArray<FStoryContentReference> DirectReferences;
+		Definition->GetDirectStoryContentReferenceDetails(DirectReferences);
+		for (const FStoryContentReference& DirectReference : DirectReferences)
 		{
-			if (DirectReference.IsNull() || !RegisteredPaths.Contains(DirectReference.ToSoftObjectPath()))
+			if (DirectReference.Reference.IsNull()
+				|| !RegisteredPaths.Contains(DirectReference.Reference.ToSoftObjectPath()))
 			{
 				OutErrors.Add(FText::FromString(FString::Printf(
-					TEXT("Catalog entry %s directly references unregistered content %s."),
+					TEXT("Owner=%s Field=%s Reference=%s Reason=not registered in this Catalog."),
 					*EntryDescription,
-					*DescribeContent(DirectReference))));
+					*DirectReference.FieldPath,
+					*DescribeContent(DirectReference.Reference))));
 			}
 		}
 	}

@@ -1,11 +1,74 @@
 #include "Commission/CommissionDefinition.h"
 
 #include "Commission/CommissionRuleEvaluator.h"
+#include "Quest/ClueDefinition.h"
 #include "Quest/DialogueDefinition.h"
 #include "Quest/LetterDefinition.h"
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
 #endif
+
+bool FCommissionPresentation::HasAuthoredContent() const
+{
+	return !Title.IsEmpty()
+		|| !Summary.IsEmpty()
+		|| !Description.IsEmpty()
+		|| !Meta.IsEmpty()
+		|| !Location.IsEmpty()
+		|| !ListIcon.IsNull()
+		|| !DetailImage.IsNull()
+		|| !MapImage.IsNull();
+}
+
+void FCommissionOutcome::GetResolvedGrantedClueIDs(TArray<FName>& OutClueIDs) const
+{
+	OutClueIDs.Reset();
+	if (!GrantedClues.IsEmpty())
+	{
+		for (const TSoftObjectPtr<UClueDefinition>& ClueReference : GrantedClues)
+		{
+			if (const UClueDefinition* Clue = ClueReference.LoadSynchronous())
+			{
+				OutClueIDs.Add(Clue->ClueID);
+			}
+		}
+		return;
+	}
+	OutClueIDs = GrantedClueIDs;
+}
+
+UDialogueDefinition* FCommissionOutcome::LoadResolvedReturnDialogue() const
+{
+	return !ReturnDialogueReference.IsNull()
+		? ReturnDialogueReference.LoadSynchronous()
+		: ReturnDialogue.Get();
+}
+
+ULetterDefinition* FCommissionOutcome::LoadResolvedResultLetter() const
+{
+	return !ResultLetterReference.IsNull()
+		? ResultLetterReference.LoadSynchronous()
+		: ResultLetter.Get();
+}
+
+FCommissionPresentation UCommissionDefinition::GetResolvedPresentation() const
+{
+	if (Presentation.HasAuthoredContent())
+	{
+		return Presentation;
+	}
+
+	FCommissionPresentation LegacyPresentation;
+	LegacyPresentation.Title = Display.QuestTitle;
+	LegacyPresentation.Summary = Display.QuestSummary;
+	LegacyPresentation.Description = Display.QuestDescription;
+	LegacyPresentation.Meta = Display.QuestMeta;
+	LegacyPresentation.Location = Display.QuestLocation;
+	LegacyPresentation.ListIcon = Display.QuestListIcon;
+	LegacyPresentation.DetailImage = Display.QuestDetailImage;
+	LegacyPresentation.MapImage = Display.QuestMapImage;
+	return LegacyPresentation;
+}
 
 FName UCommissionDefinition::GetStoryContentID() const
 {
@@ -14,7 +77,8 @@ FName UCommissionDefinition::GetStoryContentID() const
 
 FText UCommissionDefinition::GetStoryContentDisplayName() const
 {
-	return Display.QuestTitle.IsEmpty() ? FText::FromName(CommissionID) : Display.QuestTitle;
+	const FText Title = GetResolvedPresentation().Title;
+	return Title.IsEmpty() ? FText::FromName(CommissionID) : Title;
 }
 
 EStoryContentType UCommissionDefinition::GetStoryContentType() const
@@ -24,7 +88,7 @@ EStoryContentType UCommissionDefinition::GetStoryContentType() const
 
 TSoftObjectPtr<UTexture2D> UCommissionDefinition::GetStoryContentIcon() const
 {
-	return Display.QuestListIcon;
+	return GetResolvedPresentation().ListIcon;
 }
 
 void UCommissionDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
@@ -33,13 +97,51 @@ void UCommissionDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPt
 	for (const FCommissionBranchRule& Branch : Branches)
 	{
 		const FCommissionOutcome& Outcome = Branch.Outcome;
-		if (Outcome.ReturnDialogue)
+		if (!Outcome.ReturnDialogueReference.IsNull())
+		{
+			OutReferences.AddUnique(TSoftObjectPtr<UObject>(Outcome.ReturnDialogueReference.ToSoftObjectPath()));
+		}
+		else if (Outcome.ReturnDialogue)
 		{
 			OutReferences.Add(TSoftObjectPtr<UObject>(Outcome.ReturnDialogue.Get()));
 		}
-		if (Outcome.ResultLetter)
+		if (!Outcome.ResultLetterReference.IsNull())
+		{
+			OutReferences.AddUnique(TSoftObjectPtr<UObject>(Outcome.ResultLetterReference.ToSoftObjectPath()));
+		}
+		else if (Outcome.ResultLetter)
 		{
 			OutReferences.Add(TSoftObjectPtr<UObject>(Outcome.ResultLetter.Get()));
+		}
+		for (const TSoftObjectPtr<UClueDefinition>& Clue : Outcome.GrantedClues)
+		{
+			if (!Clue.IsNull())
+			{
+				OutReferences.AddUnique(TSoftObjectPtr<UObject>(Clue.ToSoftObjectPath()));
+			}
+		}
+	}
+}
+
+void UCommissionDefinition::GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (int32 BranchIndex = 0; BranchIndex < Branches.Num(); ++BranchIndex)
+	{
+		const FCommissionOutcome& Outcome = Branches[BranchIndex].Outcome;
+		const FString Prefix = FString::Printf(TEXT("Branches[%d].Outcome"), BranchIndex);
+		const TSoftObjectPtr<UObject> Dialogue = !Outcome.ReturnDialogueReference.IsNull()
+			? TSoftObjectPtr<UObject>(Outcome.ReturnDialogueReference.ToSoftObjectPath())
+			: TSoftObjectPtr<UObject>(Outcome.ReturnDialogue.Get());
+		if (!Dialogue.IsNull()) OutReferences.Add({Prefix + TEXT(".ReturnDialogueReference"), Dialogue});
+		const TSoftObjectPtr<UObject> Letter = !Outcome.ResultLetterReference.IsNull()
+			? TSoftObjectPtr<UObject>(Outcome.ResultLetterReference.ToSoftObjectPath())
+			: TSoftObjectPtr<UObject>(Outcome.ResultLetter.Get());
+		if (!Letter.IsNull()) OutReferences.Add({Prefix + TEXT(".ResultLetterReference"), Letter});
+		for (int32 ClueIndex = 0; ClueIndex < Outcome.GrantedClues.Num(); ++ClueIndex)
+		{
+			OutReferences.Add({FString::Printf(TEXT("%s.GrantedClues[%d]"), *Prefix, ClueIndex),
+				TSoftObjectPtr<UObject>(Outcome.GrantedClues[ClueIndex].ToSoftObjectPath())});
 		}
 	}
 }
@@ -89,23 +191,25 @@ bool UCommissionDefinition::ValidateDefinition(FString& OutError) const
 	for (const FCommissionBranchRule& Branch : Branches)
 	{
 		const FCommissionOutcome& Outcome = Branch.Outcome;
+		UDialogueDefinition* ReturnDialogue = Outcome.LoadResolvedReturnDialogue();
+		ULetterDefinition* ResultLetter = Outcome.LoadResolvedResultLetter();
 		if (!Outcome.ReturnDialogueTreeID.IsNone() || !Outcome.ResultLetterID.IsNone())
 		{
 			OutError = FString::Printf(TEXT("Outcome '%s' uses legacy presentation IDs; assign direct assets instead."),
 				*Branch.OutcomeID.ToString());
 			return false;
 		}
-		if (Outcome.ReturnDialogue)
+		if (ReturnDialogue)
 		{
 			FString DialogueError;
-			if (!Outcome.ReturnDialogue->ValidateDefinition(DialogueError))
+			if (!ReturnDialogue->ValidateDefinition(DialogueError))
 			{
 				OutError = FString::Printf(TEXT("Outcome '%s' has an invalid return dialogue: %s"),
 					*Branch.OutcomeID.ToString(), *DialogueError);
 				return false;
 			}
 		}
-		if (Outcome.ResultLetter && !Outcome.ResultLetter->IsDefinitionValid())
+		if (ResultLetter && !ResultLetter->IsDefinitionValid())
 		{
 			OutError = FString::Printf(TEXT("Outcome '%s' has an invalid result letter."), *Branch.OutcomeID.ToString());
 			return false;

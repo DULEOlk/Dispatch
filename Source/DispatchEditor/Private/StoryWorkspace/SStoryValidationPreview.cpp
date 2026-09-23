@@ -102,7 +102,7 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 	CommissionDataDetails->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([](const FPropertyAndParent& Property)
 	{
 		const FName Name = Property.Property.GetFName();
-		return Name == TEXT("bUseCommissionPreviewAssets") || Name == TEXT("CommissionPreviewAssets")
+		return Name == TEXT("CommissionPreviewAssets")
 			|| Property.Property.GetOwnerStruct() == FStoryCommissionPreviewAssetEntry::StaticStruct();
 	}));
 	CommissionDataDetails->SetObject(GetMutableDefault<UStoryWorkspaceEditorSettings>());
@@ -755,7 +755,7 @@ FStoryCommissionPreviewRequest SStoryValidationPreview::BuildCommissionRequest()
 	const UStoryWorkspaceEditorSettings* Settings =
 		GetDefault<UStoryWorkspaceEditorSettings>();
 	FStoryCommissionPreviewRequest Request;
-	Request.bUseAssets = Settings->bUseCommissionPreviewAssets;
+	Request.bUseAssets = true;
 	Request.Assets = Settings->CommissionPreviewAssets;
 	Request.SelectionWidgetClass = Settings->CommissionSelectionWidgetClass;
 	Request.CardWidgetClass = Settings->CommissionCardWidgetClass;

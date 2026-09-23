@@ -6,6 +6,12 @@
 
 class UTexture2D;
 
+struct DISPATCH_API FStoryContentReference
+{
+	FString FieldPath;
+	TSoftObjectPtr<UObject> Reference;
+};
+
 UENUM(BlueprintType)
 enum class EStoryContentType : uint8
 {
@@ -36,6 +42,16 @@ public:
 	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
 	{
 		OutReferences.Reset();
+	}
+	virtual void GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const
+	{
+		TArray<TSoftObjectPtr<UObject>> References;
+		GetDirectStoryContentReferences(References);
+		OutReferences.Reset();
+		for (int32 Index = 0; Index < References.Num(); ++Index)
+		{
+			OutReferences.Add({FString::Printf(TEXT("DirectReferences[%d]"), Index), References[Index]});
+		}
 	}
 	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const = 0;
 };

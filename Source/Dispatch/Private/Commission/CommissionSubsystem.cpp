@@ -53,7 +53,9 @@ void GatherClueReferences(const FCommissionRuleSetRow& RuleSet, TSet<FName>& Out
 	for (const FCommissionBranchRule& Branch : RuleSet.Branches)
 	{
 		OutClueIDs.Append(Branch.Conditions.RequiredClueIDs);
-		OutClueIDs.Append(Branch.Outcome.GrantedClueIDs);
+		TArray<FName> GrantedClueIDs;
+		Branch.Outcome.GetResolvedGrantedClueIDs(GrantedClueIDs);
+		OutClueIDs.Append(GrantedClueIDs);
 		const TArray<const TArray<FCommissionPreparationRef>*> PreparationArrays = {
 			&Branch.Conditions.RequiredPreparations,
 			&Branch.Conditions.AnyPreparations,
@@ -247,15 +249,16 @@ bool UCommissionSubsystem::ResolveCommissionDefinitionAsset(
 	}
 
 	FResolvedQuestContent Content;
+	const FCommissionPresentation Presentation = Commission->GetResolvedPresentation();
 	Content.QuestID = Commission->CommissionID;
-	Content.Title = Commission->Display.QuestTitle;
-	Content.QuestSummary = Commission->Display.QuestSummary;
-	Content.Description = Commission->Display.QuestDescription;
-	Content.QuestMeta = Commission->Display.QuestMeta;
-	Content.QuestLocation = Commission->Display.QuestLocation;
-	Content.QuestListIcon = Commission->Display.QuestListIcon;
-	Content.QuestDetailImage = Commission->Display.QuestDetailImage;
-	Content.QuestMapImage = Commission->Display.QuestMapImage;
+	Content.Title = Presentation.Title;
+	Content.QuestSummary = Presentation.Summary;
+	Content.Description = Presentation.Description;
+	Content.QuestMeta = Presentation.Meta;
+	Content.QuestLocation = Presentation.Location;
+	Content.QuestListIcon = Presentation.ListIcon;
+	Content.QuestDetailImage = Presentation.DetailImage;
+	Content.QuestMapImage = Presentation.MapImage;
 
 	OutDefinition.CommissionID = Commission->CommissionID;
 	OutDefinition.RuleSetID = Commission->CommissionID;
@@ -943,16 +946,17 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 			Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
 			TEXT("The outcome inventory transaction could not be applied atomically."));
 	}
-	if (Outcome.ResultLetter)
+	ULetterDefinition* ResultLetter = Outcome.LoadResolvedResultLetter();
+	if (ResultLetter)
 	{
 		const bool bConflictingGrant = Outcome.GrantedItems.ContainsByPredicate(
-			[&Outcome](const FCommissionItemAmount& Item)
+			[ResultLetter](const FCommissionItemAmount& Item)
 			{
-				return Item.ItemID == Outcome.ResultLetter->LetterID;
+				return Item.ItemID == ResultLetter->LetterID;
 			});
-		if (!Player || !Outcome.ResultLetter->IsDefinitionValid() || bConflictingGrant
-			|| (!Player->FindCollectedLetter(Outcome.ResultLetter->LetterID)
-				&& Player->GetItemCount(Outcome.ResultLetter->LetterID) > 0))
+		if (!Player || !ResultLetter->IsDefinitionValid() || bConflictingGrant
+			|| (!Player->FindCollectedLetter(ResultLetter->LetterID)
+				&& Player->GetItemCount(ResultLetter->LetterID) > 0))
 		{
 			return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 				Instance->ResolvedOutcomeID, TEXT("PreflightOutcome"),
@@ -960,7 +964,9 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 		}
 	}
 	UClueSubsystem* Clues = ResolveClueSubsystem();
-	for (const FName ClueID : Outcome.GrantedClueIDs)
+	TArray<FName> GrantedClueIDs;
+	Outcome.GetResolvedGrantedClueIDs(GrantedClueIDs);
+	for (const FName ClueID : GrantedClueIDs)
 	{
 		if (!Clues || !Clues->HasClueDefinition(ClueID))
 		{
@@ -990,14 +996,14 @@ bool UCommissionSubsystem::ResolveCommission(const FGuid InstanceID, FCommission
 			Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
 			TEXT("Inventory transaction unexpectedly failed after successful preflight."));
 	}
-	if (Outcome.ResultLetter && !Player->CollectLetter(Outcome.ResultLetter))
+	if (ResultLetter && !Player->CollectLetter(ResultLetter))
 	{
 		return SetError(Instance->CommissionID, Instance->RuleSetID, Instance->NPCID, InstanceID,
 			Instance->ResolvedOutcomeID, TEXT("ApplyOutcome"),
 			TEXT("The direct result letter failed to enter the player inventory after preflight."));
 	}
 	const int32 AcquiredDay = StoryDirector ? StoryDirector->GetCurrentStoryDay() : INDEX_NONE;
-	for (const FName ClueID : Outcome.GrantedClueIDs)
+	for (const FName ClueID : GrantedClueIDs)
 	{
 		if (!Clues->CollectClueWithContext(
 			ClueID, AcquiredDay, Outcome.OutcomeID, Instance->CommissionID))
@@ -1056,21 +1062,23 @@ bool UCommissionSubsystem::ValidateExternalReferences(
 	for (const FCommissionBranchRule& Branch : RuleSet.Branches)
 	{
 		const FCommissionOutcome& Outcome = Branch.Outcome;
+		UDialogueDefinition* ReturnDialogue = Outcome.LoadResolvedReturnDialogue();
+		ULetterDefinition* ResultLetter = Outcome.LoadResolvedResultLetter();
 		if (bDirectDefinition && (!Outcome.ReturnDialogueTreeID.IsNone() || !Outcome.ResultLetterID.IsNone()))
 		{
 			return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), Branch.OutcomeID,
 				TEXT("ValidateReferences"), TEXT("Direct commission assets cannot use legacy dialogue or letter IDs."));
 		}
-		if (bDirectDefinition && Outcome.ReturnDialogue)
+		if (bDirectDefinition && ReturnDialogue)
 		{
 			FString DialogueError;
-			if (!Outcome.ReturnDialogue->ValidateDefinition(DialogueError))
+			if (!ReturnDialogue->ValidateDefinition(DialogueError))
 			{
 				return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), Branch.OutcomeID,
 					TEXT("ValidateReferences"), FString::Printf(TEXT("Return dialogue asset is invalid: %s"), *DialogueError));
 			}
 		}
-		if (bDirectDefinition && Outcome.ResultLetter && !Outcome.ResultLetter->IsDefinitionValid())
+		if (bDirectDefinition && ResultLetter && !ResultLetter->IsDefinitionValid())
 		{
 			return SetError(CommissionID, RuleSetID, NAME_None, FGuid(), Branch.OutcomeID,
 				TEXT("ValidateReferences"), TEXT("Result letter asset is invalid."));
@@ -1372,7 +1380,8 @@ void UCommissionSubsystem::PresentOutcome(
 	const FCommissionOutcome& Outcome,
 	ANPCCharacter* NPC)
 {
-	const bool bHasDirectDialogue = IsValid(Outcome.ReturnDialogue);
+	UDialogueDefinition* ReturnDialogue = Outcome.LoadResolvedReturnDialogue();
+	const bool bHasDirectDialogue = IsValid(ReturnDialogue);
 	const bool bHasLegacyDialogue = !Outcome.ReturnDialogueTreeID.IsNone();
 	const bool bHasDialogue = bHasDirectDialogue || bHasLegacyDialogue;
 	const bool bHasScene = !Outcome.FollowUpSceneID.IsNone();
@@ -1390,14 +1399,14 @@ void UCommissionSubsystem::PresentOutcome(
 			EnsureOutcomeDialogueBinding();
 			FPendingOutcomePresentation& Pending = PendingOutcomePresentations.AddDefaulted_GetRef();
 			Pending.DialogueTreeID = bHasDirectDialogue
-				? Outcome.ReturnDialogue->DialogueID
+				? ReturnDialogue->DialogueID
 				: Outcome.ReturnDialogueTreeID;
 			Pending.SceneID = Outcome.FollowUpSceneID;
 			Pending.NPC = NPC;
 			PendingIndex = PendingOutcomePresentations.Num() - 1;
 		}
 		const bool bStarted = Dialogue && (bHasDirectDialogue
-			? Dialogue->StartDialogueDefinitionForNPC(NPC, Outcome.ReturnDialogue)
+			? Dialogue->StartDialogueDefinitionForNPC(NPC, ReturnDialogue)
 			: Dialogue->StartStoryDialogueForNPC(NPC, Outcome.ReturnDialogueTreeID));
 		if (bStarted)
 		{
@@ -1410,7 +1419,7 @@ void UCommissionSubsystem::PresentOutcome(
 		SetError(Instance.CommissionID, NAME_None, Instance.NPCID, Instance.InstanceID,
 			Instance.ResolvedOutcomeID, TEXT("PresentOutcome"),
 			FString::Printf(TEXT("Return dialogue '%s' failed to start after core settlement."),
-				bHasDirectDialogue ? *GetNameSafe(Outcome.ReturnDialogue) : *Outcome.ReturnDialogueTreeID.ToString()));
+				bHasDirectDialogue ? *GetNameSafe(ReturnDialogue) : *Outcome.ReturnDialogueTreeID.ToString()));
 	}
 
 	if (bHasScene)

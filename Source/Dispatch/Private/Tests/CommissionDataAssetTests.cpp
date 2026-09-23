@@ -5,6 +5,9 @@
 #include "Engine/GameInstance.h"
 #include "Items/NoticeBoard.h"
 #include "Misc/AutomationTest.h"
+#include "Quest/ClueDefinition.h"
+#include "Quest/DialogueDefinition.h"
+#include "Quest/LetterDefinition.h"
 #include "UObject/UnrealType.h"
 
 namespace Dispatch::CommissionDataAssetTests
@@ -66,6 +69,58 @@ bool FCommissionDataAssetValidationTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionDataAssetPresentationBoundaryTest,
+	"Dispatch.Commission.DataAsset.PresentationBoundary",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionDataAssetPresentationBoundaryTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionDataAssetTests;
+
+	const UScriptStruct* PresentationStruct = FCommissionPresentation::StaticStruct();
+	TestNotNull(TEXT("Commission presentation is a reflected authoring type"), PresentationStruct);
+	TestNull(
+		TEXT("Commission presentation does not contain runtime quest state"),
+		PresentationStruct
+			? FindFProperty<FProperty>(PresentationStruct, TEXT("QuestState"))
+			: nullptr);
+
+	UCommissionDefinition* LegacyDefinition = MakeValidDefinition();
+	LegacyDefinition->Display.QuestTitle = FText::FromString(TEXT("Legacy title"));
+	LegacyDefinition->Display.QuestSummary = FText::FromString(TEXT("Legacy summary"));
+	const FCommissionPresentation LegacyPresentation = LegacyDefinition->GetResolvedPresentation();
+	TestEqual(
+		TEXT("Legacy-only assets retain their visible title during migration"),
+		LegacyPresentation.Title.ToString(),
+		FString(TEXT("Legacy title")));
+	TestEqual(
+		TEXT("Legacy-only assets retain their visible summary during migration"),
+		LegacyPresentation.Summary.ToString(),
+		FString(TEXT("Legacy summary")));
+
+	UCommissionDefinition* FormalDefinition = MakeValidDefinition();
+	FormalDefinition->Display.QuestTitle = FText::FromString(TEXT("Stale legacy title"));
+	FormalDefinition->Presentation.Title = FText::FromString(TEXT("Formal title"));
+	FormalDefinition->Presentation.Summary = FText::FromString(TEXT("Formal summary"));
+	FormalDefinition->Presentation.Description = FText::FromString(TEXT("Formal description"));
+	const FCommissionPresentation FormalPresentation = FormalDefinition->GetResolvedPresentation();
+	TestEqual(
+		TEXT("Formal presentation wins when both formats are populated"),
+		FormalPresentation.Title.ToString(),
+		FString(TEXT("Formal title")));
+	TestEqual(
+		TEXT("Formal presentation keeps its own description"),
+		FormalPresentation.Description.ToString(),
+		FString(TEXT("Formal description")));
+	TestEqual(
+		TEXT("Story content display name uses the resolved formal presentation"),
+		FormalDefinition->GetStoryContentDisplayName().ToString(),
+		FString(TEXT("Formal title")));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCommissionDataAssetNoticeBoardTest,
 	"Dispatch.Commission.DataAsset.NoticeBoard",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -84,6 +139,58 @@ bool FCommissionDataAssetNoticeBoardTest::RunTest(const FString& Parameters)
 		Board->QuestList[0].Title.ToString(), FString(TEXT("Test Commission")));
 	TestFalse(TEXT("Notice rejects a missing commission asset"),
 		Board->SetCommissionSlot(1, nullptr, EQuestState::Available));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionDataAssetTypedOutcomeReferencesTest,
+	"Dispatch.Commission.DataAsset.TypedOutcomeReferences",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionDataAssetTypedOutcomeReferencesTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionDataAssetTests;
+	UCommissionDefinition* Definition = MakeValidDefinition();
+	FCommissionOutcome& Outcome = Definition->Branches[0].Outcome;
+	Outcome.GrantedClueIDs.Add(TEXT("Clue.Legacy"));
+	TArray<FName> ResolvedIDs;
+	Outcome.GetResolvedGrantedClueIDs(ResolvedIDs);
+	TestEqual(TEXT("Legacy granted clue IDs remain readable during migration"),
+		ResolvedIDs, TArray<FName>({TEXT("Clue.Legacy")}));
+
+	UClueDefinition* FormalClue = NewObject<UClueDefinition>();
+	FormalClue->ClueID = TEXT("Clue.Formal");
+	FormalClue->Title = FText::FromString(TEXT("Formal clue"));
+	Outcome.GrantedClues.Add(FormalClue);
+	Outcome.GetResolvedGrantedClueIDs(ResolvedIDs);
+	TestEqual(TEXT("Typed clue asset identity overrides stale legacy granted IDs"),
+		ResolvedIDs, TArray<FName>({FormalClue->ClueID}));
+
+	TArray<TSoftObjectPtr<UObject>> DirectReferences;
+	Definition->GetDirectStoryContentReferences(DirectReferences);
+	TestTrue(TEXT("Commission exposes typed outcome clues to Catalog discovery"),
+		DirectReferences.ContainsByPredicate([FormalClue](const TSoftObjectPtr<UObject>& Reference)
+		{
+			return Reference.Get() == FormalClue;
+		}));
+
+	Outcome.GrantedClues.Add(nullptr);
+	FString Error;
+	TestFalse(TEXT("Null entries in the authoritative typed clue list are rejected"),
+		Definition->ValidateDefinition(Error));
+
+	UDialogueDefinition* LegacyDialogue = NewObject<UDialogueDefinition>();
+	UDialogueDefinition* FormalDialogue = NewObject<UDialogueDefinition>();
+	ULetterDefinition* LegacyLetter = NewObject<ULetterDefinition>();
+	ULetterDefinition* FormalLetter = NewObject<ULetterDefinition>();
+	Outcome.ReturnDialogue = LegacyDialogue;
+	Outcome.ResultLetter = LegacyLetter;
+	Outcome.ReturnDialogueReference = FormalDialogue;
+	Outcome.ResultLetterReference = FormalLetter;
+	TestEqual(TEXT("Formal soft dialogue reference overrides the deprecated hard reference"),
+		Outcome.LoadResolvedReturnDialogue(), FormalDialogue);
+	TestEqual(TEXT("Formal soft letter reference overrides the deprecated hard reference"),
+		Outcome.LoadResolvedResultLetter(), FormalLetter);
 	return true;
 }
 

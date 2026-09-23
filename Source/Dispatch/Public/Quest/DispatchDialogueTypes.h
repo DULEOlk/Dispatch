@@ -110,6 +110,9 @@ struct DISPATCH_API FDialogueChoiceOption
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice|Conditions")
 	TArray<FDialogueCondition> Conditions;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Choice|Effects")
+	TArray<FDialogueEffect> Effects;
 };
 
 USTRUCT(BlueprintType)

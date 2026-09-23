@@ -12,6 +12,7 @@
 #include "Commission/CommissionDefinition.h"
 #include "NPC/NPCDefinition.h"
 #include "Components/TextBlock.h"
+#include "Components/Button.h"
 #include "Components/Image.h"
 #include "Engine/Texture2D.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
@@ -317,7 +318,26 @@ struct FPreviewTestContext
 			NPC->Description = FText::FromString(TEXT("DA biography"));
 			NPC->DispatchStatusText = FText::FromString(TEXT("DA status"));
 			NPC->Portrait = NewObject<UTexture2D>(Package, NAME_None, RF_Public | RF_Standalone | RF_Transient);
-			CommissionAssets.Add({Commission, NPC});
+
+			FStoryCommissionPreviewAssetEntry Entry;
+			Entry.Commission = Commission;
+			Entry.NPC = NPC;
+
+			FCommissionPreparationViewData Rope;
+			Rope.Preparation.Type = ECommissionPreparationType::Item;
+			Rope.Preparation.ContentID = FName(*FString::Printf(TEXT("Preview.Rope.%d"), I));
+			Rope.DisplayName = FText::FromString(FString::Printf(TEXT("Rope %d"), I));
+			Rope.AvailableCount = 1;
+			Entry.PreviewPreparations.Add(Rope);
+
+			FCommissionPreparationViewData Lantern;
+			Lantern.Preparation.Type = ECommissionPreparationType::Item;
+			Lantern.Preparation.ContentID = FName(*FString::Printf(TEXT("Preview.Lantern.%d"), I));
+			Lantern.DisplayName = FText::FromString(FString::Printf(TEXT("Lantern %d"), I));
+			Lantern.AvailableCount = 2;
+			Entry.PreviewPreparations.Add(Lantern);
+
+			CommissionAssets.Add(Entry);
 		}
 		// An out-of-range empty row must not prevent the first three from displaying.
 		CommissionAssets.AddDefaulted();
@@ -649,6 +669,144 @@ bool FInspectCommissionDispatchCommand::Update()
 		Test,
 		FindPIEGameInstance(),
 		TEXT("Commission PIE GameInstance after selection"));
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FPrepareDraftAndReturnCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FPrepareDraftAndReturnCommand::Update()
+{
+	UCommissionDispatchUIBase* Dossier = Cast<UCommissionDispatchUIBase>(
+		Context->Coordinator->GetActiveCommissionDispatchForTesting());
+	Test->TestNotNull(TEXT("Dossier exists before draft and return"), Dossier);
+	if (Dossier == nullptr)
+	{
+		return true;
+	}
+	for (int32 SlotIndex = 0; SlotIndex < 3; ++SlotIndex)
+	{
+		const FName ButtonName(*FString::Printf(TEXT("Button_PreparationSlot%d"), SlotIndex));
+		auto* SlotButton = Cast<UButton>(Dossier->GetWidgetFromName(ButtonName));
+		if (Test->TestNotNull(*FString::Printf(TEXT("Slot %d click target exists"), SlotIndex), SlotButton))
+		{
+			SlotButton->OnClicked.Broadcast();
+		}
+		Test->TestTrue(*FString::Printf(TEXT("Slot %d click opens the delivery page"), SlotIndex),
+			Dossier->IsPreparationPageOpen());
+		UUserWidget* Page = Dossier->GetPreparationPage();
+		if (Test->TestNotNull(TEXT("The shared delivery page is created"), Page))
+		{
+			Test->TestTrue(TEXT("Delivery page is visible in the PIE viewport"), Page->IsInViewport());
+			Test->TestFalse(TEXT("A second opening does not stack another page"),
+				Dossier->OpenPreparationPageForSlot(SlotIndex));
+			Test->TestTrue(TEXT("Repeated opening keeps the same page"), Dossier->GetPreparationPage() == Page);
+			auto* SlotLabel = Cast<UTextBlock>(Page->GetWidgetFromName(TEXT("Text_SelectedPreparationSlot")));
+			if (Test->TestNotNull(TEXT("Delivery page identifies the selected slot"), SlotLabel))
+			{
+				Test->TestTrue(TEXT("Label contains the selected slot number"),
+					SlotLabel->GetText().ToString().Contains(FString::FromInt(SlotIndex + 1)));
+			}
+			auto* CloseButton = Cast<UButton>(Page->GetWidgetFromName(TEXT("Button_ReturnToDossier")));
+			if (Test->TestNotNull(TEXT("Delivery page has a return button"), CloseButton))
+			{
+				CloseButton->OnClicked.Broadcast();
+			}
+		}
+		Test->TestFalse(TEXT("Close removes the delivery page"), Dossier->IsPreparationPageOpen());
+		Test->TestTrue(TEXT("Close returns to the same dossier"), Dossier->IsInViewport());
+		Test->TestEqual(TEXT("Selected slot survives page close"), Dossier->GetSelectedPreparationSlotIndex(), SlotIndex);
+		for (const FCommissionPreparationRef& Slot : Dossier->GetPreviewDraftSlots())
+		{
+			Test->TestFalse(TEXT("Opening the page does not deliver an item"), Slot.IsValid());
+		}
+	}
+
+	Test->TestTrue(TEXT("Slot selection is accepted"),
+		Dossier->SelectPreparationSlot(0));
+	Test->TestTrue(TEXT("Preview preparation is chosen"),
+		Dossier->ChoosePreviewPreparation(0));
+	Test->TestTrue(TEXT("First slot holds the chosen preview preparation"),
+		Dossier->GetPreviewDraftSlots()[0].IsValid());
+
+	Dossier->RequestReturn();
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FInspectReturnedSelectionCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FInspectReturnedSelectionCommand::Update()
+{
+	Test->TestNull(TEXT("Return removes the dossier from the viewport"),
+		Context->Coordinator->GetActiveCommissionDispatchForTesting());
+	UCommissionSelectionUIBase* Selection =
+		Context->Coordinator->GetActiveCommissionSelectionForTesting();
+	Test->TestNotNull(TEXT("Return restores the selection page"), Selection);
+	if (Selection != nullptr)
+	{
+		Test->TestTrue(TEXT("Selection page is back in the viewport"),
+			Selection->IsInViewport());
+	}
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FReselectAndConfirmCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FReselectAndConfirmCommand::Update()
+{
+	UCommissionSelectionUIBase* Selection =
+		Context->Coordinator->GetActiveCommissionSelectionForTesting();
+	Test->TestNotNull(TEXT("Selection page exists for reselect"), Selection);
+	if (Selection == nullptr)
+	{
+		return true;
+	}
+	Test->TestTrue(TEXT("First card is reselected"), Selection->SelectCommissionByIndex(0));
+
+	UCommissionDispatchUIBase* Dossier = Cast<UCommissionDispatchUIBase>(
+		Context->Coordinator->GetActiveCommissionDispatchForTesting());
+	Test->TestNotNull(TEXT("Reselect opens a fresh dossier"), Dossier);
+	if (Dossier == nullptr)
+	{
+		return true;
+	}
+	for (int32 I = 0; I < 3; ++I)
+	{
+		Test->TestTrue(*FString::Printf(TEXT("Fresh dossier slot %d is empty"), I),
+			!Dossier->GetPreviewDraftSlots()[I].IsValid());
+	}
+	Test->TestTrue(TEXT("Slot selection is accepted"), Dossier->SelectPreparationSlot(0));
+	Test->TestTrue(TEXT("Preview preparation is chosen"), Dossier->ChoosePreviewPreparation(0));
+	Test->TestTrue(TEXT("Preview dispatch confirms"), Dossier->RequestPreviewDispatch());
+	Test->TestTrue(TEXT("Second confirmation is refused"), !Dossier->RequestPreviewDispatch());
+
+	const FCommissionDispatchPreviewResult* Result =
+		Context->Coordinator->GetLastCommissionPreviewResultForTesting();
+	Test->TestNotNull(TEXT("Confirmation stores one preview result"), Result);
+	if (Result != nullptr)
+	{
+		Test->TestEqual(TEXT("Preview result matches the reselected commission"),
+			Result->CommissionID, FName(TEXT("Authored.Commission.0")));
+	}
+
+	Test->TestFalse(TEXT("Source asset package remains clean after confirmation"),
+		Context->Package->IsDirty());
+	if (UGameInstance* PIEGameInstance = FindPIEGameInstance())
+	{
+		if (UCommissionSubsystem* Commissions = PIEGameInstance->GetSubsystem<UCommissionSubsystem>())
+		{
+			Test->TestTrue(TEXT("No real commission instance is created"),
+				Commissions->GetCommissionInstances().IsEmpty());
+		}
+	}
 	return true;
 }
 
@@ -1228,12 +1386,16 @@ bool FStoryUICommissionPreviewCoordinatorLifecycleTest::RunTest(
 {
 	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
 	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+	Context->ConfigureCommissionAssets();
 
 	ADD_LATENT_AUTOMATION_COMMAND(FStartCommissionPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(
 		Context, this, FPlatformTime::Seconds()));
 	ADD_LATENT_AUTOMATION_COMMAND(FInspectCommissionSelectionCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FInspectCommissionDispatchCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FPrepareDraftAndReturnCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FInspectReturnedSelectionCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FReselectAndConfirmCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(
 		Context, this, FPlatformTime::Seconds()));

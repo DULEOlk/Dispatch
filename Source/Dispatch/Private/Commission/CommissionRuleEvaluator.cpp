@@ -131,8 +131,12 @@ bool FCommissionRuleEvaluator::ValidateRuleSet(
 		}
 
 		const FCommissionOutcome& Outcome = Branch.Outcome;
+		TArray<FName> ResolvedGrantedClueIDs;
+		Outcome.GetResolvedGrantedClueIDs(ResolvedGrantedClueIDs);
+		const bool bHasInvalidTypedClue = Outcome.GrantedClues.ContainsByPredicate(
+			[](const TSoftObjectPtr<UClueDefinition>& Clue) { return Clue.IsNull(); });
 		if (!ValidateItemAmounts(Outcome.GrantedItems) || !ValidateItemAmounts(Outcome.ConsumedItems)
-			|| !ValidateNames(Outcome.GrantedClueIDs))
+			|| bHasInvalidTypedClue || !ValidateNames(ResolvedGrantedClueIDs))
 		{
 			return SetValidationError(OutError, CommissionID, RuleSetID,
 				FString::Printf(TEXT("OutcomeID '%s' contains an invalid item amount or clue reference."), *Branch.OutcomeID.ToString()));

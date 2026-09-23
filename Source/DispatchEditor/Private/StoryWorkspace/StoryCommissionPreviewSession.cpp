@@ -1,5 +1,4 @@
 #include "StoryWorkspace/StoryCommissionPreviewSession.h"
-#include "StoryWorkspace/StoryCommissionPreviewData.h"
 #include "Commission/CommissionDefinition.h"
 #include "NPC/NPCDefinition.h"
 #include "Widget/CommissionDispatchUIBase.h"
@@ -20,10 +19,11 @@ bool UStoryCommissionPreviewSession::ValidateAssets(const TArray<FStoryCommissio
 		if (!Commission) Error(TEXT("请选择可读取的委托 DA。"));
 		else
 		{
+			const FCommissionPresentation Presentation = Commission->GetResolvedPresentation();
 			if (Commission->CommissionID.IsNone()) Error(TEXT("委托 DA 的 Commission ID 不能为空。"));
 			else if (IDs.Contains(Commission->CommissionID)) Error(TEXT("委托 ID 重复。"));
 			IDs.Add(Commission->CommissionID);
-			if (!Commission->Display.QuestDetailImage.IsNull() && !Commission->Display.QuestDetailImage.LoadSynchronous())
+			if (!Presentation.DetailImage.IsNull() && !Presentation.DetailImage.LoadSynchronous())
 				Error(TEXT("委托图片引用失效。"));
 		}
 		if (!NPC) Error(TEXT("请选择可读取的 NPC DA。"));
@@ -39,36 +39,26 @@ bool UStoryCommissionPreviewSession::Initialize(bool bUseAssets, const TArray<FS
 {
 	Reset();
 	Error = FText::GetEmpty();
-	if (bUseAssets)
+	if (!bUseAssets)
 	{
-		TArray<FText> Errors;
-		if (!ValidateAssets(Entries, Errors)) { Error = Errors[0]; return false; }
-		for (int32 I = 0; I < FMath::Min(Entries.Num(), UCommissionSelectionUIBase::MaximumVisibleCommissions); ++I)
-		{
-			FStoryCommissionPreviewSnapshot Snapshot;
-			Snapshot.Commission = DuplicateObject<UCommissionDefinition>(Entries[I].Commission.Get(), this,
-				MakeUniqueObjectName(this, UCommissionDefinition::StaticClass(), TEXT("PreviewCommission")));
-			Snapshot.NPC = DuplicateObject<UNPCDefinition>(Entries[I].NPC.Get(), this,
-				MakeUniqueObjectName(this, UNPCDefinition::StaticClass(), TEXT("PreviewNPC")));
-			Snapshot.Commission->ClearFlags(RF_Public | RF_Standalone);
-			Snapshot.Commission->SetFlags(RF_Transient);
-			Snapshot.NPC->ClearFlags(RF_Public | RF_Standalone);
-			Snapshot.NPC->SetFlags(RF_Transient);
-			Snapshots.Add(Snapshot);
-		}
+		Error = FText::FromString(TEXT("Commission 预览只读取正式 DA；请至少选择一组委托 DA 和执行 NPC DA。"));
+		return false;
 	}
-	else
+	TArray<FText> Errors;
+	if (!ValidateAssets(Entries, Errors)) { Error = Errors[0]; return false; }
+	for (int32 I = 0; I < FMath::Min(Entries.Num(), UCommissionSelectionUIBase::MaximumVisibleCommissions); ++I)
 	{
-		for (UCommissionDefinition* Commission : FStoryCommissionPreviewData::CreateTransientDefinitions(this))
-		{
-			FStoryCommissionPreviewSnapshot Snapshot;
-			Snapshot.Commission = Commission;
-			Snapshot.NPC = NewObject<UNPCDefinition>(this, NAME_None, RF_Transient);
-			Snapshot.NPC->NPCID = TEXT("Preview.NPC");
-			Snapshot.NPC->DisplayName = FText::FromString(TEXT("隔离预览执行人"));
-			Snapshot.NPC->Description = FText::FromString(TEXT("自动示例 NPC。切换到读取指定 DA 后，这里显示所选 NPC 资产的介绍。"));
-			Snapshots.Add(Snapshot);
-		}
+		FStoryCommissionPreviewSnapshot Snapshot;
+		Snapshot.Commission = DuplicateObject<UCommissionDefinition>(Entries[I].Commission.Get(), this,
+			MakeUniqueObjectName(this, UCommissionDefinition::StaticClass(), TEXT("PreviewCommission")));
+		Snapshot.NPC = DuplicateObject<UNPCDefinition>(Entries[I].NPC.Get(), this,
+			MakeUniqueObjectName(this, UNPCDefinition::StaticClass(), TEXT("PreviewNPC")));
+		Snapshot.PreviewPreparations = Entries[I].PreviewPreparations;
+		Snapshot.Commission->ClearFlags(RF_Public | RF_Standalone);
+		Snapshot.Commission->SetFlags(RF_Transient);
+		Snapshot.NPC->ClearFlags(RF_Public | RF_Standalone);
+		Snapshot.NPC->SetFlags(RF_Transient);
+		Snapshots.Add(Snapshot);
 	}
 	return !Snapshots.IsEmpty();
 }
@@ -85,4 +75,14 @@ bool UStoryCommissionPreviewSession::Present(UCommissionDefinition* Selected, UC
 		if (Snapshot.Commission == Selected) return Widget->InitializeFromDefinitions(Snapshot.Commission, Snapshot.NPC);
 	return false;
 }
+
+bool UStoryCommissionPreviewSession::InitializeDraft(UCommissionDefinition* Selected, UCommissionDispatchUIBase* Widget) const
+{
+	if (!IsValid(Selected) || !IsValid(Widget)) return false;
+	for (const auto& Snapshot : Snapshots)
+		if (Snapshot.Commission == Selected)
+			return Widget->InitializePreviewDraft(Snapshot.Commission, Snapshot.NPC, Snapshot.PreviewPreparations);
+	return false;
+}
+
 void UStoryCommissionPreviewSession::Reset() { Snapshots.Reset(); }

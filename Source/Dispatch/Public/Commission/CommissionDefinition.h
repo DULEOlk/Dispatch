@@ -7,6 +7,38 @@
 #include "Story/Content/StoryContentDefinition.h"
 #include "CommissionDefinition.generated.h"
 
+USTRUCT(BlueprintType)
+struct DISPATCH_API FCommissionPresentation
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
+	FText Title;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation", meta = (MultiLine = "true"))
+	FText Summary;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation", meta = (MultiLine = "true"))
+	FText Description;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation", meta = (MultiLine = "true"))
+	FText Meta;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
+	FText Location;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
+	TSoftObjectPtr<UTexture2D> ListIcon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
+	TSoftObjectPtr<UTexture2D> DetailImage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
+	TSoftObjectPtr<UTexture2D> MapImage;
+
+	bool HasAuthoredContent() const;
+};
+
 UCLASS(BlueprintType)
 class DISPATCH_API UCommissionDefinition : public UPrimaryDataAsset, public IStoryContentDefinition
 {
@@ -16,7 +48,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission")
 	FName CommissionID = NAME_None;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Display")
+	/** Authoritative authored display data. Runtime quest state is intentionally excluded. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Presentation")
+	FCommissionPresentation Presentation;
+
+	/** Serialized migration fallback for existing assets. New authored content uses Presentation. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Migration",
+		meta = (DeprecatedProperty, DeprecationMessage = "Use Presentation. Runtime quest state does not belong in CommissionDefinition."))
 	FQuestInfo Display;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Display", meta = (MultiLine = "true", DisplayName = "特殊要求"))
@@ -52,11 +90,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Commission|Validation")
 	bool ValidateDefinition(FString& OutError) const;
 
+	UFUNCTION(BlueprintPure, Category = "Commission|Presentation")
+	FCommissionPresentation GetResolvedPresentation() const;
+
 	virtual FName GetStoryContentID() const override;
 	virtual FText GetStoryContentDisplayName() const override;
 	virtual EStoryContentType GetStoryContentType() const override;
 	virtual TSoftObjectPtr<UTexture2D> GetStoryContentIcon() const override;
 	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const override;
+	virtual void GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const override;
 	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 
 	FCommissionRuleSetRow BuildRuleSet() const;

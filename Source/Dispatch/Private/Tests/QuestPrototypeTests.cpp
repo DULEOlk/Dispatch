@@ -5,6 +5,7 @@
 #include "Misc/AutomationTest.h"
 #include "Quest/ClueSubsystem.h"
 #include "Quest/LetterDefinition.h"
+#include "Quest/ClueDefinition.h"
 #include "Quest/QuestContentSubsystem.h"
 #include "Quest/ReadableContentTypes.h"
 #include "Quest/QuestSubsystem.h"
@@ -179,6 +180,23 @@ bool FQuestPrototypeLetterDefinitionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Configured clue can be found"), Letter->FindClueSegment(TEXT("Clue.MerchantMissing"), FoundSegment));
 	TestEqual(TEXT("Found clue exposes writing text"), FoundSegment.WritingText.ToString(), FString(TEXT("The merchant failed to return.")));
 	TestFalse(TEXT("Normal text is not returned as a clue"), Letter->FindClueSegment(NAME_None, FoundSegment));
+
+	UClueDefinition* FormalClue = NewObject<UClueDefinition>();
+	FormalClue->ClueID = TEXT("Clue.FormalMerchantMissing");
+	FormalClue->Title = FText::FromString(TEXT("Formal clue"));
+	Letter->ContentSegments[1].Clue = FormalClue;
+	Letter->ContentSegments[1].ClueID = TEXT("Clue.StaleLegacyValue");
+	TestTrue(TEXT("Typed clue asset identity overrides a stale legacy ID"),
+		Letter->FindClueSegment(FormalClue->ClueID, FoundSegment));
+	TestFalse(TEXT("Stale legacy ID is not authoritative when a typed clue is assigned"),
+		Letter->FindClueSegment(TEXT("Clue.StaleLegacyValue"), FoundSegment));
+	TArray<TSoftObjectPtr<UObject>> DirectReferences;
+	Letter->GetDirectStoryContentReferences(DirectReferences);
+	TestTrue(TEXT("Letter exposes its typed clue to Catalog reference discovery"),
+		DirectReferences.ContainsByPredicate([FormalClue](const TSoftObjectPtr<UObject>& Reference)
+		{
+			return Reference.Get() == FormalClue;
+		}));
 
 	return true;
 }

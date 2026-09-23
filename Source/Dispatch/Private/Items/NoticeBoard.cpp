@@ -223,14 +223,15 @@ FNoticeQuest ANoticeBoard::MakeNoticeQuestFromDefinition(
 
 	Result.QuestID = Commission->CommissionID;
 	Result.Commission = const_cast<UCommissionDefinition*>(Commission);
-	Result.Title = Commission->Display.QuestTitle;
-	Result.QuestSummary = Commission->Display.QuestSummary;
-	Result.Description = Commission->Display.QuestDescription;
-	Result.QuestMeta = Commission->Display.QuestMeta;
-	Result.QuestLocation = Commission->Display.QuestLocation;
-	Result.QuestListIcon = Commission->Display.QuestListIcon;
-	Result.QuestDetailImage = Commission->Display.QuestDetailImage;
-	Result.QuestMapImage = Commission->Display.QuestMapImage;
+	const FCommissionPresentation Presentation = Commission->GetResolvedPresentation();
+	Result.Title = Presentation.Title;
+	Result.QuestSummary = Presentation.Summary;
+	Result.Description = Presentation.Description;
+	Result.QuestMeta = Presentation.Meta;
+	Result.QuestLocation = Presentation.Location;
+	Result.QuestListIcon = Presentation.ListIcon;
+	Result.QuestDetailImage = Presentation.DetailImage;
+	Result.QuestMapImage = Presentation.MapImage;
 	Result.State = State;
 	return Result;
 }

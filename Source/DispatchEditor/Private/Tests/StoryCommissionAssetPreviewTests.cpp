@@ -13,12 +13,12 @@ bool FStoryCommissionAssetSessionTest::RunTest(const FString& Parameters)
 {
 	auto* Source = NewObject<UCommissionDefinition>();
 	Source->CommissionID = TEXT("AuthoredCommission");
-	Source->Display.QuestTitle = FText::FromString(TEXT("Edited title A"));
-	Source->Display.QuestDescription = FText::FromString(TEXT("Authored description"));
+	Source->Presentation.Title = FText::FromString(TEXT("Edited title A"));
+	Source->Presentation.Description = FText::FromString(TEXT("Authored description"));
 	Source->SpecialRequirements = FText::FromString(TEXT("Authored requirement"));
 	Source->DefaultPreviewReactionText = FText::FromString(TEXT("Authored reaction"));
 	auto* Image = NewObject<UTexture2D>();
-	Source->Display.QuestDetailImage = Image;
+	Source->Presentation.DetailImage = Image;
 	auto* NPC = NewObject<UNPCDefinition>();
 	NPC->NPCID = TEXT("AuthoredNPC");
 	NPC->DisplayName = FText::FromString(TEXT("Authored name"));
@@ -32,7 +32,9 @@ bool FStoryCommissionAssetSessionTest::RunTest(const FString& Parameters)
 	Entry.NPC = NPC;
 	auto* Session = NewObject<UStoryCommissionPreviewSession>();
 	FText Error;
+	Source->GetPackage()->SetDirtyFlag(false);
 	if (!TestTrue(TEXT("Reads supplied asset references"), Session->Initialize(true, {Entry}, Error))) return false;
+	TestFalse(TEXT("Initialization does not dirty formal source packages"), Source->GetPackage()->IsDirty());
 	auto Choices = Session->GetCommissions();
 	if (!TestEqual(TEXT("One configured choice stays one"), Choices.Num(), 1)) return false;
 	TestNotEqual(TEXT("Does not expose source for runtime mutation"), Choices[0], Source);
@@ -49,9 +51,10 @@ bool FStoryCommissionAssetSessionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("NPC biography from DA"), Widget->Presentation.NPCDescription.ToString(), FString(TEXT("Authored biography")));
 	TestEqual(TEXT("NPC state from DA"), Widget->Presentation.NPCStatus.ToString(), FString(TEXT("Authored state")));
 	TestEqual(TEXT("Reaction from selected commission"), Widget->Presentation.NPCReaction.ToString(), FString(TEXT("Authored reaction")));
-	Choices[0]->Display.QuestTitle = FText::FromString(TEXT("Runtime mutation"));
-	TestEqual(TEXT("Runtime changes do not write source"), Source->Display.QuestTitle.ToString(), FString(TEXT("Edited title A")));
-	Source->Display.QuestTitle = FText::FromString(TEXT("Edited title B"));
+	Choices[0]->Presentation.Title = FText::FromString(TEXT("Runtime mutation"));
+	TestEqual(TEXT("Runtime changes do not write source"), Source->Presentation.Title.ToString(), FString(TEXT("Edited title A")));
+	TestFalse(TEXT("Runtime snapshot mutation does not dirty formal source packages"), Source->GetPackage()->IsDirty());
+	Source->Presentation.Title = FText::FromString(TEXT("Edited title B"));
 	NPC->Description = FText::FromString(TEXT("Edited biography B"));
 	NPC->Portrait.Reset();
 	TestTrue(TEXT("Reopen reads latest authoring values"), Session->Initialize(true, {Entry}, Error));
@@ -62,6 +65,10 @@ bool FStoryCommissionAssetSessionTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Foreign or expired selection rejected"), Session->Present(Choices[0], Widget));
 	Session->Reset();
 	TestTrue(TEXT("Session state released"), Session->GetCommissions().IsEmpty());
+	TestFalse(TEXT("Reset does not dirty formal source packages"), Source->GetPackage()->IsDirty());
+	TestFalse(TEXT("Fallback mode is rejected instead of creating C++ prose"), Session->Initialize(false, {}, Error));
+	TestTrue(TEXT("Fallback rejection tells the designer to select formal DA pairs"),
+		Error.ToString().Contains(TEXT("DA")));
 	TestFalse(TEXT("Empty DA mode fails, never uses seeded text"), Session->Initialize(true, {}, Error));
 	TestFalse(TEXT("Missing NPC fails"), Session->Initialize(true, {FStoryCommissionPreviewAssetEntry{Entry.Commission, nullptr}}, Error));
 	return true;

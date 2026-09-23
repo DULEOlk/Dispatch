@@ -1,6 +1,7 @@
 #include "Story/Rules/StoryRuleTypes.h"
 
 #include "Commission/CommissionDefinition.h"
+#include "Quest/ClueDefinition.h"
 #include "Writing/DailyWritingSubsystem.h"
 
 #if WITH_EDITOR
@@ -48,11 +49,88 @@ TSoftObjectPtr<UTexture2D> UDayDefinition::GetStoryContentIcon() const
 void UDayDefinition::GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const
 {
 	OutReferences.Reset();
-	for (UCommissionDefinition* Commission : NotebookCommissions)
+	if (!NotebookCommissionReferences.IsEmpty())
+	{
+		for (const TSoftObjectPtr<UCommissionDefinition>& Commission : NotebookCommissionReferences)
+		{
+			if (!Commission.IsNull())
+			{
+				OutReferences.AddUnique(TSoftObjectPtr<UObject>(Commission.ToSoftObjectPath()));
+			}
+		}
+	}
+	else for (UCommissionDefinition* Commission : NotebookCommissions)
 	{
 		if (Commission)
 		{
 			OutReferences.Add(TSoftObjectPtr<UObject>(Commission));
+		}
+	}
+	for (const FDailyWritingSection& Section : DailyWriting.Sections)
+	{
+		for (const FDailyWritingOption& Option : Section.Options)
+		{
+			for (const TSoftObjectPtr<UClueDefinition>& Clue : Option.Conditions.RequiredClues)
+			{
+				if (!Clue.IsNull())
+				{
+					OutReferences.AddUnique(TSoftObjectPtr<UObject>(Clue.ToSoftObjectPath()));
+				}
+			}
+		}
+	}
+}
+
+void UDayDefinition::GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const
+{
+	OutReferences.Reset();
+	for (int32 Index = 0; Index < NotebookCommissionReferences.Num(); ++Index)
+	{
+		OutReferences.Add({FString::Printf(TEXT("NotebookCommissionReferences[%d]"), Index),
+			TSoftObjectPtr<UObject>(NotebookCommissionReferences[Index].ToSoftObjectPath())});
+	}
+	if (NotebookCommissionReferences.IsEmpty())
+	{
+		for (int32 Index = 0; Index < NotebookCommissions.Num(); ++Index)
+		{
+			if (NotebookCommissions[Index]) OutReferences.Add({
+				FString::Printf(TEXT("NotebookCommissions[%d]"), Index), TSoftObjectPtr<UObject>(NotebookCommissions[Index])});
+		}
+	}
+	for (int32 SectionIndex = 0; SectionIndex < DailyWriting.Sections.Num(); ++SectionIndex)
+	{
+		const FDailyWritingSection& Section = DailyWriting.Sections[SectionIndex];
+		for (int32 OptionIndex = 0; OptionIndex < Section.Options.Num(); ++OptionIndex)
+		{
+			const auto& Clues = Section.Options[OptionIndex].Conditions.RequiredClues;
+			for (int32 ClueIndex = 0; ClueIndex < Clues.Num(); ++ClueIndex)
+			{
+				OutReferences.Add({FString::Printf(TEXT("DailyWriting.Sections[%d].Options[%d].Conditions.RequiredClues[%d]"), SectionIndex, OptionIndex, ClueIndex),
+					TSoftObjectPtr<UObject>(Clues[ClueIndex].ToSoftObjectPath())});
+			}
+		}
+	}
+}
+
+void UDayDefinition::GetResolvedNotebookCommissions(TArray<UCommissionDefinition*>& OutCommissions) const
+{
+	OutCommissions.Reset();
+	if (!NotebookCommissionReferences.IsEmpty())
+	{
+		for (const TSoftObjectPtr<UCommissionDefinition>& Commission : NotebookCommissionReferences)
+		{
+			if (UCommissionDefinition* Loaded = Commission.LoadSynchronous())
+			{
+				OutCommissions.Add(Loaded);
+			}
+		}
+		return;
+	}
+	for (UCommissionDefinition* Commission : NotebookCommissions)
+	{
+		if (Commission)
+		{
+			OutCommissions.Add(Commission);
 		}
 	}
 }

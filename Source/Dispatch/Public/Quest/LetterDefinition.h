@@ -7,6 +7,7 @@
 #include "LetterDefinition.generated.h"
 
 class UTexture2D;
+class UClueDefinition;
 
 USTRUCT(BlueprintType)
 struct DISPATCH_API FLetterContentSegment
@@ -20,6 +21,10 @@ struct DISPATCH_API FLetterContentSegment
 	bool bIsClue = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter|Clue", meta = (EditCondition = "bIsClue"))
+	TSoftObjectPtr<UClueDefinition> Clue;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter|Migration",
+		meta = (EditCondition = "bIsClue", DeprecatedProperty, DeprecationMessage = "Use Clue. Kept as a serialized fallback until migration is complete."))
 	FName ClueID;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter|Clue", meta = (EditCondition = "bIsClue", MultiLine = "true"))
@@ -27,6 +32,8 @@ struct DISPATCH_API FLetterContentSegment
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Letter|Clue", meta = (EditCondition = "bIsClue"))
 	FName WritingSectionID;
+
+	FName GetResolvedClueID() const;
 };
 
 UCLASS(BlueprintType)
@@ -63,6 +70,8 @@ public:
 	virtual FText GetStoryContentDisplayName() const override;
 	virtual EStoryContentType GetStoryContentType() const override;
 	virtual TSoftObjectPtr<UTexture2D> GetStoryContentIcon() const override;
+	virtual void GetDirectStoryContentReferences(TArray<TSoftObjectPtr<UObject>>& OutReferences) const override;
+	virtual void GetDirectStoryContentReferenceDetails(TArray<FStoryContentReference>& OutReferences) const override;
 	virtual bool ValidateStoryContent(TArray<FText>& OutErrors) const override;
 
 	UFUNCTION(BlueprintPure, Category = "Letter|Inventory")

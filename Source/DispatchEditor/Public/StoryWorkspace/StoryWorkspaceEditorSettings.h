@@ -79,9 +79,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "UI Preview|Commission")
 	TSoftClassPtr<UUserWidget> CommissionDispatchWidgetClass;
 
-	UPROPERTY(Config, EditAnywhere, Category="Commission Preview Data", meta=(DisplayName="读取指定 DA", ToolTip="勾选后只使用下方 DA；未勾选时使用自动临时示例。两种模式都不接任务、不写存档。"))
-	bool bUseCommissionPreviewAssets = false;
+	UPROPERTY(Config, meta=(DeprecatedProperty, DeprecationMessage="Commission preview is formal-DA-only. This serialized editor setting is ignored."))
+	bool bUseCommissionPreviewAssets = true;
 
-	UPROPERTY(Config, EditAnywhere, Category="Commission Preview Data", meta=(DisplayName="委托与执行人", EditCondition="bUseCommissionPreviewAssets", TitleProperty="Commission"))
+	UPROPERTY(Config, EditAnywhere, Category="Commission Preview Data", meta=(DisplayName="正式委托与执行人（至少一组）", TitleProperty="Commission"))
 	TArray<FStoryCommissionPreviewAssetEntry> CommissionPreviewAssets;
 };

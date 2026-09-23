@@ -873,6 +873,7 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 	const bool OriginalUseAssets = MutableSettings->bUseCommissionPreviewAssets;
 	const auto OriginalAssets = MutableSettings->CommissionPreviewAssets;
 	MutableSettings->bUseCommissionPreviewAssets = false;
+	MutableSettings->CommissionPreviewAssets.Reset();
 
 	MutableSettings->PreviewMap = FSoftObjectPath(TEXT("/Game/Maps/L_MainMenu.L_MainMenu"));
 	MutableSettings->CommissionSelectionWidgetClass =
@@ -894,13 +895,13 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Commission dispatch can be selected as a second preview type"),
 		Widget->SetPreviewTypeForTesting(
 			EStoryWorkspacePreviewType::CommissionDispatch));
-	TestTrue(TEXT("Commission preview needs no Day or clue selection"),
+	TestFalse(TEXT("Commission preview cannot start without a formal Commission/NPC pair"),
 		Widget->CanStartPreviewForTesting());
 
 	const FStoryCommissionPreviewRequest Request =
 		Widget->BuildCommissionRequestForTesting();
 	TArray<FText> Errors;
-	TestTrue(TEXT("Commission page builds a self-contained valid request"),
+	TestFalse(TEXT("Commission page rejects the former fallback request"),
 		Request.Validate(Errors));
 	TestEqual(TEXT("Selection class comes from editor settings"),
 		Request.SelectionWidgetClass.Get(),
@@ -918,12 +919,15 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 	NPC->NPCID = TEXT("EditedNPC");
 	MutableSettings->bUseCommissionPreviewAssets = true;
 	MutableSettings->CommissionPreviewAssets = {{Commission, NPC}};
+	FPropertyChangedEvent SettingsChange(nullptr);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(MutableSettings, SettingsChange);
 	const auto AssetRequest = Widget->BuildCommissionRequestForTesting();
-	TestTrue(TEXT("Page reads enabled DA mode"), AssetRequest.bUseAssets);
+	TestTrue(TEXT("Page always builds formal DA mode"), AssetRequest.bUseAssets);
 	TestEqual(TEXT("Page reads configured DA rows"), AssetRequest.Assets.Num(), 1);
 	TestEqual(TEXT("Page forwards commission reference without replacement"), AssetRequest.Assets[0].Commission.Get(), Commission);
 	TestEqual(TEXT("Page forwards matched NPC reference"), AssetRequest.Assets[0].NPC.Get(), NPC);
 	TestTrue(TEXT("DA preview needs no catalog membership or business prerequisites"), AssetRequest.Validate(Errors));
+	TestTrue(TEXT("Configured formal DA pair enables preview"), Widget->CanStartPreviewForTesting());
 
 	NPC->DisplayName = FText::FromString(TEXT("Valid NPC name"));
 	Fixture.Catalog->NPCs.Add(NPC);

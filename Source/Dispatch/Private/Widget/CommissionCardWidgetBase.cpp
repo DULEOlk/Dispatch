@@ -63,15 +63,12 @@ bool UCommissionCardWidgetBase::InitializeCommissionCard(
 		? InDefinition
 		: nullptr;
 	CommissionIndex = CommissionDefinition ? InIndex : INDEX_NONE;
-	CommissionTitle = CommissionDefinition
-		? CommissionDefinition->Display.QuestTitle
-		: FText::GetEmpty();
-	CommissionSummary = CommissionDefinition
-		? CommissionDefinition->Display.QuestSummary
-		: FText::GetEmpty();
-	CommissionImage = CommissionDefinition
-		? CommissionDefinition->Display.QuestDetailImage.LoadSynchronous()
-		: nullptr;
+	const FCommissionPresentation Presentation = CommissionDefinition
+		? CommissionDefinition->GetResolvedPresentation()
+		: FCommissionPresentation();
+	CommissionTitle = Presentation.Title;
+	CommissionSummary = Presentation.Summary;
+	CommissionImage = Presentation.DetailImage.LoadSynchronous();
 	RefreshBoundWidgets();
 	OnCommissionCardUpdated();
 	return CommissionDefinition != nullptr && CommissionIndex >= 0;

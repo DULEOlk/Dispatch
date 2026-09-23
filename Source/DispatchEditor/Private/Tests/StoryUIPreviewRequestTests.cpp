@@ -3,6 +3,8 @@
 #include "Misc/AutomationTest.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Commission/CommissionDefinition.h"
+#include "NPC/NPCDefinition.h"
 #include "Quest/ClueDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
@@ -249,7 +251,14 @@ bool FStoryCommissionPreviewRequestValidationTest::RunTest(const FString& Parame
 	Request.PreviewMap = FSoftObjectPath(TEXT("/Game/Maps/L_MainMenu.L_MainMenu"));
 
 	TArray<FText> Errors;
-	TestTrue(TEXT("Commission preview needs no story assets"), Request.Validate(Errors));
+	TestFalse(TEXT("Commission preview rejects missing formal DA pairs"), Request.Validate(Errors));
+	TestTrue(TEXT("Missing formal data error is actionable"), ContainsError(Errors, TEXT("DA")));
+	auto* Commission = NewObject<UCommissionDefinition>();
+	Commission->CommissionID = TEXT("Preview.Request.Commission");
+	auto* NPC = NewObject<UNPCDefinition>();
+	NPC->NPCID = TEXT("Preview.Request.NPC");
+	Request.Assets = {{Commission, NPC}};
+	TestTrue(TEXT("Commission preview accepts a formal Commission/NPC pair"), Request.Validate(Errors));
 	TestTrue(TEXT("Complete commission request has no errors"), Errors.IsEmpty());
 
 	FStoryCommissionPreviewRequest MissingSelection = Request;
@@ -331,6 +340,11 @@ bool FStoryCommissionPreviewAssetContractTest::RunTest(const FString& Parameters
 	Request.CardWidgetClass = TSoftClassPtr<UCommissionCardWidgetBase>(CardPath);
 	Request.DispatchWidgetClass = TSoftClassPtr<UUserWidget>(DispatchPath);
 	Request.PreviewMap = UStoryWorkspaceEditorSettings::GetDefaultPreviewMapPath();
+	auto* Commission = NewObject<UCommissionDefinition>();
+	Commission->CommissionID = TEXT("Preview.AssetContract.Commission");
+	auto* NPC = NewObject<UNPCDefinition>();
+	NPC->NPCID = TEXT("Preview.AssetContract.NPC");
+	Request.Assets = {{Commission, NPC}};
 	TArray<FText> Errors;
 	TestTrue(TEXT("Default commission preview resources form a valid isolated request"),
 		Request.Validate(Errors));

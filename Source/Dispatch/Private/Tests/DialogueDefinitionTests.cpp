@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
 #include "Misc/AutomationTest.h"
+#include "Commission/CommissionDefinition.h"
 #include "Quest/DialogueDefinition.h"
 
 namespace Dispatch::DialogueDefinitionTests
@@ -55,6 +56,44 @@ bool FDialogueDefinitionValidationTest::RunTest(const FString& Parameters)
 	IncompleteLeadEffect.TargetID = TEXT("Lead.MissingCommission");
 	Dialogue->Nodes[0].Effects.Add(IncompleteLeadEffect);
 	TestFalse(TEXT("Lead effects require an owning commission"), Dialogue->ValidateDefinition(Error));
+
+	Dialogue->Nodes = {MakeLine(TEXT("Start"), TEXT("Choice")), MakeExit(TEXT("Exit"))};
+	FDialogueNodeDefinition ChoiceNode;
+	ChoiceNode.NodeID = TEXT("Choice");
+	ChoiceNode.Node.NodeType = EDialogueNodeType::ChoiceNode;
+	FDialogueChoiceOption InvalidChoice;
+	InvalidChoice.ChoiceID = TEXT("InvalidEffect");
+	InvalidChoice.ChoiceText = FText::FromString(TEXT("Invalid"));
+	InvalidChoice.NextNodeID = TEXT("Exit");
+	FDialogueEffect InvalidChoiceEffect;
+	InvalidChoiceEffect.Type = EDialogueEffectType::SetNamedResult;
+	InvalidChoiceEffect.TargetID = TEXT("Dialogue.Result");
+	InvalidChoice.Effects.Add(InvalidChoiceEffect);
+	ChoiceNode.Node.Choices.Add(InvalidChoice);
+	Dialogue->Nodes.Insert(ChoiceNode, 1);
+	TestFalse(TEXT("Choice effects use the same completeness validation as node effects"),
+		Dialogue->ValidateDefinition(Error));
+
+	Dialogue->Nodes[1].Node.Choices[0].Effects.Reset();
+	const FDialogueChoiceOption DuplicateChoice = Dialogue->Nodes[1].Node.Choices[0];
+	Dialogue->Nodes[1].Node.Choices.Add(DuplicateChoice);
+	TestFalse(TEXT("Duplicate choice IDs remain invalid when choices own effects"),
+		Dialogue->ValidateDefinition(Error));
+
+	UCommissionDefinition* ReferencedCommission = NewObject<UCommissionDefinition>();
+	Dialogue->Nodes[1].Node.Choices.SetNum(1);
+	Dialogue->Nodes[1].Node.Choices[0].ChoiceID = TEXT("OpenCommission");
+	FDialogueEffect OpenCommissionEffect;
+	OpenCommissionEffect.Type = EDialogueEffectType::OpenCommission;
+	OpenCommissionEffect.Commission = ReferencedCommission;
+	Dialogue->Nodes[1].Node.Choices[0].Effects.Add(OpenCommissionEffect);
+	TArray<TSoftObjectPtr<UObject>> DirectReferences;
+	Dialogue->GetDirectStoryContentReferences(DirectReferences);
+	TestTrue(TEXT("Catalog discovery includes commissions referenced directly by a choice effect"),
+		DirectReferences.ContainsByPredicate([ReferencedCommission](const TSoftObjectPtr<UObject>& Reference)
+		{
+			return Reference.Get() == ReferencedCommission;
+		}));
 	return true;
 }
 

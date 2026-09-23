@@ -3,6 +3,7 @@
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "Misc/AutomationTest.h"
+#include "Quest/ClueDefinition.h"
 #include "Quest/ClueSubsystem.h"
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/State/StoryWorldStateSubsystem.h"
@@ -82,6 +83,22 @@ bool FDailyWritingValidationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Exactly three well-formed sections validate"),
 		UDailyWritingSubsystem::ValidateTemplate(Day->DailyWriting, Error));
 	TestTrue(TEXT("Valid template leaves no diagnostic"), Error.IsEmpty());
+	UClueDefinition* FormalClue = NewObject<UClueDefinition>();
+	FormalClue->ClueID = TEXT("Clue.FormalWriting");
+	FormalClue->Title = FText::FromString(TEXT("Formal writing clue"));
+	FDailyWritingCondition& Conditions = Day->DailyWriting.Sections[0].Options[1].Conditions;
+	Conditions.RequiredClues.Add(FormalClue);
+	TArray<FName> ResolvedClueIDs;
+	Conditions.GetResolvedRequiredClueIDs(ResolvedClueIDs);
+	TestEqual(TEXT("Formal writing clue references override legacy clue IDs"),
+		ResolvedClueIDs, TArray<FName>({FormalClue->ClueID}));
+	TArray<TSoftObjectPtr<UObject>> DayReferences;
+	Day->GetDirectStoryContentReferences(DayReferences);
+	TestTrue(TEXT("Day exposes writing clue references to Catalog discovery"),
+		DayReferences.ContainsByPredicate([FormalClue](const TSoftObjectPtr<UObject>& Reference)
+		{
+			return Reference.Get() == FormalClue;
+		}));
 
 	Day->DailyWriting.Sections.Pop();
 	TestFalse(TEXT("A two-section day is rejected"),
