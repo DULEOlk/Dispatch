@@ -42,6 +42,9 @@ const FName SimpleClueTestA(TEXT("Clue.NotebookTest.A"));
 const FName SimpleClueTestB(TEXT("Clue.NotebookTest.B"));
 const FName SimpleClueTestC(TEXT("Clue.NotebookTest.C"));
 const FName SimpleClueTestD(TEXT("Clue.NotebookTest.D"));
+constexpr float NotebookTabDrawoutSourceWidth = 268.0f;
+constexpr float NotebookTabOriginalSourceWidth = 256.0f;
+constexpr float NotebookTabFixedRootInsetPixels = 12.0f;
 }
 
 float UPlayerNotebookWidget::ResolveQuestTabBodyOffset(
@@ -51,13 +54,13 @@ float UPlayerNotebookWidget::ResolveQuestTabBodyOffset(
 {
 	if (bPressed)
 	{
-		return 1.0f;
+		return -3.0f;
 	}
 	if (bHovered)
 	{
-		return -2.0f;
+		return -8.0f;
 	}
-	return bSelected ? -1.0f : 0.0f;
+	return bSelected ? -3.0f : 0.0f;
 }
 
 float UPlayerNotebookWidget::ResolveQuestTabBodyScale(
@@ -65,15 +68,7 @@ float UPlayerNotebookWidget::ResolveQuestTabBodyScale(
 	const bool bHovered,
 	const bool bPressed)
 {
-	if (bPressed)
-	{
-		return 0.98f;
-	}
-	if (bHovered)
-	{
-		return 1.05f;
-	}
-	return bSelected ? 1.02f : 1.0f;
+	return 1.0f;
 }
 
 void UPlayerNotebookWidget::InitializeNotebookTabInteraction()
@@ -734,6 +729,15 @@ void UPlayerNotebookWidget::NativeConstruct()
 	ActivateModalPresentation(Cast<ADispatchPlayerController>(GetOwningPlayer()));
 }
 
+void UPlayerNotebookWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+
+	ResolveNotebookTabBindings();
+	ConfigureNotebookTabAppearance();
+	ConfigureNotebookTabDrawoutLayouts();
+}
+
 void UPlayerNotebookWidget::NativeDestruct()
 {
 	UnbindNotebookTabInteraction();
@@ -886,6 +890,7 @@ void UPlayerNotebookWidget::BindNotebookTabInteraction()
 		: ClueTabBodyCurrentScale;
 	ClueTabBodyBaseScale = ClueTabBodyImage->GetRenderTransform().Scale / SafeClueScale;
 	ConfigureNotebookTabAppearance();
+	ConfigureNotebookTabDrawoutLayouts();
 	UpdateNotebookTabTargets();
 	QuestTabBodyCurrentOffsetX = QuestTabBodyTargetOffsetX;
 	QuestTabBodyCurrentScale = QuestTabBodyTargetScale;
@@ -949,6 +954,52 @@ void UPlayerNotebookWidget::ConfigureNotebookTabAppearance()
 	ConfigureTab(QuestTabButton, QuestTabBodyImage, QuestTabFixedRootImage);
 	ConfigureTab(BagTabButton, BagTabBodyImage, BagTabFixedRootImage);
 	ConfigureTab(ClueTabButton, ClueTabBodyImage, ClueTabFixedRootImage);
+
+	if (UTexture2D* BagFixedRootTexture = LoadObject<UTexture2D>(
+		nullptr,
+		TEXT("/Game/UI/Inventory_UI/Tabs/T_NotebookTab_Inventory_Bronze_FixedRoot_UI256.T_NotebookTab_Inventory_Bronze_FixedRoot_UI256")))
+	{
+		BagTabFixedRootImage->SetBrushFromTexture(BagFixedRootTexture, false);
+	}
+	if (UTexture2D* ClueFixedRootTexture = LoadObject<UTexture2D>(
+		nullptr,
+		TEXT("/Game/UI/Inventory_UI/Tabs/T_NotebookTab_Clue_Silver_FixedRoot_UI256.T_NotebookTab_Clue_Silver_FixedRoot_UI256")))
+	{
+		ClueTabFixedRootImage->SetBrushFromTexture(ClueFixedRootTexture, false);
+	}
+}
+
+void UPlayerNotebookWidget::ConfigureNotebookTabDrawoutLayouts()
+{
+	const auto ConfigureTabLayout = [](UButton* Button, bool& bCaptured, FVector2D& BasePosition, FVector2D& BaseSize)
+	{
+		UCanvasPanelSlot* TabSlot = Cast<UCanvasPanelSlot>(Button ? Button->Slot : nullptr);
+		if (!TabSlot)
+		{
+			return;
+		}
+
+		if (!bCaptured)
+		{
+			BasePosition = TabSlot->GetPosition();
+			BaseSize = TabSlot->GetSize();
+			bCaptured = true;
+		}
+
+		if (BaseSize.X <= 0.0f)
+		{
+			return;
+		}
+
+		const float DrawoutWidthScale = NotebookTabDrawoutSourceWidth / NotebookTabOriginalSourceWidth;
+		const float RootInset = BaseSize.X * NotebookTabFixedRootInsetPixels / NotebookTabOriginalSourceWidth;
+		TabSlot->SetSize(FVector2D(BaseSize.X * DrawoutWidthScale, BaseSize.Y));
+		TabSlot->SetPosition(BasePosition - FVector2D(RootInset, 0.0f));
+	};
+
+	ConfigureTabLayout(QuestTabButton, bQuestTabDrawoutLayoutCaptured, QuestTabBaseSlotPosition, QuestTabBaseSlotSize);
+	ConfigureTabLayout(BagTabButton, bBagTabDrawoutLayoutCaptured, BagTabBaseSlotPosition, BagTabBaseSlotSize);
+	ConfigureTabLayout(ClueTabButton, bClueTabDrawoutLayoutCaptured, ClueTabBaseSlotPosition, ClueTabBaseSlotSize);
 }
 
 void UPlayerNotebookWidget::UpdateNotebookTabTargets()

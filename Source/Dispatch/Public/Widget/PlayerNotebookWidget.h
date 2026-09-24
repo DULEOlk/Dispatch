@@ -190,6 +190,7 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -306,6 +307,7 @@ private:
 	void BindNotebookTabInteraction();
 	void UnbindNotebookTabInteraction();
 	void ConfigureNotebookTabAppearance();
+	void ConfigureNotebookTabDrawoutLayouts();
 	void UpdateNotebookTabTargets();
 	void ApplyNotebookTabBodyTransforms();
 
@@ -459,6 +461,15 @@ private:
 	bool bClueTabHovered = false;
 	bool bClueTabPressed = false;
 	bool bQuestTabInteractionBound = false;
+	bool bQuestTabDrawoutLayoutCaptured = false;
+	FVector2D QuestTabBaseSlotPosition = FVector2D::ZeroVector;
+	FVector2D QuestTabBaseSlotSize = FVector2D::ZeroVector;
+	bool bBagTabDrawoutLayoutCaptured = false;
+	FVector2D BagTabBaseSlotPosition = FVector2D::ZeroVector;
+	FVector2D BagTabBaseSlotSize = FVector2D::ZeroVector;
+	bool bClueTabDrawoutLayoutCaptured = false;
+	FVector2D ClueTabBaseSlotPosition = FVector2D::ZeroVector;
+	FVector2D ClueTabBaseSlotSize = FVector2D::ZeroVector;
 	float QuestTabBodyCurrentOffsetX = 0.0f;
 	float QuestTabBodyTargetOffsetX = 0.0f;
 	float QuestTabBodyCurrentScale = 1.0f;

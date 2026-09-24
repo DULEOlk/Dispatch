@@ -6,7 +6,9 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Tests/AutomationEditorCommon.h"
 
@@ -22,26 +24,26 @@ bool FNotebookTabInteractionStateTest::RunTest(const FString& Parameters)
 		UPlayerNotebookWidget::ResolveQuestTabBodyOffset(false, false, false),
 		0.0f);
 	TestEqual(
-		TEXT("Hover exposes the clickable tab"),
+		TEXT("Hover pulls the card body out from under its fixed root"),
 		UPlayerNotebookWidget::ResolveQuestTabBodyOffset(false, true, false),
-		-2.0f);
+		-8.0f);
 	TestEqual(
-		TEXT("The selected quest tab stays exposed after the pointer leaves"),
+		TEXT("The selected quest tab remains slightly drawn out after the pointer leaves"),
 		UPlayerNotebookWidget::ResolveQuestTabBodyOffset(true, false, false),
-		-1.0f);
+		-3.0f);
 	TestEqual(
-		TEXT("Hovering the selected quest tab still produces visible feedback"),
+		TEXT("Hovering the selected quest tab fully draws the card out"),
 		UPlayerNotebookWidget::ResolveQuestTabBodyOffset(true, true, false),
-		-2.0f);
+		-8.0f);
 	TestEqual(
-		TEXT("Pressing pushes the movable body back toward its fixed root"),
+		TEXT("Pressing keeps the card body inside the fixed root"),
 		UPlayerNotebookWidget::ResolveQuestTabBodyOffset(true, true, true),
-		1.0f);
+		-3.0f);
 
 	TestEqual(TEXT("Idle scale"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(false, false, false), 1.0f);
-	TestEqual(TEXT("Selected scale"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(true, false, false), 1.02f);
-	TestEqual(TEXT("Hover scale"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(true, true, false), 1.05f);
-	TestEqual(TEXT("Pressed scale"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(true, true, true), 0.98f);
+	TestEqual(TEXT("Selected card retains its source proportions"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(true, false, false), 1.0f);
+	TestEqual(TEXT("Hovered card retains its source proportions"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(true, true, false), 1.0f);
+	TestEqual(TEXT("Pressed card retains its source proportions"), UPlayerNotebookWidget::ResolveQuestTabBodyScale(true, true, true), 1.0f);
 
 	return true;
 }
@@ -116,10 +118,37 @@ bool FNotebookTabInteractionBlueprintBindingsTest::RunTest(const FString& Parame
 	{
 		TestEqual(TEXT("The body does not consume pointer input"), BodyImage->GetVisibility(), ESlateVisibility::HitTestInvisible);
 		TestEqual(TEXT("The fixed root does not consume pointer input"), FixedRootImage->GetVisibility(), ESlateVisibility::HitTestInvisible);
-		TestEqual(TEXT("The selected quest body starts slightly offset"), BodyImage->GetRenderTransform().Translation.X, -1.0);
-		TestEqual(TEXT("The selected quest body starts slightly enlarged"), BodyImage->GetRenderTransform().Scale.X, 1.02);
-		TestEqual(TEXT("The body scales from its fixed right edge"), BodyImage->GetRenderTransformPivot().X, 1.0);
+		TestEqual(TEXT("The selected quest body rests slightly inside its fixed root"), BodyImage->GetRenderTransform().Translation.X, -3.0);
+		TestEqual(TEXT("The selected quest body keeps its source proportions"), BodyImage->GetRenderTransform().Scale.X, 1.0);
+		TestEqual(TEXT("The body keeps a fixed-root pivot for source compatibility"), BodyImage->GetRenderTransformPivot().X, 1.0);
 		TestEqual(TEXT("The fixed root remains unmoved"), FixedRootImage->GetRenderTransform().Translation.X, 0.0);
+	}
+	if (UCanvasPanelSlot* QuestTabSlot = Cast<UCanvasPanelSlot>(QuestButton ? QuestButton->Slot : nullptr))
+	{
+		TestEqual(TEXT("The drawout card keeps its original body width instead of being horizontally compressed"), QuestTabSlot->GetSize().X, 183.203125);
+		TestEqual(TEXT("The drawout card preserves the established tag height"), QuestTabSlot->GetSize().Y, 113.0);
+	}
+	else
+	{
+		AddError(TEXT("The quest tab must be hosted by a CanvasPanel slot so its extended body and fixed root share a layout."));
+	}
+	if (UCanvasPanelSlot* BagTabSlot = Cast<UCanvasPanelSlot>(BagButton ? BagButton->Slot : nullptr))
+	{
+		TestEqual(TEXT("The bag drawout card uses the same extended width as the quest tab"), BagTabSlot->GetSize().X, 183.203125);
+		TestEqual(TEXT("The bag drawout card preserves the established tag height"), BagTabSlot->GetSize().Y, 113.0);
+	}
+	else
+	{
+		AddError(TEXT("The bag tab must use the same CanvasPanel drawout layout as the quest tab."));
+	}
+	if (UCanvasPanelSlot* ClueTabSlot = Cast<UCanvasPanelSlot>(ClueButton ? ClueButton->Slot : nullptr))
+	{
+		TestEqual(TEXT("The clue drawout card uses the same extended width as the quest tab"), ClueTabSlot->GetSize().X, 183.203125);
+		TestEqual(TEXT("The clue drawout card preserves the established tag height"), ClueTabSlot->GetSize().Y, 113.0);
+	}
+	else
+	{
+		AddError(TEXT("The clue tab must use the same CanvasPanel drawout layout as the quest tab."));
 	}
 	if (BagBodyImage && BagFixedRootImage)
 	{
@@ -128,6 +157,10 @@ bool FNotebookTabInteractionBlueprintBindingsTest::RunTest(const FString& Parame
 		TestEqual(TEXT("The unselected bag body starts at normal scale"), BagBodyImage->GetRenderTransform().Scale.X, 1.0);
 		TestEqual(TEXT("The bag body scales from its fixed right edge"), BagBodyImage->GetRenderTransformPivot().X, 1.0);
 		TestEqual(TEXT("The fixed bag root remains unmoved"), BagFixedRootImage->GetRenderTransform().Translation.X, 0.0);
+		TestEqual(
+			TEXT("The bag fixed root uses the bronze drawout texture"),
+			GetPathNameSafe(BagFixedRootImage->GetBrush().GetResourceObject()),
+			FString(TEXT("/Game/UI/Inventory_UI/Tabs/T_NotebookTab_Inventory_Bronze_FixedRoot_UI256.T_NotebookTab_Inventory_Bronze_FixedRoot_UI256")));
 	}
 	if (ClueBodyImage && ClueFixedRootImage)
 	{
@@ -136,21 +169,25 @@ bool FNotebookTabInteractionBlueprintBindingsTest::RunTest(const FString& Parame
 		TestEqual(TEXT("The unselected clue body starts at normal scale"), ClueBodyImage->GetRenderTransform().Scale.X, 1.0);
 		TestEqual(TEXT("The clue body scales from its fixed right edge"), ClueBodyImage->GetRenderTransformPivot().X, 1.0);
 		TestEqual(TEXT("The fixed clue root remains unmoved"), ClueFixedRootImage->GetRenderTransform().Translation.X, 0.0);
+		TestEqual(
+			TEXT("The clue fixed root uses the silver drawout texture"),
+			GetPathNameSafe(ClueFixedRootImage->GetBrush().GetResourceObject()),
+			FString(TEXT("/Game/UI/Inventory_UI/Tabs/T_NotebookTab_Clue_Silver_FixedRoot_UI256.T_NotebookTab_Clue_Silver_FixedRoot_UI256")));
 	}
 
 	if (BagButton && BagBodyImage)
 	{
 		BagButton->OnHovered.Broadcast();
 		Notebook->InitializeNotebookTabInteraction();
-		TestEqual(TEXT("Hovering the bag uses the same scale as the quest tab"), BagBodyImage->GetRenderTransform().Scale.X, 1.05);
-		TestEqual(TEXT("Hovering the bag uses the same offset as the quest tab"), BagBodyImage->GetRenderTransform().Translation.X, -2.0);
+		TestEqual(TEXT("Hovering the bag keeps the same undistorted scale as the quest tab"), BagBodyImage->GetRenderTransform().Scale.X, 1.0);
+		TestEqual(TEXT("Hovering the bag uses the same full drawout offset as the quest tab"), BagBodyImage->GetRenderTransform().Translation.X, -8.0);
 	}
 	if (ClueButton && ClueBodyImage)
 	{
 		ClueButton->OnHovered.Broadcast();
 		Notebook->InitializeNotebookTabInteraction();
-		TestEqual(TEXT("Hovering the clue uses the same scale as the quest tab"), ClueBodyImage->GetRenderTransform().Scale.X, 1.05);
-		TestEqual(TEXT("Hovering the clue uses the same offset as the quest tab"), ClueBodyImage->GetRenderTransform().Translation.X, -2.0);
+		TestEqual(TEXT("Hovering the clue keeps the same undistorted scale as the quest tab"), ClueBodyImage->GetRenderTransform().Scale.X, 1.0);
+		TestEqual(TEXT("Hovering the clue uses the same full drawout offset as the quest tab"), ClueBodyImage->GetRenderTransform().Translation.X, -8.0);
 	}
 
 	Notebook->RemoveFromParent();
