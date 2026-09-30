@@ -6,6 +6,8 @@
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
+#include "Components/HorizontalBox.h"
+#include "Widget/PreparationSlotWidgetBase.h"
 #include "Engine/Texture2D.h"
 #include "Commission/CommissionDefinition.h"
 #include "NPC/NPCDefinition.h"
@@ -79,13 +81,19 @@ bool FCommissionDispatchAuthoredBindingsTest::RunTest(const FString& Parameters)
 	}
 	auto* Title = CastChecked<UTextBlock>(UI->GetWidgetFromName(TEXT("Text_CommissionTitle")));
 	const FText DesignerTitle = Title->GetText();
-	UI->TakeWidget();
+	const auto Slate = UI->TakeWidget();
 	TestTrue(TEXT("No initialization preserves designer placeholder"), Title->GetText().EqualTo(DesignerTitle));
 	for (int32 SlotIndex = 0; SlotIndex < 3; ++SlotIndex)
 	{
-		const FName ButtonName(*FString::Printf(TEXT("Button_PreparationSlot%d"), SlotIndex));
-		TestNotNull(*FString::Printf(TEXT("Preparation slot %d has an interactive overlay"), SlotIndex),
-			Cast<UButton>(UI->GetWidgetFromName(ButtonName)));
+		auto* Row = Cast<UHorizontalBox>(UI->GetWidgetFromName(TEXT("Box_PreparationSlots")));
+		auto* Child = Row ? Cast<UPreparationSlotWidgetBase>(Row->GetChildAt(SlotIndex)) : nullptr;
+		if (TestNotNull(TEXT("Authored slot uses reusable interactive widget"), Child))
+		{
+			auto* Button = Cast<UButton>(Child->GetWidgetFromName(TEXT("Button_PreparationSlot")));
+			if (TestNotNull(TEXT("Real child button replaces obsolete overlay"), Button))
+				TestTrue(TEXT("Button click is bound"), Button->OnClicked.IsBound());
+			TestTrue(TEXT("Slot click is forwarded to dossier"), Child->OnSlotClickedNative.IsBound());
+		}
 	}
 	FCommissionDispatchPresentation Data;
 	Data.CommissionTitle = FText::FromString(TEXT("Runtime replacement"));

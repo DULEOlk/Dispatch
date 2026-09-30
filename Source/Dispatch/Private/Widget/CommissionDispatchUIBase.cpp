@@ -11,12 +11,15 @@
 #include "GameFramework/PlayerController.h"
 #include "Input/Reply.h"
 #include "InputCoreTypes.h"
+#include "Widget/PreparationSlotWidgetBase.h"
+#include "Widget/PreparationSelectionWidgetBase.h"
+#include "Components/HorizontalBox.h"
+#include "Components/SizeBox.h"
 
 UCommissionDispatchUIBase::UCommissionDispatchUIBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	PreparationPageClass = TSoftClassPtr<UUserWidget>(FSoftObjectPath(
-		TEXT("/Game/BluePrints/Widget/Menu/Quest/NewWidgetBlueprint.NewWidgetBlueprint_C")));
+	SetIsFocusable(true);
 }
 
 bool UCommissionDispatchUIBase::InitializeFromDefinitions(const UCommissionDefinition* Commission, const UNPCDefinition* NPC)
@@ -67,6 +70,9 @@ bool UCommissionDispatchUIBase::InitializePreviewDraft(
 		return false;
 	}
 
+	const bool bRestoreOwnedFocus = GetOwningPlayer() && IsInViewport()
+        && (HasUserFocus(GetOwningPlayer()) || HasUserFocusedDescendants(GetOwningPlayer()));
+	ResetDeskNavigation();
 	DraftCommissionID = Commission->CommissionID;
 	DraftNPCID = NPC->NPCID;
 	AvailablePreviewPreparations = InAvailablePreparations;
@@ -77,12 +83,13 @@ bool UCommissionDispatchUIBase::InitializePreviewDraft(
 	bReturnRequested = false;
 
 	InitializeFromDefinitions(Commission, NPC);
+    if (bRestoreOwnedFocus) SetUserFocus(GetOwningPlayer());
 	return true;
 }
 
 bool UCommissionDispatchUIBase::SelectPreparationSlot(const int32 SlotIndex)
 {
-	if (bPreviewDispatchConfirmed || !PreviewDraftSlots.IsValidIndex(SlotIndex))
+	if (bReturnRequested || bPreviewDispatchConfirmed || !PreviewDraftSlots.IsValidIndex(SlotIndex))
 	{
 		return false;
 	}
@@ -90,65 +97,71 @@ bool UCommissionDispatchUIBase::SelectPreparationSlot(const int32 SlotIndex)
 	return true;
 }
 
-bool UCommissionDispatchUIBase::OpenPreparationPageForSlot(const int32 SlotIndex)
+bool UCommissionDispatchUIBase::IsPreparationPageOpen() const
 {
-	if (IsPreparationPageOpen() || !SelectPreparationSlot(SlotIndex))
-	{
-		return false;
-	}
-
-	UClass* PageClass = PreparationPageClass.LoadSynchronous();
-	if (PageClass == nullptr)
-	{
-		return false;
-	}
-
-	UUserWidget* Page = nullptr;
-	if (APlayerController* Player = GetOwningPlayer())
-	{
-		Page = CreateWidget<UUserWidget>(Player, PageClass);
-	}
-	else if (UWorld* World = GetWorld())
-	{
-		Page = CreateWidget<UUserWidget>(World, PageClass);
-	}
-	if (Page == nullptr)
-	{
-		return false;
-	}
-
-	if (!AddPreparationPageControls(Page, SlotIndex))
-	{
-		return false;
-	}
-	ActivePreparationPage = Page;
-	SetVisibility(ESlateVisibility::Collapsed);
-	Page->SetIsFocusable(true);
-	Page->AddToViewport(100);
-	if (APlayerController* Player = GetOwningPlayer())
-	{
-		FInputModeUIOnly InputMode;
-		InputMode.SetWidgetToFocus(Page->TakeWidget());
-		Player->SetInputMode(InputMode);
-	}
-	return true;
+    return DeskState == EDeskState::MovingToPreparation || DeskState == EDeskState::Preparation;
 }
+UUserWidget* UCommissionDispatchUIBase::GetPreparationPage() const { return PreparationSelection; }
 
+bool UCommissionDispatchUIBase::OpenPreparationPageForSlot(int32 SlotIndex)
+{
+    if (DeskState != EDeskState::Dossier || !Canvas_DeskContent || !Canvas_Root || !PreparationSelection
+        || !SelectPreparationSlot(SlotIndex)) return false;
+    PreparationSelection->SetSelectedSlotIndex(SlotIndex);
+    DeskState = EDeskState::MovingToPreparation;
+    RefreshDeskNavigation();
+    if (GetOwningPlayer()) SetUserFocus(GetOwningPlayer());
+    return true;
+}
 void UCommissionDispatchUIBase::ClosePreparationPage()
 {
-	if (!IsPreparationPageOpen())
-	{
-		return;
-	}
-	ActivePreparationPage->RemoveFromParent();
-	ActivePreparationPage = nullptr;
-	SetVisibility(ESlateVisibility::Visible);
-	if (APlayerController* Player = GetOwningPlayer())
-	{
-		FInputModeUIOnly InputMode;
-		InputMode.SetWidgetToFocus(TakeWidget());
-		Player->SetInputMode(InputMode);
-	}
+    if (!IsPreparationPageOpen()) return;
+    DeskState = EDeskState::MovingToDossier;
+    RefreshDeskNavigation();
+    if (GetOwningPlayer()) SetUserFocus(GetOwningPlayer());
+}
+void UCommissionDispatchUIBase::ResetDeskNavigation()
+{
+    DeskState = EDeskState::Dossier;
+    DeskProgress = 0.f;
+    RefreshDeskNavigation();
+}
+void UCommissionDispatchUIBase::RefreshDeskNavigation()
+{
+    if (Canvas_DeskContent)
+        Canvas_DeskContent->SetRenderTranslation(FVector2D(-850.f * DeskProgress * DeskProgress * (3.f - 2.f * DeskProgress), 0.f));
+    if (Canvas_Root) Canvas_Root->SetVisibility(DeskState == EDeskState::Dossier
+        ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::HitTestInvisible);
+    if (PreparationSelection) PreparationSelection->SetVisibility(DeskState == EDeskState::Preparation
+        ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::HitTestInvisible);
+}
+void UCommissionDispatchUIBase::NativeTick(const FGeometry& Geometry, float DeltaTime)
+{
+    Super::NativeTick(Geometry, DeltaTime);
+    if (IsDesignTime()) return;
+    const bool bForward = DeskState == EDeskState::MovingToPreparation;
+    if (!bForward && DeskState != EDeskState::MovingToDossier) return;
+    DeskProgress = FMath::Clamp(DeskProgress + (bForward ? 1.f : -1.f) * FMath::Max(0.f, DeltaTime) / .85f, 0.f, 1.f);
+    const bool bReached = bForward ? DeskProgress >= 1.f : DeskProgress <= 0.f;
+    if (bReached) DeskState = bForward ? EDeskState::Preparation : EDeskState::Dossier;
+    RefreshDeskNavigation();
+    if (bReached && GetOwningPlayer())
+    {
+        if (bForward && PreparationSelection) PreparationSelection->FocusReturnButton();
+        else if (BoundPreparationSlots.IsValidIndex(SelectedPreparationSlotIndex))
+            BoundPreparationSlots[SelectedPreparationSlotIndex]->FocusSlotButton();
+    }
+}
+FReply UCommissionDispatchUIBase::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+{
+    if (Event.GetKey() == EKeys::Escape && DeskState != EDeskState::Dossier)
+    {
+        ClosePreparationPage();
+        return FReply::Handled();
+    }
+    if (DeskState == EDeskState::MovingToPreparation || DeskState == EDeskState::MovingToDossier)
+        return FReply::Handled();
+    return Super::NativeOnPreviewKeyDown(Geometry, Event);
 }
 
 bool UCommissionDispatchUIBase::ChoosePreviewPreparation(const int32 PreparationIndex)
@@ -180,7 +193,7 @@ bool UCommissionDispatchUIBase::ChoosePreviewPreparation(const int32 Preparation
 
 bool UCommissionDispatchUIBase::RequestPreviewDispatch()
 {
-	if (bPreviewDispatchConfirmed || DraftCommissionID.IsNone() || DraftNPCID.IsNone())
+	if (DeskState != EDeskState::Dossier || bReturnRequested || bPreviewDispatchConfirmed || DraftCommissionID.IsNone() || DraftNPCID.IsNone())
 	{
 		return false;
 	}
@@ -197,7 +210,7 @@ bool UCommissionDispatchUIBase::RequestPreviewDispatch()
 
 void UCommissionDispatchUIBase::RequestReturn()
 {
-	if (bPreviewDispatchConfirmed || bReturnRequested)
+	if (DeskState != EDeskState::Dossier || bPreviewDispatchConfirmed || bReturnRequested)
 	{
 		return;
 	}
@@ -208,129 +221,58 @@ void UCommissionDispatchUIBase::RequestReturn()
 void UCommissionDispatchUIBase::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+    // Author the entire desk, but never widen the player's visible area.
+    if (auto* DeskViewport = Cast<USizeBox>(GetWidgetFromName(TEXT("Size_DeskViewport"))))
+    {
+        DeskViewport->SetWidthOverride(IsDesignTime() ? 3240.f : 1920.f);
+        DeskViewport->SetClipping(IsDesignTime() ? EWidgetClipping::Inherit : EWidgetClipping::ClipToBoundsAlways);
+    }
 	RefreshPresentation();
 }
 
 void UCommissionDispatchUIBase::NativeConstruct()
 {
-	Super::NativeConstruct();
-	EnsurePreparationSlotButtons();
+    Super::NativeConstruct();
+    ResetDeskNavigation();
+    EnsurePreparationSlotButtons();
+    // Hit-test visibility does not exclude keyboard navigation. Keep focus in
+    // the active authored region without applying a disabled visual tint.
+    if (Canvas_Root) Canvas_Root->SetAllNavigationRules(EUINavigationRule::Wrap, NAME_None);
+    if (PreparationSelection)
+    {
+        PreparationSelection->SetAllNavigationRules(EUINavigationRule::Wrap, NAME_None);
+        PreparationSelection->OnReturnRequestedNative.RemoveAll(this);
+        PreparationSelection->OnReturnRequestedNative.AddUObject(this, &ThisClass::ClosePreparationPage);
+    }
 }
-
+void UCommissionDispatchUIBase::UnbindPreparationSlots()
+{
+    for (const auto& PreparationSlot : BoundPreparationSlots)
+        if (PreparationSlot) PreparationSlot->OnSlotClickedNative.RemoveAll(this);
+    BoundPreparationSlots.Reset();
+}
 void UCommissionDispatchUIBase::NativeDestruct()
 {
-	ClosePreparationPage();
-	Super::NativeDestruct();
+    UnbindPreparationSlots();
+    if (PreparationSelection) PreparationSelection->OnReturnRequestedNative.RemoveAll(this);
+    ResetDeskNavigation();
+    Super::NativeDestruct();
 }
-
-FReply UCommissionDispatchUIBase::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
-{
-	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && !IsPreparationPageOpen() && WidgetTree)
-	{
-		for (int32 SlotIndex = 0; SlotIndex < 3; ++SlotIndex)
-		{
-			const FName FrameName(*FString::Printf(TEXT("Image_PreparationSlot%dFrame"), SlotIndex + 1));
-			if (UWidget* Frame = WidgetTree->FindWidget(FrameName))
-			{
-				if (Frame->GetCachedGeometry().IsUnderLocation(InMouseEvent.GetScreenSpacePosition())
-					&& OpenPreparationPageForSlot(SlotIndex))
-				{
-					return FReply::Handled();
-				}
-			}
-		}
-	}
-	return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
-}
-
 void UCommissionDispatchUIBase::EnsurePreparationSlotButtons()
 {
-	if (!WidgetTree)
-	{
-		return;
-	}
-	for (int32 SlotIndex = 0; SlotIndex < 3; ++SlotIndex)
-	{
-		const FName FrameName(*FString::Printf(TEXT("Image_PreparationSlot%dFrame"), SlotIndex + 1));
-		const FName ButtonName(*FString::Printf(TEXT("Button_PreparationSlot%d"), SlotIndex));
-		UWidget* Frame = WidgetTree->FindWidget(FrameName);
-		UCanvasPanelSlot* FrameSlot = Frame ? Cast<UCanvasPanelSlot>(Frame->Slot) : nullptr;
-		UCanvasPanel* ParentCanvas = FrameSlot ? Cast<UCanvasPanel>(FrameSlot->Parent) : nullptr;
-		if (!ParentCanvas)
-		{
-			continue;
-		}
-		UButton* Button = Cast<UButton>(WidgetTree->FindWidget(ButtonName));
-		if (!Button)
-		{
-			Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), ButtonName);
-			UCanvasPanelSlot* ButtonSlot = ParentCanvas->AddChildToCanvas(Button);
-			ButtonSlot->SetLayout(FrameSlot->GetLayout());
-			ButtonSlot->SetAlignment(FrameSlot->GetAlignment());
-			ButtonSlot->SetAutoSize(FrameSlot->GetAutoSize());
-			ButtonSlot->SetZOrder(FrameSlot->GetZOrder() + 1000);
-			FButtonStyle Style = Button->GetStyle();
-			Style.Normal.DrawAs = ESlateBrushDrawType::NoDrawType;
-			Style.Hovered.DrawAs = ESlateBrushDrawType::NoDrawType;
-			Style.Pressed.DrawAs = ESlateBrushDrawType::NoDrawType;
-			Button->SetStyle(Style);
-		}
-		switch (SlotIndex)
-		{
-		case 0: Button->OnClicked.AddUniqueDynamic(this, &UCommissionDispatchUIBase::HandlePreparationSlot0Clicked); break;
-		case 1: Button->OnClicked.AddUniqueDynamic(this, &UCommissionDispatchUIBase::HandlePreparationSlot1Clicked); break;
-		case 2: Button->OnClicked.AddUniqueDynamic(this, &UCommissionDispatchUIBase::HandlePreparationSlot2Clicked); break;
-		default: break;
-		}
-	}
+    UnbindPreparationSlots();
+    auto* Row = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("Box_PreparationSlots")));
+    if (!Row || Row->GetChildrenCount() != 3) return;
+    for (int32 I = 0; I < 3; ++I)
+    {
+        auto* PreparationSlot = Cast<UPreparationSlotWidgetBase>(Row->GetChildAt(I));
+        if (!PreparationSlot) { UnbindPreparationSlots(); return; }
+        PreparationSlot->SetSlotIndex(I);
+        PreparationSlot->OnSlotClickedNative.AddUObject(this, &ThisClass::HandlePreparationSlotClicked);
+        BoundPreparationSlots.Add(PreparationSlot);
+    }
 }
-
-bool UCommissionDispatchUIBase::AddPreparationPageControls(UUserWidget* Page, const int32 SlotIndex)
-{
-	UCanvasPanel* Canvas = Page && Page->WidgetTree ? Cast<UCanvasPanel>(Page->WidgetTree->RootWidget) : nullptr;
-	if (!Canvas)
-	{
-		return false;
-	}
-	FVector2D PaperPosition(548.0, 0.0);
-	FVector2D PaperSize(673.0, 1000.0);
-	if (UImage* Paper = Cast<UImage>(Page->WidgetTree->FindWidget(TEXT("Image_0"))))
-	{
-		if (UCanvasPanelSlot* PaperSlot = Cast<UCanvasPanelSlot>(Paper->Slot))
-		{
-			PaperPosition = PaperSlot->GetPosition();
-			PaperSize = PaperSlot->GetSize();
-		}
-	}
-
-	UTextBlock* SelectionText = Page->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text_SelectedPreparationSlot"));
-	SelectionText->SetText(FText::Format(NSLOCTEXT("Commission", "SelectedDeliverySlot", "选择交付物 · 第 {0} 格"), FText::AsNumber(SlotIndex + 1)));
-	SelectionText->SetColorAndOpacity(FSlateColor(FLinearColor(0.15f, 0.09f, 0.05f)));
-	FSlateFontInfo Font = SelectionText->GetFont();
-	Font.Size = 24;
-	SelectionText->SetFont(Font);
-	UCanvasPanelSlot* TextSlot = Canvas->AddChildToCanvas(SelectionText);
-	TextSlot->SetPosition(PaperPosition + FVector2D(35.0, 75.0));
-	TextSlot->SetSize(FVector2D(FMath::Max(280.0, PaperSize.X - 190.0), 48.0));
-	TextSlot->SetZOrder(10);
-
-	UButton* CloseButton = Page->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Button_ReturnToDossier"));
-	UTextBlock* CloseText = Page->WidgetTree->ConstructWidget<UTextBlock>();
-	CloseText->SetText(NSLOCTEXT("Commission", "ReturnToDossier", "返回卷宗"));
-	CloseText->SetColorAndOpacity(FSlateColor(FLinearColor::Black));
-	CloseButton->AddChild(CloseText);
-	CloseButton->OnClicked.AddDynamic(this, &UCommissionDispatchUIBase::HandlePreparationPageCloseClicked);
-	UCanvasPanelSlot* CloseSlot = Canvas->AddChildToCanvas(CloseButton);
-	CloseSlot->SetPosition(PaperPosition + FVector2D(FMath::Max(300.0, PaperSize.X - 160.0), 72.0));
-	CloseSlot->SetSize(FVector2D(130.0, 42.0));
-	CloseSlot->SetZOrder(10);
-	return true;
-}
-
-void UCommissionDispatchUIBase::HandlePreparationSlot0Clicked() { OpenPreparationPageForSlot(0); }
-void UCommissionDispatchUIBase::HandlePreparationSlot1Clicked() { OpenPreparationPageForSlot(1); }
-void UCommissionDispatchUIBase::HandlePreparationSlot2Clicked() { OpenPreparationPageForSlot(2); }
-void UCommissionDispatchUIBase::HandlePreparationPageCloseClicked() { ClosePreparationPage(); }
+void UCommissionDispatchUIBase::HandlePreparationSlotClicked(int32 SlotIndex) { OpenPreparationPageForSlot(SlotIndex); }
 
 void UCommissionDispatchUIBase::RefreshPresentation()
 {

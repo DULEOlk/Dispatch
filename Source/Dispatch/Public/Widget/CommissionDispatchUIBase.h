@@ -12,6 +12,9 @@ class UTexture2D;
 class UUserWidget;
 class UCommissionDefinition;
 class UNPCDefinition;
+class UCanvasPanel;
+class UPreparationSelectionWidgetBase;
+class UPreparationSlotWidgetBase;
 
 DECLARE_MULTICAST_DELEGATE(FOnCommissionDispatchReturnRequestedNative);
 DECLARE_MULTICAST_DELEGATE_OneParam(
@@ -70,7 +73,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Commission|Draft")
 	bool SelectPreparationSlot(int32 SlotIndex);
 
-	/** Opens the same temporary delivery page for any of the three draft slots. */
+	/** Moves the desk to the resident selection sheet; never spawns a viewport page. */
 	UFUNCTION(BlueprintCallable, Category="Commission|Draft")
 	bool OpenPreparationPageForSlot(int32 SlotIndex);
 
@@ -78,10 +81,10 @@ public:
 	void ClosePreparationPage();
 
 	UFUNCTION(BlueprintPure, Category="Commission|Draft")
-	bool IsPreparationPageOpen() const { return IsValid(ActivePreparationPage); }
+	bool IsPreparationPageOpen() const;
 
 	UFUNCTION(BlueprintPure, Category="Commission|Draft")
-	UUserWidget* GetPreparationPage() const { return ActivePreparationPage; }
+	UUserWidget* GetPreparationPage() const;
 
 	/** Fills the selected slot with the chosen preview preparation. Rejects the same preparation in two slots. */
 	UFUNCTION(BlueprintCallable, Category="Commission|Draft")
@@ -117,7 +120,11 @@ protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCanvasPanel> Canvas_DeskContent;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCanvasPanel> Canvas_Root;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UPreparationSelectionWidgetBase> PreparationSelection;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_CommissionTitle;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UImage> Image_Commission;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_CommissionDescription;
@@ -131,15 +138,14 @@ protected:
 private:
 	void RefreshPresentation();
 	void EnsurePreparationSlotButtons();
-	bool AddPreparationPageControls(UUserWidget* Page, int32 SlotIndex);
-	UFUNCTION() void HandlePreparationSlot0Clicked();
-	UFUNCTION() void HandlePreparationSlot1Clicked();
-	UFUNCTION() void HandlePreparationSlot2Clicked();
-	UFUNCTION() void HandlePreparationPageCloseClicked();
-
-	UPROPERTY(EditDefaultsOnly, Category="Commission|Draft")
-	TSoftClassPtr<UUserWidget> PreparationPageClass;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> ActivePreparationPage;
+	void ResetDeskNavigation();
+	void RefreshDeskNavigation();
+	void UnbindPreparationSlots();
+	void HandlePreparationSlotClicked(int32 SlotIndex);
+	enum class EDeskState : uint8 { Dossier, MovingToPreparation, Preparation, MovingToDossier };
+	EDeskState DeskState = EDeskState::Dossier;
+	float DeskProgress = 0.f;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPreparationSlotWidgetBase>> BoundPreparationSlots;
 
 	UPROPERTY(Transient) FName DraftCommissionID = NAME_None;
 	UPROPERTY(Transient) FName DraftNPCID = NAME_None;

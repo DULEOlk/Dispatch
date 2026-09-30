@@ -14,6 +14,8 @@
 #include "Components/TextBlock.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
+#include "Framework/Application/SlateApplication.h"
+#include "InputCoreTypes.h"
 #include "Engine/Texture2D.h"
 #include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
 #include "Commission/CommissionSubsystem.h"
@@ -672,68 +674,98 @@ bool FInspectCommissionDispatchCommand::Update()
 	return true;
 }
 
-DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
-	FPrepareDraftAndReturnCommand,
-	TSharedRef<FPreviewTestContext>, Context,
-	FAutomationTestBase*, Test);
-
-bool FPrepareDraftAndReturnCommand::Update()
+class FPrepareDraftAndReturnCommand : public IAutomationLatentCommand
 {
-	UCommissionDispatchUIBase* Dossier = Cast<UCommissionDispatchUIBase>(
-		Context->Coordinator->GetActiveCommissionDispatchForTesting());
-	Test->TestNotNull(TEXT("Dossier exists before draft and return"), Dossier);
-	if (Dossier == nullptr)
-	{
-		return true;
-	}
-	for (int32 SlotIndex = 0; SlotIndex < 3; ++SlotIndex)
-	{
-		const FName ButtonName(*FString::Printf(TEXT("Button_PreparationSlot%d"), SlotIndex));
-		auto* SlotButton = Cast<UButton>(Dossier->GetWidgetFromName(ButtonName));
-		if (Test->TestNotNull(*FString::Printf(TEXT("Slot %d click target exists"), SlotIndex), SlotButton))
-		{
-			SlotButton->OnClicked.Broadcast();
-		}
-		Test->TestTrue(*FString::Printf(TEXT("Slot %d click opens the delivery page"), SlotIndex),
-			Dossier->IsPreparationPageOpen());
-		UUserWidget* Page = Dossier->GetPreparationPage();
-		if (Test->TestNotNull(TEXT("The shared delivery page is created"), Page))
-		{
-			Test->TestTrue(TEXT("Delivery page is visible in the PIE viewport"), Page->IsInViewport());
-			Test->TestFalse(TEXT("A second opening does not stack another page"),
-				Dossier->OpenPreparationPageForSlot(SlotIndex));
-			Test->TestTrue(TEXT("Repeated opening keeps the same page"), Dossier->GetPreparationPage() == Page);
-			auto* SlotLabel = Cast<UTextBlock>(Page->GetWidgetFromName(TEXT("Text_SelectedPreparationSlot")));
-			if (Test->TestNotNull(TEXT("Delivery page identifies the selected slot"), SlotLabel))
-			{
-				Test->TestTrue(TEXT("Label contains the selected slot number"),
-					SlotLabel->GetText().ToString().Contains(FString::FromInt(SlotIndex + 1)));
-			}
-			auto* CloseButton = Cast<UButton>(Page->GetWidgetFromName(TEXT("Button_ReturnToDossier")));
-			if (Test->TestNotNull(TEXT("Delivery page has a return button"), CloseButton))
-			{
-				CloseButton->OnClicked.Broadcast();
-			}
-		}
-		Test->TestFalse(TEXT("Close removes the delivery page"), Dossier->IsPreparationPageOpen());
-		Test->TestTrue(TEXT("Close returns to the same dossier"), Dossier->IsInViewport());
-		Test->TestEqual(TEXT("Selected slot survives page close"), Dossier->GetSelectedPreparationSlotIndex(), SlotIndex);
-		for (const FCommissionPreparationRef& Slot : Dossier->GetPreviewDraftSlots())
-		{
-			Test->TestFalse(TEXT("Opening the page does not deliver an item"), Slot.IsValid());
-		}
-	}
-
-	Test->TestTrue(TEXT("Slot selection is accepted"),
-		Dossier->SelectPreparationSlot(0));
-	Test->TestTrue(TEXT("Preview preparation is chosen"),
-		Dossier->ChoosePreviewPreparation(0));
-	Test->TestTrue(TEXT("First slot holds the chosen preview preparation"),
-		Dossier->GetPreviewDraftSlots()[0].IsValid());
-
-	Dossier->RequestReturn();
-	return true;
-}
+public:
+    FPrepareDraftAndReturnCommand(TSharedRef<FPreviewTestContext> InContext, FAutomationTestBase* InTest)
+        : Context(InContext), Test(InTest) {}
+    bool Update() override
+    {
+        auto* Dossier = Cast<UCommissionDispatchUIBase>(Context->Coordinator->GetActiveCommissionDispatchForTesting());
+        if (!Dossier) { Test->AddError(TEXT("Dossier disappeared during navigation")); return true; }
+        if (Started == 0.) Started = FPlatformTime::Seconds();
+        if (FPlatformTime::Seconds() - Started > 20.) { Test->AddError(TEXT("Desk navigation timed out")); return true; }
+        auto* Content = Dossier->GetWidgetFromName(TEXT("Canvas_DeskContent"));
+        if (!Content) { Test->AddError(TEXT("Authored desk missing")); return true; }
+        if (Phase == 0)
+        {
+            if (!Resident.IsValid()) Resident = Dossier->GetPreparationPage();
+            auto* Child = Cast<UUserWidget>(Dossier->GetWidgetFromName(FName(*FString::Printf(TEXT("PreparationSlot_%d"), Index + 1))));
+            auto* Button = Child ? Cast<UButton>(Child->GetWidgetFromName(TEXT("Button_PreparationSlot"))) : nullptr;
+            if (!Button) { Test->AddError(TEXT("Real slot button missing")); return true; }
+            Button->OnClicked.Broadcast();
+            Test->TestTrue(TEXT("Slot click starts pan in PIE"), Dossier->IsPreparationPageOpen());
+            Test->TestFalse(TEXT("Repeated open is rejected"), Dossier->OpenPreparationPageForSlot(Index));
+            Phase = 1;
+            return false;
+        }
+        if (Phase == 1)
+        {
+            if (Content->GetRenderTransform().Translation.X != -850.f) return false;
+            auto* Page = Dossier->GetPreparationPage();
+            if (!Page) { Test->AddError(TEXT("Resident page missing")); return true; }
+            Test->TestTrue(TEXT("Same resident page across all slots"), Page == Resident.Get());
+            Test->TestFalse(TEXT("Sheet is not a separate viewport"), Page->IsInViewport());
+            Test->TestTrue(TEXT("Same dossier stays in viewport"), Dossier->IsInViewport());
+            auto* Label = Cast<UTextBlock>(Page->GetWidgetFromName(TEXT("Text_SelectedPreparationSlot")));
+            Test->TestTrue(TEXT("Selected slot label"), Label && Label->GetText().ToString().Contains(FString::FromInt(Index + 1)));
+            auto* Button = Cast<UButton>(Page->GetWidgetFromName(TEXT("Button_ReturnToDossier")));
+            if (!Button) { Test->AddError(TEXT("Return button missing")); return true; }
+            Test->TestTrue(TEXT("Sheet endpoint focuses return button"), Button->HasUserFocus(Dossier->GetOwningPlayer()));
+            const FKeyEvent Tab(EKeys::Tab, FModifierKeysState(), 0, false, 0, 0);
+            FSlateApplication::Get().ProcessKeyDownEvent(Tab);
+            Test->TestTrue(TEXT("Tab stays within active sheet"), Button->HasUserFocus(Dossier->GetOwningPlayer()));
+            if (Index == 2 && !bResetChecked)
+            {
+                bResetChecked = true;
+                Button->SetUserFocus(Dossier->GetOwningPlayer());
+                const auto Available = Dossier->GetAvailablePreviewPreparations();
+                Dossier->InitializePreviewDraft(Context->CommissionAssets[1].Commission.Get(), Context->CommissionAssets[1].NPC.Get(), Available);
+                Test->TestFalse(TEXT("Reset does not leave focus on offscreen return"), Button->HasUserFocus(Dossier->GetOwningPlayer()));
+                Phase = 0;
+                return false;
+            }
+            if (Index == 1)
+            {
+                const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
+                FSlateApplication::Get().ProcessKeyDownEvent(Escape);
+                Test->TestFalse(TEXT("Esc routed through focused child returns desk"), Dossier->IsPreparationPageOpen());
+            }
+            else Button->OnClicked.Broadcast();
+            Phase = 2;
+            return false;
+        }
+        if (Content->GetRenderTransform().Translation.X != 0.f) return false;
+        Test->TestFalse(TEXT("Return closes navigation"), Dossier->IsPreparationPageOpen());
+        Test->TestEqual(TEXT("Slot index survives return"), Dossier->GetSelectedPreparationSlotIndex(), Index);
+        auto* FocusChild = Cast<UUserWidget>(Dossier->GetWidgetFromName(FName(*FString::Printf(TEXT("PreparationSlot_%d"), Index + 1))));
+        auto* FocusButton = FocusChild ? Cast<UButton>(FocusChild->GetWidgetFromName(TEXT("Button_PreparationSlot"))) : nullptr;
+        Test->TestTrue(TEXT("Return restores current slot focus"), FocusButton && FocusButton->HasUserFocus(Dossier->GetOwningPlayer()));
+        const FKeyEvent DossierTab(EKeys::Tab, FModifierKeysState(), 0, false, 0, 0);
+        for (int32 NavigationStep = 0; NavigationStep < 4; ++NavigationStep)
+        {
+            FSlateApplication::Get().ProcessKeyDownEvent(DossierTab);
+            auto* OffscreenButton = Cast<UButton>(Dossier->GetPreparationPage()->GetWidgetFromName(TEXT("Button_ReturnToDossier")));
+            Test->TestFalse(TEXT("Dossier Tab cannot reach offscreen sheet"), OffscreenButton->HasUserFocus(Dossier->GetOwningPlayer()));
+        }
+        TestGameInstanceWasNotSeeded(Test, FindPIEGameInstance(), TEXT("After navigation"));
+        for (const auto& Ref : Dossier->GetPreviewDraftSlots()) Test->TestFalse(TEXT("No item assigned"), Ref.IsValid());
+        if (++Index < 3) { Phase = 0; return false; }
+        Test->TestTrue(TEXT("Slot selection accepted"), Dossier->SelectPreparationSlot(0));
+        Test->TestTrue(TEXT("Existing preview-only draft API preserved"), Dossier->ChoosePreviewPreparation(0));
+        Test->TestTrue(TEXT("Draft retains chosen preparation"), Dossier->GetPreviewDraftSlots()[0].IsValid());
+        Dossier->RequestReturn();
+        return true;
+    }
+private:
+    TSharedRef<FPreviewTestContext> Context;
+    FAutomationTestBase* Test;
+    TWeakObjectPtr<UUserWidget> Resident;
+    int32 Index = 0;
+    int32 Phase = 0;
+    double Started = 0.;
+    bool bResetChecked = false;
+};
 
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
 	FInspectReturnedSelectionCommand,

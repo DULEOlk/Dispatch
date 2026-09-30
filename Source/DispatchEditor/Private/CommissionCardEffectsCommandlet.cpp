@@ -22,11 +22,434 @@
 #include "Misc/AutomationTest.h"
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
+#include "Components/Button.h"
+#include "Components/ButtonSlot.h"
+#include "Components/Border.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "Brushes/SlateColorBrush.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/CanvasPanel.h"
+#include "Engine/Texture2D.h"
+#include "Widget/PreparationSlotWidgetBase.h"
+
+namespace
+{
+int32 CreatePreparationSlotBlueprint()
+{
+    constexpr TCHAR AssetPath[] = TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot");
+    if (LoadObject<UWidgetBlueprint>(nullptr, TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot")))
+    {
+        UE_LOG(LogTemp, Error, TEXT("PreparationSlot: asset already exists; refusing overwrite"));
+        return 1;
+    }
+    UTexture2D* NormalTexture = LoadObject<UTexture2D>(nullptr,
+        TEXT("/Game/UI/Commission/PreparationSlot/T_PreparationSlot_Frame_Normal.T_PreparationSlot_Frame_Normal"));
+    UTexture2D* HoverTexture = LoadObject<UTexture2D>(nullptr,
+        TEXT("/Game/UI/Commission/PreparationSlot/T_PreparationSlot_Frame_Hover.T_PreparationSlot_Frame_Hover"));
+    if (!NormalTexture || !HoverTexture) return 1;
+
+    UPackage* Package = CreatePackage(AssetPath);
+    auto* BP = Cast<UWidgetBlueprint>(FKismetEditorUtilities::CreateBlueprint(
+        UUserWidget::StaticClass(), Package, TEXT("WBP_PreparationSlot"), BPTYPE_Normal,
+        UWidgetBlueprint::StaticClass(), UWidgetBlueprintGeneratedClass::StaticClass()));
+    if (!BP || !BP->WidgetTree) return 1;
+    auto& Tree = *BP->WidgetTree;
+    auto* Size = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("Size_Slot"));
+    Size->SetMinDesiredWidth(160.f);
+    Size->SetMinDesiredHeight(160.f);
+    Tree.RootWidget = Size;
+    auto* Button = Tree.ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Button_PreparationSlot"));
+    Button->bIsVariable = true;
+    FButtonStyle Style = Button->GetStyle();
+    FSlateBrush NormalBrush;
+    NormalBrush.DrawAs = ESlateBrushDrawType::Image;
+    NormalBrush.ImageSize = FVector2D(160.f, 160.f);
+    NormalBrush.SetResourceObject(NormalTexture);
+    FSlateBrush HoverBrush = NormalBrush;
+    HoverBrush.SetResourceObject(HoverTexture);
+    FSlateBrush PressedBrush = HoverBrush;
+    PressedBrush.TintColor = FSlateColor(FLinearColor(0.8f, 0.7f, 0.58f, 1.f));
+    Style.SetNormal(NormalBrush).SetHovered(HoverBrush).SetPressed(PressedBrush);
+    Style.SetNormalPadding(FMargin(0.f)).SetPressedPadding(FMargin(0.f));
+    Button->SetStyle(Style);
+    Size->AddChild(Button);
+
+    auto* Overlay = Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("Overlay_Content"));
+    Button->AddChild(Overlay);
+    auto* Interior = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_Interior"));
+    Interior->bIsVariable = true;
+    Interior->SetBrushColor(FLinearColor(0.34f, 0.23f, 0.12f, 0.32f));
+    Interior->SetVisibility(ESlateVisibility::HitTestInvisible);
+    auto* InteriorSlot = Overlay->AddChildToOverlay(Interior);
+    InteriorSlot->SetPadding(FMargin(13.f));
+    InteriorSlot->SetHorizontalAlignment(HAlign_Fill);
+    InteriorSlot->SetVerticalAlignment(VAlign_Fill);
+
+    auto AddText = [&Tree, Overlay](const TCHAR* Name, const TCHAR* Value, int32 FontSize,
+        EHorizontalAlignment Horizontal, EVerticalAlignment Vertical, FMargin Padding)
+    {
+        auto* Text = Tree.ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
+        Text->bIsVariable = true;
+        Text->SetText(FText::FromString(Value));
+        Text->SetColorAndOpacity(FSlateColor(FLinearColor(0.17f, 0.10f, 0.055f, 1.f)));
+        FSlateFontInfo Font = Text->GetFont();
+        Font.Size = FontSize;
+        Text->SetFont(Font);
+        Text->SetVisibility(ESlateVisibility::HitTestInvisible);
+        auto* Slot = Overlay->AddChildToOverlay(Text);
+        Slot->SetHorizontalAlignment(Horizontal);
+        Slot->SetVerticalAlignment(Vertical);
+        Slot->SetPadding(Padding);
+        return Text;
+    };
+    AddText(TEXT("Text_SlotNumber"), TEXT("1"), 13, HAlign_Left, VAlign_Top, FMargin(17.f, 13.f, 0.f, 0.f));
+    auto* Empty = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Vertical_Empty"));
+    Empty->bIsVariable = true;
+    Empty->SetVisibility(ESlateVisibility::HitTestInvisible);
+    auto* EmptySlot = Overlay->AddChildToOverlay(Empty);
+    EmptySlot->SetHorizontalAlignment(HAlign_Center);
+    EmptySlot->SetVerticalAlignment(VAlign_Center);
+    auto* Add = Tree.ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text_Add"));
+    Add->bIsVariable = true;
+    Add->SetText(FText::FromString(TEXT("+")));
+    Add->SetColorAndOpacity(FSlateColor(FLinearColor(0.17f, 0.10f, 0.055f, 1.f)));
+    FSlateFontInfo AddFont = Add->GetFont();
+    AddFont.Size = 42;
+    Add->SetFont(AddFont);
+    Empty->AddChildToVerticalBox(Add)->SetHorizontalAlignment(HAlign_Center);
+    auto* Label = Tree.ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text_EmptyLabel"));
+    Label->bIsVariable = true;
+    Label->SetText(FText::FromString(TEXT("选择交付物")));
+    Label->SetColorAndOpacity(FSlateColor(FLinearColor(0.17f, 0.10f, 0.055f, 1.f)));
+    FSlateFontInfo LabelFont = Label->GetFont();
+    LabelFont.Size = 17;
+    Label->SetFont(LabelFont);
+    Empty->AddChildToVerticalBox(Label)->SetHorizontalAlignment(HAlign_Center);
+
+    auto* Item = Tree.ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Image_Item"));
+    Item->bIsVariable = true;
+    Item->SetVisibility(ESlateVisibility::Collapsed);
+    auto* ItemSlot = Overlay->AddChildToOverlay(Item);
+    ItemSlot->SetHorizontalAlignment(HAlign_Center);
+    ItemSlot->SetVerticalAlignment(VAlign_Center);
+    ItemSlot->SetPadding(FMargin(20.f, 16.f, 20.f, 36.f));
+    auto* ItemName = AddText(TEXT("Text_ItemName"), TEXT(""), 17,
+        HAlign_Center, VAlign_Bottom, FMargin(15.f, 0.f, 15.f, 18.f));
+    ItemName->SetVisibility(ESlateVisibility::Collapsed);
+
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error) return 1;
+    const FString Filename = FPackageName::LongPackageNameToFilename(AssetPath, FPackageName::GetAssetPackageExtension());
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(Package, BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationSlot: created %s"), *Filename);
+    return 0;
+}
+
+int32 AddPreparationSlotRow()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+    UClass* SlotClass = LoadClass<UUserWidget>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot_C"));
+    if (!BP || !BP->WidgetTree || !SlotClass) return 1;
+    auto* Canvas = Cast<UCanvasPanel>(BP->WidgetTree->FindWidget(TEXT("Canvas_PreparationPlaceholders")));
+    if (!Canvas || Canvas->GetChildrenCount() != 1
+        || !BP->WidgetTree->FindWidget(TEXT("Text_LabelPreparation"))
+        || BP->WidgetTree->FindWidget(TEXT("Box_PreparationSlots")))
+    {
+        UE_LOG(LogTemp, Error, TEXT("PreparationSlotRow: unexpected or already modified hierarchy; refusing overwrite"));
+        return 1;
+    }
+    const FString Filename = FPackageName::LongPackageNameToFilename(
+        BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("PreparationSlotRow_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"))) /
+        TEXT("WBP_CommissionDispatch.uasset");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Backup), true);
+    if (IFileManager::Get().Copy(*Backup, *Filename, false) != COPY_OK) return 1;
+
+    BP->Modify();
+    BP->WidgetTree->Modify();
+    auto* Row = BP->WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Box_PreparationSlots"));
+    Row->bIsVariable = true;
+    BP->OnVariableAdded(Row->GetFName());
+    auto* RowSlot = Canvas->AddChildToCanvas(Row);
+    RowSlot->SetPosition(FVector2D(910.f, 640.f));
+    RowSlot->SetSize(FVector2D(600.f, 180.f));
+    RowSlot->SetZOrder(5);
+    for (int32 I = 0; I < 3; ++I)
+    {
+        const FName ChildName(*FString::Printf(TEXT("PreparationSlot_%d"), I + 1));
+        auto* Child = BP->WidgetTree->ConstructWidget<UUserWidget>(SlotClass, ChildName);
+        if (!Child) return 1;
+        BP->OnVariableAdded(Child->GetFName());
+        auto* ChildSlot = Row->AddChildToHorizontalBox(Child);
+        ChildSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        ChildSlot->SetPadding(FMargin(8.f, 0.f));
+        ChildSlot->SetHorizontalAlignment(HAlign_Fill);
+        ChildSlot->SetVerticalAlignment(VAlign_Fill);
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error) return 1;
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationSlotRow: saved %s; backup=%s"), *Filename, *Backup);
+    return 0;
+}
+
+int32 AddPreparationSlotTransition()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot"));
+    if (!BP || !BP->WidgetTree || BP->ParentClass != UUserWidget::StaticClass()) return 1;
+    auto& Tree = *BP->WidgetTree;
+    auto* Layers = Cast<UCanvasPanel>(Tree.FindWidget(TEXT("Canvas_SlotLayers")));
+    auto* Button = Cast<UButton>(Tree.FindWidget(TEXT("Button_PreparationSlot")));
+    if (!Layers || !Button || Tree.FindWidget(TEXT("Image_HoverFrame"))) return 1;
+    const FString Filename = FPackageName::LongPackageNameToFilename(BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("PreparationSlotTransition_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"))) / TEXT("WBP_PreparationSlot.uasset");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Backup), true);
+    if (IFileManager::Get().Copy(*Backup, *Filename, false) != COPY_OK) return 1;
+    BP->Modify();
+    Tree.Modify();
+    auto* HoverFrame = Tree.ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Image_HoverFrame"));
+    HoverFrame->bIsVariable = true;
+    BP->OnVariableAdded(HoverFrame->GetFName());
+    HoverFrame->SetBrush(Button->GetStyle().Hovered);
+    HoverFrame->SetRenderOpacity(0.f);
+    HoverFrame->SetVisibility(ESlateVisibility::HitTestInvisible);
+    auto* FrameSlot = Layers->AddChildToCanvas(HoverFrame);
+    FrameSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+    FrameSlot->SetOffsets(FMargin(0.f));
+    FrameSlot->SetZOrder(2);
+    FButtonStyle Style = Button->GetStyle();
+    Style.SetHovered(Style.Normal).SetPressed(Style.Normal);
+    Button->SetStyle(Style);
+    BP->ParentClass = UPreparationSlotWidgetBase::StaticClass();
+    FBlueprintEditorUtils::RefreshAllNodes(BP);
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error) return 1;
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationSlotTransition: saved %s; backup=%s"), *Filename, *Backup);
+    return 0;
+}
+
+int32 RepairPreparationSlotHitTarget()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+    auto* Frame = BP && BP->WidgetTree
+        ? Cast<UImage>(BP->WidgetTree->FindWidget(TEXT("Image_DecorPreparationFrame"))) : nullptr;
+    if (!Frame || !Frame->GetParent()
+        || Frame->GetParent()->GetFName() != TEXT("Canvas_Decorations_Foreground")) return 1;
+    const FString Filename = FPackageName::LongPackageNameToFilename(
+        BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("PreparationSlotHitTarget_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"))) /
+        TEXT("WBP_CommissionDispatch.uasset");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Backup), true);
+    if (IFileManager::Get().Copy(*Backup, *Filename, false) != COPY_OK) return 1;
+    BP->Modify();
+    Frame->Modify();
+    // Transparent pixels in this foreground decoration must not occlude the three buttons.
+    Frame->SetVisibility(ESlateVisibility::HitTestInvisible);
+    FBlueprintEditorUtils::MarkBlueprintAsModified(BP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error) return 1;
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationSlotHitTarget: saved %s; backup=%s"), *Filename, *Backup);
+    return 0;
+}
+
+int32 RepairPreparationSlotLayers()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot"));
+    if (!BP || !BP->WidgetTree) return 1;
+    auto& Tree = *BP->WidgetTree;
+    auto* Root = Cast<USizeBox>(Tree.RootWidget);
+    auto* Button = Cast<UButton>(Tree.FindWidget(TEXT("Button_PreparationSlot")));
+    auto* Content = Cast<UOverlay>(Tree.FindWidget(TEXT("Overlay_Content")));
+    auto* Interior = Cast<UBorder>(Tree.FindWidget(TEXT("Border_Interior")));
+    auto* Item = Cast<UImage>(Tree.FindWidget(TEXT("Image_Item")));
+    auto* ItemName = Cast<UTextBlock>(Tree.FindWidget(TEXT("Text_ItemName")));
+    if (!Root || !Button || !Content || !Interior || !Item || !ItemName
+        || Root->GetContent() != Button || Button->GetContent() != Content
+        || Interior->GetParent() != Content || Tree.FindWidget(TEXT("Canvas_SlotLayers")))
+    {
+        UE_LOG(LogTemp, Error, TEXT("PreparationSlotLayers: unexpected hierarchy; refusing mutation"));
+        return 1;
+    }
+    const FString Filename = FPackageName::LongPackageNameToFilename(
+        BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("PreparationSlotLayers_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"))) /
+        TEXT("WBP_PreparationSlot.uasset");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Backup), true);
+    if (IFileManager::Get().Copy(*Backup, *Filename, false) != COPY_OK) return 1;
+    BP->Modify();
+    Tree.Modify();
+    Content->RemoveChild(Interior);
+    Root->RemoveChild(Button);
+    auto* Layers = Tree.ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Canvas_SlotLayers"));
+    BP->OnVariableAdded(Layers->GetFName());
+    Root->AddChild(Layers);
+    auto* InteriorSlot = Layers->AddChildToCanvas(Interior);
+    // The frame texture's inner line is at approximately 11% of its source size.
+    // Proportional anchors keep the tint inside that line at any parent size.
+    InteriorSlot->SetAnchors(FAnchors(0.11f, 0.11f, 0.89f, 0.89f));
+    InteriorSlot->SetOffsets(FMargin(0.f));
+    InteriorSlot->SetZOrder(0);
+    auto* ButtonSlot = Layers->AddChildToCanvas(Button);
+    ButtonSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+    ButtonSlot->SetOffsets(FMargin(0.f));
+    ButtonSlot->SetZOrder(1);
+    // Designing ignores runtime Visibility. Hide the unassigned image in both modes.
+    Item->SetVisibility(ESlateVisibility::Collapsed);
+    Item->bHiddenInDesigner = true;
+    ItemName->SetVisibility(ESlateVisibility::Collapsed);
+    ItemName->bHiddenInDesigner = true;
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error) return 1;
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationSlotLayers: saved %s; backup=%s"), *Filename, *Backup);
+    return 0;
+}
+
+int32 RepairPreparationSlotVisual()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot"));
+    auto* DispatchBP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+    if (!BP || !BP->WidgetTree || !DispatchBP || !DispatchBP->WidgetTree) return 1;
+    auto& Tree = *BP->WidgetTree;
+    auto* Button = Cast<UButton>(Tree.FindWidget(TEXT("Button_PreparationSlot")));
+    auto* ContentSlot = Button ? Cast<UButtonSlot>(Button->GetContentSlot()) : nullptr;
+    auto* Interior = Cast<UBorder>(Tree.FindWidget(TEXT("Border_Interior")));
+    auto* Empty = Cast<UVerticalBox>(Tree.FindWidget(TEXT("Vertical_Empty")));
+    auto* AddText = Cast<UTextBlock>(Tree.FindWidget(TEXT("Text_Add")));
+    auto* Label = Cast<UTextBlock>(Tree.FindWidget(TEXT("Text_EmptyLabel")));
+    auto* Number = Cast<UTextBlock>(Tree.FindWidget(TEXT("Text_SlotNumber")));
+    auto* ItemName = Cast<UTextBlock>(Tree.FindWidget(TEXT("Text_ItemName")));
+    auto* DossierText = Cast<UTextBlock>(DispatchBP->WidgetTree->FindWidget(TEXT("Text_SpecialRequirements")));
+    if (!ContentSlot || !Interior || !Empty || !AddText || !Label || !Number || !ItemName
+        || !DossierText || !DossierText->GetFont().FontObject
+        || Empty->GetChildrenCount() != 2 || Empty->GetChildAt(0) != AddText
+        || Empty->GetChildAt(1) != Label || Tree.FindWidget(TEXT("Overlay_Add")))
+    {
+        UE_LOG(LogTemp, Error, TEXT("PreparationSlotVisual: unexpected hierarchy; refusing mutation"));
+        return 1;
+    }
+    const FString Filename = FPackageName::LongPackageNameToFilename(
+        BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("PreparationSlotVisual_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"))) /
+        TEXT("WBP_PreparationSlot.uasset");
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Backup), true);
+    if (IFileManager::Get().Copy(*Backup, *Filename, false) != COPY_OK) return 1;
+
+    BP->Modify();
+    Tree.Modify();
+    ContentSlot->SetHorizontalAlignment(HAlign_Fill);
+    ContentSlot->SetVerticalAlignment(VAlign_Fill);
+    Interior->SetBrush(FSlateColorBrush(FLinearColor::White));
+    Interior->SetBrushColor(FLinearColor(0.28f, 0.16f, 0.08f, 0.52f));
+    Interior->SetPadding(FMargin(0.f));
+
+    const FName AddTextName = AddText->GetFName();
+    if (!Tree.RemoveWidget(AddText)) return 1;
+    AddText->Rename(nullptr, GetTransientPackage());
+    BP->OnVariableRemoved(AddTextName);
+    auto AddWidget = [BP, &Tree](auto* Widget)
+    {
+        BP->OnVariableAdded(Widget->GetFName());
+        Widget->SetVisibility(ESlateVisibility::HitTestInvisible);
+        return Widget;
+    };
+    auto* GraphicSize = AddWidget(Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("Size_AddGraphic")));
+    GraphicSize->SetWidthOverride(38.f);
+    GraphicSize->SetHeightOverride(38.f);
+    auto* GraphicSlot = Cast<UVerticalBoxSlot>(Empty->InsertChildAt(0, GraphicSize));
+    if (!GraphicSlot) return 1;
+    GraphicSlot->SetHorizontalAlignment(HAlign_Center);
+    GraphicSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 5.f));
+    auto* Cross = AddWidget(Tree.ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("Overlay_Add")));
+    GraphicSize->AddChild(Cross);
+    const FLinearColor Ink(0.10f, 0.055f, 0.025f, 1.f);
+    auto AddStroke = [BP, &Tree, Cross, Ink](const TCHAR* SizeName, const TCHAR* BorderName, float Width, float Height)
+    {
+        auto* StrokeSize = Tree.ConstructWidget<USizeBox>(USizeBox::StaticClass(), SizeName);
+        BP->OnVariableAdded(StrokeSize->GetFName());
+        StrokeSize->SetWidthOverride(Width);
+        StrokeSize->SetHeightOverride(Height);
+        StrokeSize->SetVisibility(ESlateVisibility::HitTestInvisible);
+        auto* Stroke = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), BorderName);
+        BP->OnVariableAdded(Stroke->GetFName());
+        Stroke->SetBrush(FSlateColorBrush(FLinearColor::White));
+        Stroke->SetBrushColor(Ink);
+        Stroke->SetPadding(FMargin(0.f));
+        Stroke->SetVisibility(ESlateVisibility::HitTestInvisible);
+        StrokeSize->AddChild(Stroke);
+        auto* Slot = Cross->AddChildToOverlay(StrokeSize);
+        Slot->SetHorizontalAlignment(HAlign_Center);
+        Slot->SetVerticalAlignment(VAlign_Center);
+    };
+    AddStroke(TEXT("Size_AddHorizontal"), TEXT("Border_AddHorizontal"), 34.f, 3.f);
+    AddStroke(TEXT("Size_AddVertical"), TEXT("Border_AddVertical"), 3.f, 34.f);
+
+    const FSlateFontInfo BodyFont = DossierText->GetFont();
+    auto SetInkText = [&BodyFont, &Ink](UTextBlock* Text, int32 Size)
+    {
+        FSlateFontInfo Font = BodyFont;
+        Font.Size = Size;
+        Text->SetFont(Font);
+        Text->SetColorAndOpacity(FSlateColor(Ink));
+    };
+    SetInkText(Label, 19);
+    SetInkText(Number, 14);
+    SetInkText(ItemName, 19);
+
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error) return 1;
+    FSavePackageArgs Args;
+    Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationSlotVisual: saved %s; backup=%s"), *Filename, *Backup);
+    return 0;
+}
+}
 
 int32 OrganizeCommissionDispatchBlueprint();
 
 int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params, TEXT("CreatePreparationSlot"))) return CreatePreparationSlotBlueprint();
+    if (FParse::Param(*Params, TEXT("AddPreparationSlotRow"))) return AddPreparationSlotRow();
+    if (FParse::Param(*Params, TEXT("RepairPreparationSlotVisual"))) return RepairPreparationSlotVisual();
+    if (FParse::Param(*Params, TEXT("RepairPreparationSlotLayers"))) return RepairPreparationSlotLayers();
+    if (FParse::Param(*Params, TEXT("RepairPreparationSlotHitTarget"))) return RepairPreparationSlotHitTarget();
+    if (FParse::Param(*Params, TEXT("AddPreparationSlotTransition"))) return AddPreparationSlotTransition();
     if (FParse::Param(*Params, TEXT("OrganizeDispatch"))) return OrganizeCommissionDispatchBlueprint();
     if (FParse::Param(*Params, TEXT("InspectDispatch")))
     {
