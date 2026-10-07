@@ -10,6 +10,7 @@ class UClueDefinition;
 class UDayDefinition;
 class UStoryCampaignDefinition;
 class IDetailsView;
+class FProperty;
 
 template <typename OptionType>
 class SComboBox;
@@ -36,6 +37,8 @@ public:
 
 	void Construct(const FArguments& InArgs);
 	virtual ~SStoryValidationPreview() override;
+	/** Restricts the settings panel to the commission preview array and its editable nested fields. */
+	static bool IsCommissionPreviewPropertyVisible(const FProperty& Property);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	int32 GetValidationMessageCountForTesting() const { return ValidationMessages.Num(); }

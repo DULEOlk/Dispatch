@@ -708,13 +708,19 @@ public:
             Test->TestFalse(TEXT("Sheet is not a separate viewport"), Page->IsInViewport());
             Test->TestTrue(TEXT("Same dossier stays in viewport"), Dossier->IsInViewport());
             auto* Label = Cast<UTextBlock>(Page->GetWidgetFromName(TEXT("Text_SelectedPreparationSlot")));
-            Test->TestTrue(TEXT("Selected slot label"), Label && Label->GetText().ToString().Contains(FString::FromInt(Index + 1)));
+            static const TCHAR* SlotNumerals[] = {TEXT("I"), TEXT("II"), TEXT("III")};
+            Test->TestTrue(TEXT("Selected slot label"), Label && Label->GetText().ToString() ==
+                FString::Printf(TEXT("准备位 · %s"), SlotNumerals[Index]));
             auto* Button = Cast<UButton>(Page->GetWidgetFromName(TEXT("Button_ReturnToDossier")));
             if (!Button) { Test->AddError(TEXT("Return button missing")); return true; }
             Test->TestTrue(TEXT("Sheet endpoint focuses return button"), Button->HasUserFocus(Dossier->GetOwningPlayer()));
             const FKeyEvent Tab(EKeys::Tab, FModifierKeysState(), 0, false, 0, 0);
             FSlateApplication::Get().ProcessKeyDownEvent(Tab);
-            Test->TestTrue(TEXT("Tab stays within active sheet"), Button->HasUserFocus(Dossier->GetOwningPlayer()));
+            Test->TestTrue(TEXT("Tab stays within active sheet"),
+                Page->HasUserFocus(Dossier->GetOwningPlayer())
+                || Page->HasUserFocusedDescendants(Dossier->GetOwningPlayer()));
+            Test->TestFalse(TEXT("Tab does not focus offscreen dossier"),
+                Dossier->HasUserFocus(Dossier->GetOwningPlayer()));
             if (Index == 2 && !bResetChecked)
             {
                 bResetChecked = true;

@@ -367,19 +367,19 @@ struct DISPATCH_API FCommissionPreparationViewData
 {
 	GENERATED_BODY()
 
-	UPROPERTY(BlueprintReadOnly, Category = "Commission|Preparation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Preparation", meta = (DisplayName = "类型与内容 ID"))
 	FCommissionPreparationRef Preparation;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Commission|Preparation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Preparation", meta = (DisplayName = "显示名称"))
 	FText DisplayName;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Commission|Preparation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Preparation", meta = (DisplayName = "说明", MultiLine = "true"))
 	FText Description;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Commission|Preparation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Preparation", meta = (DisplayName = "图标（可选）"))
 	TObjectPtr<UTexture2D> Icon = nullptr;
 
-	UPROPERTY(BlueprintReadOnly, Category = "Commission|Preparation")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Commission|Preparation", meta = (DisplayName = "可用数量"))
 	int32 AvailableCount = 0;
 };
 

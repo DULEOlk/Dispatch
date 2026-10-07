@@ -1,10 +1,51 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "StoryWorkspace/StoryCommissionPreviewSession.h"
+#include "StoryWorkspace/SStoryValidationPreview.h"
+#include "StoryWorkspace/StoryWorkspaceEditorSettings.h"
 #include "Commission/CommissionDefinition.h"
 #include "NPC/NPCDefinition.h"
 #include "Widget/CommissionDispatchUIBase.h"
 #include "Engine/Texture2D.h"
+#include "UObject/UnrealType.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryCommissionPreviewPreparationAuthoringTest,
+	"Dispatch.Editor.StoryWorkspace.CommissionAssets.PreviewPreparationsEditable",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStoryCommissionPreviewPreparationAuthoringTest::RunTest(const FString& Parameters)
+{
+	const UScriptStruct* EntryStruct = FStoryCommissionPreviewAssetEntry::StaticStruct();
+	const FProperty* PreviewArray = EntryStruct->FindPropertyByName(TEXT("PreviewPreparations"));
+	if (!TestNotNull(TEXT("Preview preparations appear in the Story Workspace entry"), PreviewArray)) return false;
+	TestTrue(TEXT("Designer can add preview preparations"), PreviewArray->HasAnyPropertyFlags(CPF_Edit));
+
+	const UScriptStruct* ViewStruct = FCommissionPreparationViewData::StaticStruct();
+	for (const TCHAR* FieldName : {TEXT("Preparation"), TEXT("DisplayName"), TEXT("Description"), TEXT("Icon"), TEXT("AvailableCount")})
+	{
+		const FProperty* Field = ViewStruct->FindPropertyByName(FieldName);
+		if (!TestNotNull(FString::Printf(TEXT("%s field exists"), FieldName), Field)) continue;
+		TestTrue(FString::Printf(TEXT("%s is editable in the preview array"), FieldName),
+			Field->HasAnyPropertyFlags(CPF_Edit) && !Field->HasAnyPropertyFlags(CPF_EditConst));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryCommissionPreviewPreparationDetailsTest,
+	"Dispatch.Editor.StoryWorkspace.CommissionAssets.PreviewPreparationDetailsVisible",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStoryCommissionPreviewPreparationDetailsTest::RunTest(const FString& Parameters)
+{
+	const FProperty* Root = UStoryWorkspaceEditorSettings::StaticClass()->FindPropertyByName(TEXT("CommissionPreviewAssets"));
+	const FProperty* ItemName = FCommissionPreparationViewData::StaticStruct()->FindPropertyByName(TEXT("DisplayName"));
+	const FProperty* ItemID = FCommissionPreparationRef::StaticStruct()->FindPropertyByName(TEXT("ContentID"));
+	if (!TestNotNull(TEXT("Commission settings array"), Root)
+		|| !TestNotNull(TEXT("Preview item name"), ItemName)
+		|| !TestNotNull(TEXT("Preview item ID"), ItemID)) return false;
+	TestTrue(TEXT("Commission array remains visible"), SStoryValidationPreview::IsCommissionPreviewPropertyVisible(*Root));
+	TestTrue(TEXT("Nested preview name is visible"), SStoryValidationPreview::IsCommissionPreviewPropertyVisible(*ItemName));
+	TestTrue(TEXT("Nested preparation ID is visible"), SStoryValidationPreview::IsCommissionPreviewPropertyVisible(*ItemID));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryCommissionAssetSessionTest,
 	"Dispatch.Editor.StoryWorkspace.CommissionAssets.SnapshotAndRefresh",

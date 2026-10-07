@@ -90,6 +90,15 @@ void AddCatalogChoices(
 }
 }
 
+bool SStoryValidationPreview::IsCommissionPreviewPropertyVisible(const FProperty& Property)
+{
+	const UStruct* Owner = Property.GetOwnerStruct();
+	return Property.GetFName() == TEXT("CommissionPreviewAssets")
+		|| Owner == FStoryCommissionPreviewAssetEntry::StaticStruct()
+		|| Owner == FCommissionPreparationViewData::StaticStruct()
+		|| Owner == FCommissionPreparationRef::StaticStruct();
+}
+
 void SStoryValidationPreview::Construct(const FArguments& InArgs)
 {
 	Campaign = InArgs._Campaign;
@@ -101,9 +110,7 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 	CommissionDataDetails = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor")).CreateDetailView(DataArgs);
 	CommissionDataDetails->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([](const FPropertyAndParent& Property)
 	{
-		const FName Name = Property.Property.GetFName();
-		return Name == TEXT("CommissionPreviewAssets")
-			|| Property.Property.GetOwnerStruct() == FStoryCommissionPreviewAssetEntry::StaticStruct();
+		return IsCommissionPreviewPropertyVisible(Property.Property);
 	}));
 	CommissionDataDetails->SetObject(GetMutableDefault<UStoryWorkspaceEditorSettings>());
 	CommissionDataDetails->OnFinishedChangingProperties().AddLambda([this](const FPropertyChangedEvent&)

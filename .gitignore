@@ -26,3 +26,15 @@ DerivedDataCache/
 .idea/
 docs/
 .superpowers/
+
+# Local backups of deprecated assets; not part of the playable demo
+AssetArchive/
+
+# Local production notes and source experiments
+Art/
+Content/**/*.md
+Content/UI/Commission/README_UE5.txt
+
+# Regenerated project and editor temporary files
+*.sln
+Content/WritePermissions.*.temp

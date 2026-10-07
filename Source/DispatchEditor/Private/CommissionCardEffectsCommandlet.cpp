@@ -441,9 +441,39 @@ int32 RepairPreparationSlotVisual()
 }
 
 int32 OrganizeCommissionDispatchBlueprint();
+int32 AuthorPreparationPrintedCard();
+int32 TunePreparationPrintedCard();
+int32 EnhancePreparationSlotCorners();
+int32 ExposePreparationSlotDesignerFrame();
+int32 UseOriginalPreparationOrnament();
+int32 ArrangeOriginalPreparationGrid();
+int32 TuneOriginalPreparationGrid();
+int32 SetPreparationSlotDesignerPreview();
+int32 SquarePreparationSlotGrid();
+int32 RefineCompactPreparationGrid();
+int32 TightenPreparationSlotGrid();
+int32 InstallPlainPreparationCard();
+int32 InstallAgedPreparationCard();
+int32 InstallWeatheredPreparationCard();
+int32 InstallUserClipPreparationCard();
 
 int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params, TEXT("InstallUserClipPreparationCard"))) return InstallUserClipPreparationCard();
+    if (FParse::Param(*Params, TEXT("InstallWeatheredPreparationCard"))) return InstallWeatheredPreparationCard();
+    if (FParse::Param(*Params, TEXT("InstallAgedPreparationCard"))) return InstallAgedPreparationCard();
+    if (FParse::Param(*Params, TEXT("InstallPlainPreparationCard"))) return InstallPlainPreparationCard();
+    if (FParse::Param(*Params, TEXT("TightenPreparationSlotGrid"))) return TightenPreparationSlotGrid();
+    if (FParse::Param(*Params, TEXT("RefineCompactPreparationGrid"))) return RefineCompactPreparationGrid();
+    if (FParse::Param(*Params, TEXT("SetPreparationSlotDesignerPreview"))) return SetPreparationSlotDesignerPreview();
+    if (FParse::Param(*Params, TEXT("SquarePreparationSlotGrid"))) return SquarePreparationSlotGrid();
+    if (FParse::Param(*Params, TEXT("AuthorPreparationPrintedCard"))) return AuthorPreparationPrintedCard();
+    if (FParse::Param(*Params, TEXT("TunePreparationPrintedCard"))) return TunePreparationPrintedCard();
+    if (FParse::Param(*Params, TEXT("EnhancePreparationSlotCorners"))) return EnhancePreparationSlotCorners();
+    if (FParse::Param(*Params, TEXT("ExposePreparationSlotDesignerFrame"))) return ExposePreparationSlotDesignerFrame();
+    if (FParse::Param(*Params, TEXT("UseOriginalPreparationOrnament"))) return UseOriginalPreparationOrnament();
+    if (FParse::Param(*Params, TEXT("ArrangeOriginalPreparationGrid"))) return ArrangeOriginalPreparationGrid();
+    if (FParse::Param(*Params, TEXT("TuneOriginalPreparationGrid"))) return TuneOriginalPreparationGrid();
     if (FParse::Param(*Params, TEXT("CreatePreparationSlot"))) return CreatePreparationSlotBlueprint();
     if (FParse::Param(*Params, TEXT("AddPreparationSlotRow"))) return AddPreparationSlotRow();
     if (FParse::Param(*Params, TEXT("RepairPreparationSlotVisual"))) return RepairPreparationSlotVisual();

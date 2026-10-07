@@ -81,6 +81,7 @@ bool UCommissionDispatchUIBase::InitializePreviewDraft(
 	SelectedPreparationSlotIndex = INDEX_NONE;
 	bPreviewDispatchConfirmed = false;
 	bReturnRequested = false;
+	RefreshPreparationSlotDisplay();
 
 	InitializeFromDefinitions(Commission, NPC);
     if (bRestoreOwnedFocus) SetUserFocus(GetOwningPlayer());
@@ -94,6 +95,7 @@ bool UCommissionDispatchUIBase::SelectPreparationSlot(const int32 SlotIndex)
 		return false;
 	}
 	SelectedPreparationSlotIndex = SlotIndex;
+	RefreshPreparationSlotDisplay();
 	return true;
 }
 
@@ -105,9 +107,25 @@ UUserWidget* UCommissionDispatchUIBase::GetPreparationPage() const { return Prep
 
 bool UCommissionDispatchUIBase::OpenPreparationPageForSlot(int32 SlotIndex)
 {
+    if (BoundPreparationSlots.Num() != 3) EnsurePreparationSlotButtons();
     if (DeskState != EDeskState::Dossier || !Canvas_DeskContent || !Canvas_Root || !PreparationSelection
         || !SelectPreparationSlot(SlotIndex)) return false;
+    PreparationSelection->OnReturnRequestedNative.RemoveAll(this);
+    PreparationSelection->OnReturnRequestedNative.AddUObject(this, &ThisClass::ClosePreparationPage);
+    PreparationSelection->OnPreparationCommitRequestedNative.RemoveAll(this);
+    PreparationSelection->OnPreparationCommitRequestedNative.AddUObject(this, &ThisClass::HandlePreparationCommitRequested);
     PreparationSelection->SetSelectedSlotIndex(SlotIndex);
+    int32 CurrentSelection = INDEX_NONE;
+    TSet<int32> Unavailable;
+    for (int32 I = 0; I < AvailablePreviewPreparations.Num(); ++I)
+        for (int32 DraftSlotIndex = 0; DraftSlotIndex < PreviewDraftSlots.Num(); ++DraftSlotIndex)
+            if (PreviewDraftSlots[DraftSlotIndex].IsValid()
+                && PreviewDraftSlots[DraftSlotIndex] == AvailablePreviewPreparations[I].Preparation)
+            {
+                if (DraftSlotIndex == SlotIndex) CurrentSelection = I;
+                else Unavailable.Add(I);
+            }
+    PreparationSelection->SetAvailablePreparations(AvailablePreviewPreparations, CurrentSelection, Unavailable);
     DeskState = EDeskState::MovingToPreparation;
     RefreshDeskNavigation();
     if (GetOwningPlayer()) SetUserFocus(GetOwningPlayer());
@@ -188,7 +206,31 @@ bool UCommissionDispatchUIBase::ChoosePreviewPreparation(const int32 Preparation
 	}
 
 	PreviewDraftSlots[SelectedPreparationSlotIndex] = Chosen;
+	RefreshPreparationSlotDisplay();
 	return true;
+}
+
+void UCommissionDispatchUIBase::RefreshPreparationSlotDisplay()
+{
+    for (int32 SlotIndex = 0; SlotIndex < BoundPreparationSlots.Num(); ++SlotIndex)
+    {
+        const FCommissionPreparationViewData* Display = nullptr;
+        if (PreviewDraftSlots.IsValidIndex(SlotIndex) && PreviewDraftSlots[SlotIndex].IsValid())
+            for (const FCommissionPreparationViewData& Candidate : AvailablePreviewPreparations)
+                if (Candidate.Preparation == PreviewDraftSlots[SlotIndex]) { Display = &Candidate; break; }
+        if (BoundPreparationSlots[SlotIndex])
+        {
+            BoundPreparationSlots[SlotIndex]->SetPreviewPreparation(Display);
+            BoundPreparationSlots[SlotIndex]->SetSlotSelected(SlotIndex == SelectedPreparationSlotIndex);
+        }
+    }
+}
+
+void UCommissionDispatchUIBase::HandlePreparationCommitRequested(int32 PreparationIndex)
+{
+    if (ChoosePreviewPreparation(PreparationIndex)) ClosePreparationPage();
+    else if (PreparationSelection) PreparationSelection->ShowSelectionError(
+        NSLOCTEXT("Commission", "PreparationCannotPlace", "无法放入当前准备格"));
 }
 
 bool UCommissionDispatchUIBase::RequestPreviewDispatch()
@@ -243,6 +285,8 @@ void UCommissionDispatchUIBase::NativeConstruct()
         PreparationSelection->SetAllNavigationRules(EUINavigationRule::Wrap, NAME_None);
         PreparationSelection->OnReturnRequestedNative.RemoveAll(this);
         PreparationSelection->OnReturnRequestedNative.AddUObject(this, &ThisClass::ClosePreparationPage);
+        PreparationSelection->OnPreparationCommitRequestedNative.RemoveAll(this);
+        PreparationSelection->OnPreparationCommitRequestedNative.AddUObject(this, &ThisClass::HandlePreparationCommitRequested);
     }
 }
 void UCommissionDispatchUIBase::UnbindPreparationSlots()
@@ -254,7 +298,11 @@ void UCommissionDispatchUIBase::UnbindPreparationSlots()
 void UCommissionDispatchUIBase::NativeDestruct()
 {
     UnbindPreparationSlots();
-    if (PreparationSelection) PreparationSelection->OnReturnRequestedNative.RemoveAll(this);
+    if (PreparationSelection)
+    {
+        PreparationSelection->OnReturnRequestedNative.RemoveAll(this);
+        PreparationSelection->OnPreparationCommitRequestedNative.RemoveAll(this);
+    }
     ResetDeskNavigation();
     Super::NativeDestruct();
 }
@@ -271,6 +319,7 @@ void UCommissionDispatchUIBase::EnsurePreparationSlotButtons()
         PreparationSlot->OnSlotClickedNative.AddUObject(this, &ThisClass::HandlePreparationSlotClicked);
         BoundPreparationSlots.Add(PreparationSlot);
     }
+    RefreshPreparationSlotDisplay();
 }
 void UCommissionDispatchUIBase::HandlePreparationSlotClicked(int32 SlotIndex) { OpenPreparationPageForSlot(SlotIndex); }
 

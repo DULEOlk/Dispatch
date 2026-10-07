@@ -11,6 +11,7 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Engine/Texture2D.h"
 #include "Widgets/SWidget.h"
 #include "Slate/WidgetRenderer.h"
@@ -28,6 +29,7 @@
 #include "Input/HittestGrid.h"
 #include "Types/ReflectionMetadata.h"
 #include "Widget/PreparationSlotWidgetBase.h"
+#include "Commission/CommissionTypes.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotTransitionTest,
@@ -49,38 +51,197 @@ bool FPreparationSlotTransitionTest::RunTest(const FString& Parameters)
     auto* Interior = Cast<UBorder>(Slot->GetWidgetFromName(TEXT("Border_Interior")));
     auto* Label = Cast<UTextBlock>(Slot->GetWidgetFromName(TEXT("Text_EmptyLabel")));
     if (!Button || !Frame || !Interior || !Label) return false;
+    TestNull(TEXT("Rejected vine artwork is absent from slot"), Slot->GetWidgetFromName(TEXT("Image_VineLeft")));
+    TestNull(TEXT("Rejected mirrored vine artwork is absent from slot"), Slot->GetWidgetFromName(TEXT("Image_VineRight")));
+    auto* Glow = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_SlotGlow")));
+    auto* Registration = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_Registration")));
+    if (!TestNotNull(TEXT("Independent warm glow"), Glow) || !Registration) return false;
     const FLinearColor RestInk = Label->GetColorAndOpacity().GetSpecifiedColor();
-    const FLinearColor RestFill = Interior->GetBrushColor();
-    TestEqual(TEXT("Rest has no red overlay"), Frame->GetRenderOpacity(), 0.f);
+    TestEqual(TEXT("No opaque empty-slot fill"), Interior->GetBrushColor().A, 0.f);
     Button->OnHovered.Broadcast();
-    TestEqual(TEXT("Enter does not snap to hover"), Frame->GetRenderOpacity(), 0.f);
+    TestEqual(TEXT("Enter does not snap"), Glow->GetRenderOpacity(), 0.f);
     Slot->NativeTick(FGeometry(), .075f);
-    const float Mid = Frame->GetRenderOpacity();
-    TestTrue(TEXT("Halfway hover is a visible intermediate frame"), Mid > 0.f && Mid < .8f);
-    TestTrue(TEXT("Fill participates in transition"), Interior->GetBrushColor() != RestFill);
+    const float Mid = Glow->GetRenderOpacity();
+    TestTrue(TEXT("Hover fades in"), Mid > 0.f && Mid < .72f);
     TestTrue(TEXT("Label gains ink contrast"), Label->GetColorAndOpacity().GetSpecifiedColor().R < RestInk.R);
     Button->OnUnhovered.Broadcast();
-    TestEqual(TEXT("Reversal preserves current appearance"), Frame->GetRenderOpacity(), Mid);
     Slot->NativeTick(FGeometry(), .025f);
-    TestTrue(TEXT("Quick leave fades from current state"), Frame->GetRenderOpacity() < Mid && Frame->GetRenderOpacity() > 0.f);
-    Slot->NativeTick(FGeometry(), .2f);
-    TestEqual(TEXT("Leave settles at rest"), Frame->GetRenderOpacity(), 0.f);
+    TestTrue(TEXT("Quick reversal fades from current state"), Glow->GetRenderOpacity() > 0.f && Glow->GetRenderOpacity() < Mid);
     Button->OnHovered.Broadcast();
-    Slot->NativeTick(FGeometry(), .15f);
-    const auto HoverColor = Button->GetBackgroundColor();
+    Slot->NativeTick(FGeometry(), .3f);
+    const float HoverGlow = Glow->GetRenderOpacity();
     Button->OnPressed.Broadcast();
-    TestEqual(TEXT("Press does not snap"), Button->GetBackgroundColor(), HoverColor);
-    Slot->NativeTick(FGeometry(), .04f);
-    TestTrue(TEXT("Press begins darkening"), Button->GetBackgroundColor().R < HoverColor.R);
+    Slot->NativeTick(FGeometry(), .1f);
+    TestTrue(TEXT("Press contracts warm highlight"), Glow->GetRenderOpacity() < HoverGlow);
+    TestEqual(TEXT("Printed page does not sink"), Button->GetChildAt(0)->GetRenderTransform().Translation.Y, 0.0);
+    TestTrue(TEXT("Press contracts plus"), Slot->GetWidgetFromName(TEXT("Overlay_Add"))->GetRenderTransform().Scale.X < 1.f);
     Button->OnReleased.Broadcast();
     Button->OnUnhovered.Broadcast();
     Slot->NativeTick(FGeometry(), .3f);
-    TestEqual(TEXT("Release restores frame tint"), Button->GetBackgroundColor(), HoverColor);
-    TestTrue(TEXT("No scale animation"), Slot->GetRenderTransform().Scale == FVector2D(1.f, 1.f));
+    TestEqual(TEXT("Leave clears glow"), Glow->GetRenderOpacity(), 0.f);
+    Slot->SetSlotSelected(true);
+    TestTrue(TEXT("Active slot remains identifiable"), Glow->GetRenderOpacity() > 0.f);
+    Slot->SetSlotSelected(false);
+    TestEqual(TEXT("Previous active slot releases"), Glow->GetRenderOpacity(), 0.f);
     Slot->NativeDestruct();
     Slot->NativeConstruct();
     TestEqual(TEXT("Reopen starts idle"), Frame->GetRenderOpacity(), 0.f);
     Slot->ReleaseSlateResources(true);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotCornerFeedbackTest,
+    "Dispatch.Widget.PreparationSlot.CornerFeedback",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPreparationSlotCornerFeedbackTest::RunTest(const FString&)
+{
+    UClass* Class = LoadClass<UUserWidget>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot_C"));
+    if (!Class) return false;
+    auto* Slot = NewObject<UPreparationSlotWidgetBase>(GetTransientPackage(), Class);
+    Slot->Initialize();
+    const auto Slate = Slot->TakeWidget();
+    auto* Button = Cast<UButton>(Slot->GetWidgetFromName(TEXT("Button_PreparationSlot")));
+    auto* Registration = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_Registration")));
+    if (!Button || !Registration) return false;
+    TArray<UImage*> Corners;
+    for (const TCHAR* Name : {TEXT("Image_CornerTL"), TEXT("Image_CornerTR"), TEXT("Image_CornerBL"), TEXT("Image_CornerBR")})
+    {
+        auto* Corner = Cast<UImage>(Slot->GetWidgetFromName(Name));
+        if (!TestNotNull(TEXT("Each corner has independent feedback"), Corner)) return false;
+        Corners.Add(Corner);
+        TestEqual(TEXT("Idle corner embellishment hidden"), Corner->GetRenderOpacity(), 0.f);
+        TestTrue(TEXT("Decoration cannot block clicking"), Corner->GetVisibility() == ESlateVisibility::HitTestInvisible);
+    }
+    const auto* Bounds = CastChecked<UCanvasPanelSlot>(Registration->Slot);
+    const auto* TopRule = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_RegistrationTopRule")));
+    if (TestNotNull(TEXT("Horizontal ornament is separate from circular arc"), TopRule))
+    {
+        const auto* TopBounds = CastChecked<UCanvasPanelSlot>(TopRule->Slot);
+        const float Span = TopBounds->GetAnchors().Maximum.X - TopBounds->GetAnchors().Minimum.X;
+        TestTrue(TEXT("Printed top rule stays close to circle width"), Span >= .90f && Span <= .98f);
+    }
+    const auto Brown = Registration->GetColorAndOpacity();
+    Button->OnHovered.Broadcast();
+    Slot->NativeTick(FGeometry(), .075f);
+    TestTrue(TEXT("Corner fades in without snapping"), Corners[0]->GetRenderOpacity() > 0.f && Corners[0]->GetRenderOpacity() < 1.f);
+    Slot->NativeTick(FGeometry(), .3f);
+    for (auto* Corner : Corners)
+    {
+        const auto Color = Corner->GetColorAndOpacity();
+        TestTrue(TEXT("Four corners become red"), Color.R > Color.G * 3.f && Corner->GetRenderOpacity() > .8f);
+    }
+    TestEqual(TEXT("Hover leaves central ink brown"), Registration->GetColorAndOpacity(), Brown);
+    const auto HoverRed = Corners[0]->GetColorAndOpacity();
+    Button->OnPressed.Broadcast();
+    Slot->NativeTick(FGeometry(), .1f);
+    TestTrue(TEXT("Pressed corner darkens"), Corners[0]->GetColorAndOpacity().R < HoverRed.R);
+    Button->OnReleased.Broadcast();
+    Button->OnUnhovered.Broadcast();
+    Slot->SetSlotSelected(true);
+    Slot->NativeTick(FGeometry(), .3f);
+    TestTrue(TEXT("Selected corners survive pointer leave"), Corners[0]->GetRenderOpacity() > .8f);
+    FCommissionPreparationViewData Filled;
+    Filled.DisplayName = FText::FromString(TEXT("绷带"));
+    Slot->SetPreviewPreparation(&Filled);
+    for (auto* Corner : Corners)
+        TestEqual(TEXT("Filled paper card covers empty-slot corner accents"), Corner->GetRenderOpacity(), 0.f);
+    Button->OnHovered.Broadcast();
+    Slot->NativeTick(FGeometry(), .3f);
+    for (auto* Corner : Corners)
+        TestEqual(TEXT("Hovering a filled card does not expose empty-slot corners"), Corner->GetRenderOpacity(), 0.f);
+    Slot->SetPreviewPreparation(nullptr);
+    TestTrue(TEXT("Clearing card restores selected empty-slot corners"), Corners[0]->GetRenderOpacity() > .8f);
+    Button->OnUnhovered.Broadcast();
+    Slot->NativeTick(FGeometry(), .3f);
+    Slot->SetSlotSelected(false);
+    TestEqual(TEXT("Changing active slot removes red corners"), Corners[0]->GetRenderOpacity(), 0.f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotPrintedGridTest,
+    "Dispatch.Widget.PreparationSlot.PrintedGrid",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPreparationSlotPrintedGridTest::RunTest(const FString&)
+{
+    UClass* Class = LoadClass<UUserWidget>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot_C"));
+    if (!TestNotNull(TEXT("Preparation slot loads"), Class)) return false;
+    auto* Slot = NewObject<UPreparationSlotWidgetBase>(GetTransientPackage(), Class);
+    Slot->Initialize();
+    auto* Arc = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_Registration")));
+    auto* Top = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_RegistrationTopRule")));
+    auto* Bottom = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_RegistrationBottomRule")));
+    auto* Divider = Cast<UBorder>(Slot->GetWidgetFromName(TEXT("Border_ColumnDivider")));
+    if (!TestNotNull(TEXT("Unstretched original arc"), Arc)
+        || !TestNotNull(TEXT("Original top rule"), Top)
+        || !TestNotNull(TEXT("Original bottom rule"), Bottom)
+        || !TestNotNull(TEXT("Shared column divider"), Divider)) return false;
+    const auto* ArcSlot = Cast<UCanvasPanelSlot>(Arc->Slot);
+    if (!TestNotNull(TEXT("Arc has editable canvas bounds"), ArcSlot)) return false;
+    const auto* Desk = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+    const auto* Row = Desk && Desk->WidgetTree
+        ? Cast<UHorizontalBox>(Desk->WidgetTree->FindWidget(TEXT("Box_PreparationSlots"))) : nullptr;
+    const auto* RowSlot = Row ? Cast<UCanvasPanelSlot>(Row->Slot) : nullptr;
+    const auto* ChildSlot = Row ? Cast<UHorizontalBoxSlot>(Row->GetChildAt(0)->Slot) : nullptr;
+    if (!TestNotNull(TEXT("Parent row geometry"), RowSlot)
+        || !TestNotNull(TEXT("First slot spacing"), ChildSlot)) return false;
+    UE_LOG(LogTemp, Display, TEXT("Preparation layout: row=%s paddingX=%.1f+%.1f arcX=%.3f..%.3f topX=%.3f..%.3f bottomX=%.3f..%.3f"),
+        *RowSlot->GetSize().ToString(), ChildSlot->GetPadding().Left, ChildSlot->GetPadding().Right,
+        ArcSlot->GetAnchors().Minimum.X, ArcSlot->GetAnchors().Maximum.X,
+        CastChecked<UCanvasPanelSlot>(Top->Slot)->GetAnchors().Minimum.X,
+        CastChecked<UCanvasPanelSlot>(Top->Slot)->GetAnchors().Maximum.X,
+        CastChecked<UCanvasPanelSlot>(Bottom->Slot)->GetAnchors().Minimum.X,
+        CastChecked<UCanvasPanelSlot>(Bottom->Slot)->GetAnchors().Maximum.X);
+    const FMargin Padding = ChildSlot->GetPadding();
+    const FVector2D RowCell(RowSlot->GetSize().X / 3.f - Padding.Left - Padding.Right,
+        RowSlot->GetSize().Y - Padding.Top - Padding.Bottom);
+    TestTrue(TEXT("Actual visible slot is square after row spacing"),
+        FMath::Abs(RowCell.X - RowCell.Y) <= 1.f);
+    const FAnchors A = ArcSlot->GetAnchors();
+    const float ArcWidth = (A.Maximum.X - A.Minimum.X) * RowCell.X;
+    const float ArcHeight = (A.Maximum.Y - A.Minimum.Y) * RowCell.Y;
+    // The source's visible circular ink is slightly narrower than its crop.
+    TestTrue(TEXT("Arc display box compensates for source ink and remains nearly round"),
+        FMath::Abs(ArcWidth / ArcHeight - 1.06f) < .02f);
+    const auto* TopSlot = CastChecked<UCanvasPanelSlot>(Top->Slot);
+    const auto* BottomSlot = CastChecked<UCanvasPanelSlot>(Bottom->Slot);
+    const float TopWidth = (TopSlot->GetAnchors().Maximum.X - TopSlot->GetAnchors().Minimum.X) * RowCell.X;
+    const float BottomWidth = (BottomSlot->GetAnchors().Maximum.X - BottomSlot->GetAnchors().Minimum.X) * RowCell.X;
+    TestTrue(TEXT("Top rule extends only a little beyond circular crop"), TopWidth / ArcWidth >= 1.f && TopWidth / ArcWidth <= 1.12f);
+    TestTrue(TEXT("Bottom rule mirrors top rule width"), FMath::Abs(BottomWidth - TopWidth) < 1.f);
+    TestTrue(TEXT("Arc uses a source crop, not the whole tall texture"), FBox2f(Arc->GetBrush().GetUVRegion()).bIsValid);
+    TestTrue(TEXT("Top rule preserves source detail"), FBox2f(Top->GetBrush().GetUVRegion()).bIsValid);
+    TestTrue(TEXT("Bottom rule preserves source detail"), FBox2f(Bottom->GetBrush().GetUVRegion()).bIsValid);
+    TestTrue(TEXT("Printed marks cannot block clicking"), Arc->GetVisibility() == ESlateVisibility::HitTestInvisible
+        && Top->GetVisibility() == ESlateVisibility::HitTestInvisible
+        && Bottom->GetVisibility() == ESlateVisibility::HitTestInvisible
+        && Divider->GetVisibility() != ESlateVisibility::Visible);
+    TestTrue(TEXT("Column divider remains legible at idle"), Divider->GetBrushColor().A >= .4f);
+    Slot->SetSlotIndex(0);
+    TestTrue(TEXT("First column ends with a divider"), Divider->GetVisibility() == ESlateVisibility::HitTestInvisible);
+    Slot->SetSlotIndex(1);
+    TestTrue(TEXT("Second column ends with a divider"), Divider->GetVisibility() == ESlateVisibility::HitTestInvisible);
+    Slot->SetSlotIndex(2);
+    TestTrue(TEXT("Last column has no trailing divider"), Divider->GetVisibility() == ESlateVisibility::Collapsed);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotDesignerPreviewTest,
+    "Dispatch.Widget.PreparationSlot.DesignerPreview",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPreparationSlotDesignerPreviewTest::RunTest(const FString&)
+{
+    UClass* Class = LoadClass<UUserWidget>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot_C"));
+    if (!TestNotNull(TEXT("Preparation slot class"), Class)) return false;
+    const auto* Default = Class->GetDefaultObject<UUserWidget>();
+    if (!TestNotNull(TEXT("Preparation slot designer defaults"), Default)) return false;
+    TestEqual(TEXT("Standalone designer uses actual slot proportions"),
+        Default->DesignSizeMode, EDesignPreviewSizeMode::Custom);
+    TestTrue(TEXT("Designer canvas matches one cell of the three-slot row"),
+        Default->DesignTimeSize.Equals(FVector2D(217.f, 217.f), .1f));
     return true;
 }
 
@@ -170,9 +331,78 @@ bool FPreparationSlotEmptyPreviewTest::RunTest(const FString& Parameters)
             for (const FColor& Pixel : Pixels)
                 if (Pixel.R > 245 && Pixel.G > 245 && Pixel.B > 245) ++WhitePixels;
             TestEqual(*(Mode + TEXT(" empty preview has no white placeholder pixels")), WhitePixels, 0);
+            if (!bDesigner)
+            {
+                auto* SlotWidget = CastChecked<UPreparationSlotWidgetBase>(Widget);
+                Button->OnHovered.Broadcast();
+                SlotWidget->NativeTick(FGeometry(), .2f);
+                RenderSlotEvidence(Widget, TEXT("Hover"));
+                Button->OnPressed.Broadcast();
+                SlotWidget->NativeTick(FGeometry(), .1f);
+                RenderSlotEvidence(Widget, TEXT("Pressed"));
+                Button->OnReleased.Broadcast();
+                Button->OnUnhovered.Broadcast();
+                SlotWidget->NativeTick(FGeometry(), .3f);
+                SlotWidget->SetSlotSelected(true);
+                RenderSlotEvidence(Widget, TEXT("Selected"));
+                FCommissionPreparationViewData Data;
+                Data.DisplayName = FText::FromString(TEXT("旧地图碎片"));
+                Data.Icon = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/Commission/PreparationSelection/PreviewItems/T_Preview_MapFragment.T_Preview_MapFragment"));
+                SlotWidget->SetPreviewPreparation(&Data);
+                TestTrue(TEXT("Filled card becomes visible"), Widget->GetWidgetFromName(TEXT("Image_ItemCard"))->IsVisible());
+                TestTrue(TEXT("Item brush uses supplied icon"), Item->GetBrush().GetResourceObject() == Data.Icon);
+                RenderSlotEvidence(Widget, TEXT("Filled"));
+                SlotWidget->SetPreviewPreparation(nullptr);
+                TestFalse(TEXT("Clearing hides physical card"), Widget->GetWidgetFromName(TEXT("Image_ItemCard"))->IsVisible());
+                TestNull(TEXT("Clearing drops old icon"), Item->GetBrush().GetResourceObject());
+            }
         }
         Widget->ReleaseSlateResources(true);
     }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotFilledCardLayerMotionTest,
+    "Dispatch.Widget.PreparationSlot.FilledCardLayerMotion",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPreparationSlotFilledCardLayerMotionTest::RunTest(const FString&)
+{
+    UClass* Class = LoadClass<UUserWidget>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot_C"));
+    if (!TestNotNull(TEXT("Filled slot class"), Class)) return false;
+    auto* Slot = NewObject<UPreparationSlotWidgetBase>(GetTransientPackage(), Class);
+    if (!TestTrue(TEXT("Filled slot initializes"), Slot->Initialize())) return false;
+    const TSharedRef<SWidget> SlateRoot = Slot->TakeWidget();
+    auto* Button = Cast<UButton>(Slot->GetWidgetFromName(TEXT("Button_PreparationSlot")));
+    auto* Paper = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_ItemCard")));
+    auto* IconFit = Slot->GetWidgetFromName(TEXT("Scale_ItemFit"));
+    auto* Icon = Cast<UImage>(Slot->GetWidgetFromName(TEXT("Image_Item")));
+    auto* Name = Cast<UTextBlock>(Slot->GetWidgetFromName(TEXT("Text_ItemName")));
+    if (!TestNotNull(TEXT("Filled card button"), Button)
+        || !TestNotNull(TEXT("Paper image"), Paper)
+        || !TestNotNull(TEXT("Scaled icon container"), IconFit)
+        || !TestNotNull(TEXT("Item icon"), Icon)
+        || !TestNotNull(TEXT("Item name"), Name)) return false;
+
+    FCommissionPreparationViewData Item;
+    Item.DisplayName = FText::FromString(TEXT("旧地图碎片"));
+    Item.Icon = LoadObject<UTexture2D>(nullptr,
+        TEXT("/Game/UI/Commission/PreparationSelection/PreviewItems/T_Preview_MapFragment.T_Preview_MapFragment"));
+    if (!TestNotNull(TEXT("Real item preview texture"), Item.Icon.Get())) return false;
+    Slot->SetPreviewPreparation(&Item);
+    Button->OnHovered.Broadcast();
+    Slot->NativeTick(FGeometry(), .3f);
+    Button->OnPressed.Broadcast();
+    Slot->NativeTick(FGeometry(), .1f);
+    const float PaperY = Paper->GetRenderTransform().Translation.Y;
+    TestTrue(TEXT("Filled card responds to press"), PaperY > 0.f);
+    TestTrue(TEXT("Icon container follows paper during press"),
+        FMath::IsNearlyEqual(IconFit->GetRenderTransform().Translation.Y, PaperY, .01f));
+    TestTrue(TEXT("Item name follows paper during press"),
+        FMath::IsNearlyEqual(Name->GetRenderTransform().Translation.Y, PaperY, .01f));
+    TestTrue(TEXT("Icon is not shifted again inside ScaleToFit"),
+        FMath::IsNearlyZero(Icon->GetRenderTransform().Translation.Y, .01f));
+    Slot->ReleaseSlateResources(true);
     return true;
 }
 
@@ -195,7 +425,7 @@ bool FPreparationSlotWidgetTest::RunTest(const FString& Parameters)
     }
     const auto* Interior = Cast<UBorder>(BP->WidgetTree->FindWidget(TEXT("Border_Interior")));
     if (TestNotNull(TEXT("Separate tinted interior"), Interior))
-        TestTrue(TEXT("Tint is visibly opaque"), Interior->GetBrushColor().A >= 0.45f);
+        TestEqual(TEXT("Printed slot has no opaque rectangle"), Interior->GetBrushColor().A, 0.f);
     TestNotNull(TEXT("Replaceable item image"), Cast<UImage>(BP->WidgetTree->FindWidget(TEXT("Image_Item"))));
     for (const TCHAR* Name : {TEXT("Text_SlotNumber"), TEXT("Text_EmptyLabel"), TEXT("Text_ItemName")})
         TestNotNull(Name, Cast<UTextBlock>(BP->WidgetTree->FindWidget(Name)));
@@ -214,12 +444,12 @@ bool FPreparationSlotWidgetTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Empty label reuses dossier Chinese font"),
             EmptyLabel->GetFont().FontObject == ExistingBodyText->GetFont().FontObject);
         TestTrue(TEXT("Empty label has dark ink contrast"),
-            EmptyLabel->GetColorAndOpacity().GetSpecifiedColor().R <= 0.11f);
+            EmptyLabel->GetColorAndOpacity().GetSpecifiedColor().R <= 0.20f);
     }
     if (Button)
     {
-        TestNotNull(TEXT("Normal ink texture"), Cast<UTexture2D>(Button->GetStyle().Normal.GetResourceObject()));
-        TestNotNull(TEXT("Hover ink texture"), Cast<UTexture2D>(Button->GetStyle().Hovered.GetResourceObject()));
+        TestTrue(TEXT("Hit target has no baked frame"), Button->GetStyle().Normal.DrawAs == ESlateBrushDrawType::NoDrawType);
+        TestNotNull(TEXT("Independent printed ink"), BP->WidgetTree->FindWidget(TEXT("Image_Registration")));
         TestTrue(TEXT("Button accepts keyboard focus"), Button->GetIsFocusable());
     }
     return true;

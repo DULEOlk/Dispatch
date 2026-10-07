@@ -142,6 +142,8 @@ private:
 	void RefreshDeskNavigation();
 	void UnbindPreparationSlots();
 	void HandlePreparationSlotClicked(int32 SlotIndex);
+	void HandlePreparationCommitRequested(int32 PreparationIndex);
+	void RefreshPreparationSlotDisplay();
 	enum class EDeskState : uint8 { Dossier, MovingToPreparation, Preparation, MovingToDossier };
 	EDeskState DeskState = EDeskState::Dossier;
 	float DeskProgress = 0.f;
