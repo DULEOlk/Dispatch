@@ -29,6 +29,7 @@
 #include "UObject/Package.h"
 #include "Widget/PlayerNotebookWidget.h"
 #include "Widget/CommissionCardWidgetBase.h"
+#include "Components/HorizontalBox.h"
 #include "Widget/CommissionSelectionUIBase.h"
 #include "Widget/CommissionDispatchUIBase.h"
 #include "Writing/DailyWritingSubsystem.h"
@@ -615,8 +616,31 @@ bool FInspectCommissionSelectionCommand::Update()
 	UGameInstance* PIEGameInstance = FindPIEGameInstance();
 	TestGameInstanceWasNotSeeded(Test, PIEGameInstance, TEXT("Commission PIE GameInstance"));
 	TestSourceAssetsUnchanged(Test, *Context);
-	Test->TestTrue(TEXT("Selecting a card uses the real selection handler"),
-		Selection->SelectCommissionByIndex(1));
+	auto* Row = Cast<UHorizontalBox>(Selection->GetWidgetFromName(TEXT("Box_CommissionCards")));
+	if (!Test->TestNotNull(TEXT("Card row exists"), Row)) return true;
+	auto* Card = Cast<UCommissionCardWidgetBase>(Row->GetChildAt(1));
+	if (!Test->TestNotNull(TEXT("Second card exists"), Card)) return true;
+	Test->TestTrue(TEXT("Clicking a card requests its dossier"), Card->RequestSelection());
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(
+	FReturnFromCommissionSelectionCommand,
+	TSharedRef<FPreviewTestContext>, Context,
+	FAutomationTestBase*, Test);
+
+bool FReturnFromCommissionSelectionCommand::Update()
+{
+	UCommissionSelectionUIBase* Selection =
+		Context->Coordinator->GetActiveCommissionSelectionForTesting();
+	if (!Test->TestNotNull(TEXT("Selection page exists before return"), Selection)) return true;
+	auto* Return = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection")));
+	if (Test->TestNotNull(TEXT("Selection return arrow exists"), Return))
+	{
+		Return->OnClicked.Broadcast();
+		Test->TestEqual(TEXT("Selection return stops the isolated preview"),
+			Context->Coordinator->GetState(), EStoryUIPreviewState::Stopping);
+	}
 	return true;
 }
 
@@ -633,9 +657,9 @@ bool FInspectCommissionDispatchCommand::Update()
 		Context->Coordinator->GetActiveCommissionDispatchForTesting();
 	Test->TestNotNull(TEXT("Coordinator retains preview data owner after selection"),
 		Selection);
-	Test->TestFalse(TEXT("Selection page leaves the viewport after a card click"),
+	Test->TestFalse(TEXT("Selection page leaves the viewport after the dossier arrow"),
 		Selection != nullptr && Selection->IsInViewport());
-	Test->TestNotNull(TEXT("Card click opens the dispatch dossier Widget"),
+	Test->TestNotNull(TEXT("Dossier arrow opens the dispatch dossier Widget"),
 		DispatchWidget);
 	if (DispatchWidget != nullptr)
 	{
@@ -789,6 +813,11 @@ bool FInspectReturnedSelectionCommand::Update()
 	{
 		Test->TestTrue(TEXT("Selection page is back in the viewport"),
 			Selection->IsInViewport());
+		Test->TestEqual(TEXT("Returning retains the previously chosen commission"),
+			Selection->SelectedCommissionIndex, 1);
+		auto* ViewDossier = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ViewDossier")));
+		if (Test->TestNotNull(TEXT("Dossier arrow remains available"), ViewDossier))
+			Test->TestTrue(TEXT("Right arrow can reopen the retained commission"), ViewDossier->GetIsEnabled());
 	}
 	return true;
 }
@@ -807,7 +836,11 @@ bool FReselectAndConfirmCommand::Update()
 	{
 		return true;
 	}
-	Test->TestTrue(TEXT("First card is reselected"), Selection->SelectCommissionByIndex(0));
+	auto* Row = Cast<UHorizontalBox>(Selection->GetWidgetFromName(TEXT("Box_CommissionCards")));
+	if (!Test->TestNotNull(TEXT("Returned card row"), Row)) return true;
+	auto* Card = Cast<UCommissionCardWidgetBase>(Row->GetChildAt(0));
+	if (!Test->TestNotNull(TEXT("First card on return"), Card)) return true;
+	Test->TestTrue(TEXT("Clicking a different card opens it directly"), Card->RequestSelection());
 
 	UCommissionDispatchUIBase* Dossier = Cast<UCommissionDispatchUIBase>(
 		Context->Coordinator->GetActiveCommissionDispatchForTesting());
@@ -1437,6 +1470,23 @@ bool FStoryUICommissionPreviewCoordinatorLifecycleTest::RunTest(
 	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(
 		Context, this, FPlatformTime::Seconds()));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryUICommissionSelectionReturnLifecycleTest,
+	"Dispatch.Editor.StoryWorkspace.PreviewCoordinator.CommissionSelectionReturn",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryUICommissionSelectionReturnLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
+	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+	Context->ConfigureCommissionAssets();
+	ADD_LATENT_AUTOMATION_COMMAND(FStartCommissionPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FReturnFromCommissionSelectionCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
 	return true;
 }
 

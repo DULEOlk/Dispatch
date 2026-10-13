@@ -7,6 +7,18 @@
 #include "Engine/Texture2D.h"
 #include "Animation/WidgetAnimation.h"
 
+UCommissionCardWidgetBase::UCommissionCardWidgetBase(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	for (const TCHAR* Path : {
+		TEXT("/Game/UI/Commission/Selection/T_CommissionCard_PaperA_v3.T_CommissionCard_PaperA_v3"),
+		TEXT("/Game/UI/Commission/Selection/T_CommissionCard_PaperB_v3.T_CommissionCard_PaperB_v3"),
+		TEXT("/Game/UI/Commission/Selection/T_CommissionCard_PaperC_v3.T_CommissionCard_PaperC_v3")})
+	{
+		CardPaperVariants.Add(TSoftObjectPtr<UTexture2D>(FSoftObjectPath(Path)));
+	}
+}
+
 void UCommissionCardWidgetBase::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
@@ -69,6 +81,14 @@ bool UCommissionCardWidgetBase::InitializeCommissionCard(
 	CommissionTitle = Presentation.Title;
 	CommissionSummary = Presentation.Summary;
 	CommissionImage = Presentation.DetailImage.LoadSynchronous();
+	if (Image_CardPaper && CardPaperVariants.IsValidIndex(InIndex))
+	{
+		if (UTexture2D* Paper = CardPaperVariants[InIndex].LoadSynchronous())
+		{
+			// Preserve the authored brush size and the shared title/illustration/summary geometry.
+			Image_CardPaper->SetBrushFromTexture(Paper, false);
+		}
+	}
 	RefreshBoundWidgets();
 	OnCommissionCardUpdated();
 	return CommissionDefinition != nullptr && CommissionIndex >= 0;

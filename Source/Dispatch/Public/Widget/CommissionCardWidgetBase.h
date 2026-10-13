@@ -20,6 +20,11 @@ class DISPATCH_API UCommissionCardWidgetBase : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	UCommissionCardWidgetBase(const FObjectInitializer& ObjectInitializer);
+
+	/** Art variants share one content layout; the selection index only changes the paper silhouette. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Commission|Selection|Appearance")
+	TArray<TSoftObjectPtr<UTexture2D>> CardPaperVariants;
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "Commission|Selection")
 	TObjectPtr<UCommissionDefinition> CommissionDefinition;
 
@@ -84,6 +89,9 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidget), Category = "Commission|Selection|Widgets")
 	TObjectPtr<UImage> Image_Commission;
+
+	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Commission|Selection|Widgets")
+	TObjectPtr<UImage> Image_CardPaper;
 
 private:
 	void BindSelectionButton();

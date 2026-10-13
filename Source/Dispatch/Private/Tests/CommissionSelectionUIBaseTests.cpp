@@ -134,6 +134,63 @@ bool FCommissionSelectionResetsOnReinitializeTest::RunTest(const FString& Parame
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSelectionWaitsForProceedTest,
+	"Dispatch.Widget.CommissionSelection.WaitsForProceed",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSelectionWaitsForProceedTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionSelectionTests;
+	auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), NAME_None, RF_Transient);
+	auto* First = MakeCommission(Selection, TEXT("Preview.First"), TEXT("第一份委托"));
+	auto* Second = MakeCommission(Selection, TEXT("Preview.Second"), TEXT("第二份委托"));
+	int32 OpenRequests = 0;
+	Selection->OnCommissionSelectedNative.AddLambda([&OpenRequests](UCommissionDefinition*) { ++OpenRequests; });
+	TestTrue(TEXT("Choices initialize"), Selection->InitializeCommissionSelection({First, Second}));
+	TestTrue(TEXT("Card selects the second commission"), Selection->SelectCommissionByIndex(1));
+	TestEqual(TEXT("Card click does not immediately request the dossier"), OpenRequests, 0);
+	TestEqual(TEXT("Selection remains available for the right arrow"), Selection->SelectedCommission.Get(), Second);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCommissionSelectionCardClickOpensDossierTest,
+	"Dispatch.Widget.CommissionSelection.CardClickOpensDossier",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCommissionSelectionCardClickOpensDossierTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::CommissionSelectionTests;
+	UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+	UClass* CardClass = LoadClass<UCommissionCardWidgetBase>(nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionCard.WBP_CommissionCard_C"));
+	if (!TestNotNull(TEXT("Selection widget"), SelectionClass)
+		|| !TestNotNull(TEXT("Card widget"), CardClass)) return false;
+	auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+	Selection->CardWidgetClass = CardClass;
+	Selection->TakeWidget();
+	auto* First = MakeCommission(Selection, TEXT("Preview.First"), TEXT("第一份委托"));
+	auto* Second = MakeCommission(Selection, TEXT("Preview.Second"), TEXT("第二份委托"));
+	if (!TestTrue(TEXT("Choices initialize"), Selection->InitializeCommissionSelection({First, Second}))) return false;
+	auto* Row = Cast<UHorizontalBox>(Selection->GetWidgetFromName(TEXT("Box_CommissionCards")));
+	if (!TestNotNull(TEXT("Card row"), Row) || !TestEqual(TEXT("Two cards"), Row->GetChildrenCount(), 2)) return false;
+	auto* Card = Cast<UCommissionCardWidgetBase>(Row->GetChildAt(1));
+	if (!TestNotNull(TEXT("Second card"), Card)) return false;
+	int32 OpenRequests = 0;
+	UCommissionDefinition* Opened = nullptr;
+	Selection->OnCommissionSelectedNative.AddLambda([&](UCommissionDefinition* Definition)
+	{
+		++OpenRequests;
+		Opened = Definition;
+	});
+	TestTrue(TEXT("Card click is accepted"), Card->RequestSelection());
+	TestEqual(TEXT("A card click opens the dossier once"), OpenRequests, 1);
+	TestEqual(TEXT("The clicked commission opens"), Opened, Second);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FCommissionSelectionExposesDesignerLayoutBoundsTest,
 	"Dispatch.Widget.CommissionSelection.ExposesDesignerLayoutBounds",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -452,6 +509,42 @@ bool FCommissionIdleDimOptionTest::RunTest(const FString& Parameters)
 	Selection->InitializeCommissionSelection({});
 	A->StopAllAnimations();
 	B->StopAllAnimations();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionNavigationStableRasterTest,
+	"Dispatch.Widget.CommissionSelection.NavigationStableRaster",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionNavigationStableRasterTest::RunTest(const FString& Parameters)
+{
+	UClass* Class = LoadClass<UCommissionSelectionUIBase>(nullptr,
+		TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+	if (!TestNotNull(TEXT("Selection class"), Class)) return false;
+	auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), Class);
+	Selection->Initialize();
+	const auto Slate = Selection->TakeWidget();
+	for (const TCHAR* Name : {TEXT("Button_ReturnFromSelection"), TEXT("Button_ViewDossier")})
+	{
+		auto* Button = Cast<UButton>(Selection->GetWidgetFromName(Name));
+		if (!TestNotNull(Name, Button)) return false;
+		Button->SetIsEnabled(true);
+		Button->OnHovered.Broadcast();
+		for (int32 Frame = 0; Frame < 15; ++Frame)
+		{
+			Selection->NativeTick(FGeometry(), 1.f / 60.f);
+			TestTrue(TEXT("Hover keeps baked lettering at fixed raster scale"),
+				Button->GetRenderTransform().Scale.Equals(FVector2D(1, 1)));
+		}
+		Button->OnPressed.Broadcast();
+		Selection->NativeTick(FGeometry(), .1f);
+		TestTrue(TEXT("Press does not resample baked lettering"),
+			Button->GetRenderTransform().Scale.Equals(FVector2D(1, 1)));
+		TestTrue(TEXT("Press retains downward feedback"), Button->GetRenderTransform().Translation.Y > 0);
+		Button->OnReleased.Broadcast();
+		Button->OnUnhovered.Broadcast();
+		Selection->NativeTick(FGeometry(), .3f);
+		TestTrue(TEXT("Release restores position"), Button->GetRenderTransform().Translation.IsNearlyZero());
+	}
 	return true;
 }
 

@@ -38,6 +38,9 @@
 namespace
 {
 constexpr TCHAR DossierPath[] = TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch");
+constexpr TCHAR CommissionSelectionPath[] = TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection");
+constexpr TCHAR CommissionNavigationArtPath[] = TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_NavArrows_v1");
+constexpr TCHAR CommissionWoodButtonsPath[] = TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_WoodButtons_v1");
 constexpr TCHAR SheetPath[] = TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSelection");
 constexpr TCHAR TexturePath[] = TEXT("/Game/UI/Commission/Background/T_DispatchDesk_Pan");
 constexpr TCHAR DarkDecorDeskPath[] = TEXT("/Game/UI/Commission/Background/T_DispatchDesk_DarkDecor");
@@ -126,6 +129,511 @@ int32 UCommissionDeskPanCommandlet::Main(const FString& Params)
         Manifest += Line + TEXT("\n");
         UE_LOG(LogTemp, Display, TEXT("DeskPan probe %s"), *Line);
     });
+    if (FParse::Param(*Params, TEXT("RepairCommissionSelectionWoodButtonCrops")))
+    {
+        auto* Selection = LoadObject<UWidgetBlueprint>(nullptr,
+            TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection"));
+        auto* Left = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ReturnFromSelection"))) : nullptr;
+        auto* Right = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ViewDossier"))) : nullptr;
+        auto* Atlas = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_WoodButtons_v1.T_CommissionSelection_WoodButtons_v1"));
+        if (!Left || !Right || !Atlas || Atlas->GetImportedSize() != FIntPoint(2172, 724))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Wood button crop repair: current master or buttons missing"));
+            return 1;
+        }
+        for (UButton* Button : {Left, Right})
+        {
+            if (Button->GetStyle().Normal.GetResourceObject() != Atlas)
+            {
+                UE_LOG(LogTemp, Error, TEXT("Wood button crop repair: %s no longer uses the user master"), *Button->GetName());
+                return 1;
+            }
+        }
+        const FString BackupDir = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+            (TEXT("CommissionSelectionCropRepair_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+        IFileManager::Get().MakeDirectory(*BackupDir, true);
+        if (IFileManager::Get().Copy(*(BackupDir / TEXT("WBP_CommissionSelection.uasset")),
+            *AssetFile(CommissionSelectionPath), false) != COPY_OK) return 1;
+        auto Repair = [](UButton* Button, FVector2f Min, FVector2f Max)
+        {
+            FButtonStyle Style = Button->GetStyle();
+            const FBox2f UV(Min / FVector2f(2172.f, 724.f), Max / FVector2f(2172.f, 724.f));
+            for (FSlateBrush* Brush : {&Style.Normal, &Style.Hovered, &Style.Pressed, &Style.Disabled})
+                Brush->SetUVRegion(UV);
+            Button->SetStyle(Style);
+        };
+        Repair(Left, FVector2f(58.f, 30.f), FVector2f(780.f, 236.f));
+        Repair(Right, FVector2f(820.f, 30.f), FVector2f(1880.f, 236.f));
+        if (!Compile(Selection) || !Save(Selection))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Wood button crop repair failed; backup=%s"), *BackupDir);
+            return 1;
+        }
+        UE_LOG(LogTemp, Display, TEXT("WoodButtonCropRepair SAVED; backup=%s"), *BackupDir);
+        return 0;
+    }
+    if (FParse::Param(*Params, TEXT("ApplyCommissionSelectionWoodButtons")))
+    {
+        auto* Selection = LoadObject<UWidgetBlueprint>(nullptr,
+            TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection"));
+        auto* Canvas = Selection && Selection->WidgetTree
+            ? Cast<UCanvasPanel>(Selection->WidgetTree->RootWidget) : nullptr;
+        auto* Left = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ReturnFromSelection"))) : nullptr;
+        auto* Right = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ViewDossier"))) : nullptr;
+        auto* LeftArrow = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ReturnArrow"))) : nullptr;
+        auto* RightArrow = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ViewArrow"))) : nullptr;
+        auto* LeftRule = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_3"))) : nullptr;
+        auto* RightRule = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_5"))) : nullptr;
+        auto* LeftLabel = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("Text_ReturnFromSelection"))) : nullptr;
+        auto* RightLabel = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("Text_ViewDossier"))) : nullptr;
+        if (!Canvas || !Left || !Right || !LeftArrow || !RightArrow || !LeftRule || !RightRule
+            || !LeftLabel || !RightLabel || LeftLabel->GetParent() != Left
+            || RightLabel->GetParent() != Right
+            || !Cast<UCanvasPanelSlot>(Left->Slot) || !Cast<UCanvasPanelSlot>(Right->Slot))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Commission wood buttons: selection hierarchy changed; refusing write"));
+            return 1;
+        }
+        const FString Source = FPaths::ProjectSavedDir() /
+            TEXT("CodexSourceArt/CommissionSelection/User_WoodButtons_StateSheet_20261010.png");
+        TArray<uint8> Bytes;
+        if (!FFileHelper::LoadFileToArray(Bytes, *Source) || Bytes.IsEmpty()) return 1;
+        const FString BackupDir = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+            (TEXT("CommissionSelectionWoodButtons_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+        IFileManager::Get().MakeDirectory(*BackupDir, true);
+        if (IFileManager::Get().Copy(*(BackupDir / TEXT("WBP_CommissionSelection.uasset")),
+            *AssetFile(CommissionSelectionPath), false) != COPY_OK) return 1;
+
+        auto* Atlas = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_WoodButtons_v1.T_CommissionSelection_WoodButtons_v1"));
+        bool bNewAtlas = false;
+        if (!Atlas)
+        {
+            if (FPackageName::DoesPackageExist(CommissionWoodButtonsPath)) return 1;
+            auto* Factory = NewObject<UTextureFactory>();
+            Factory->AddToRoot();
+            const uint8* Begin = Bytes.GetData();
+            Atlas = Cast<UTexture2D>(Factory->FactoryCreateBinary(UTexture2D::StaticClass(),
+                CreatePackage(CommissionWoodButtonsPath), TEXT("T_CommissionSelection_WoodButtons_v1"),
+                RF_Public | RF_Standalone, nullptr, TEXT("png"), Begin, Begin + Bytes.Num(), GWarn));
+            Factory->RemoveFromRoot();
+            if (!Atlas) return 1;
+            Atlas->LODGroup = TEXTUREGROUP_UI;
+            Atlas->CompressionSettings = TC_EditorIcon;
+            Atlas->MipGenSettings = TMGS_NoMipmaps;
+            Atlas->SRGB = true;
+            Atlas->PostEditChange();
+            bNewAtlas = true;
+        }
+        if (Atlas->GetImportedSize() != FIntPoint(2172, 724)) return 1;
+
+        auto SetButton = [Atlas](UButton* Button, FVector2D Position, FVector2D Size,
+            FVector2f PixelMin, FVector2f PixelMax)
+        {
+            auto* Slot = CastChecked<UCanvasPanelSlot>(Button->Slot);
+            Slot->SetAnchors(FAnchors(0.f, 0.f));
+            Slot->SetAlignment(FVector2D::ZeroVector);
+            Slot->SetPosition(Position);
+            Slot->SetSize(Size);
+            Slot->SetZOrder(20);
+            FSlateBrush Master;
+            Master.SetResourceObject(Atlas);
+            Master.DrawAs = ESlateBrushDrawType::Image;
+            Master.ImageSize = FVector2f(Size);
+            Master.SetUVRegion(FBox2f(PixelMin / FVector2f(2172.f, 724.f),
+                PixelMax / FVector2f(2172.f, 724.f)));
+            FButtonStyle Style = Button->GetStyle();
+            Style.Normal = Master;
+            Style.Hovered = Master;
+            Style.Hovered.TintColor = FSlateColor(FLinearColor(1.18f, 1.12f, 1.05f, 1.f));
+            Style.Pressed = Master;
+            Style.Pressed.TintColor = FSlateColor(FLinearColor(.76f, .72f, .68f, 1.f));
+            Style.Disabled = Master;
+            Style.Disabled.TintColor = FSlateColor(FLinearColor(.53f, .51f, .49f, 1.f));
+            Style.NormalPadding = FMargin(0.f);
+            Style.PressedPadding = FMargin(0.f, 2.f, 0.f, 0.f);
+            Button->SetStyle(Style);
+        };
+        SetButton(Left, FVector2D(58.f, 920.f), FVector2D(342.f, 96.f),
+            FVector2f(58.f, 30.f), FVector2f(780.f, 236.f));
+        SetButton(Right, FVector2D(1362.f, 920.f), FVector2D(500.f, 96.f),
+            FVector2f(820.f, 30.f), FVector2f(1880.f, 236.f));
+        LeftLabel->SetRenderOpacity(0.f);
+        RightLabel->SetRenderOpacity(0.f);
+        LeftRule->SetVisibility(ESlateVisibility::Collapsed);
+        RightRule->SetVisibility(ESlateVisibility::Collapsed);
+        LeftArrow->SetVisibility(ESlateVisibility::Collapsed);
+        RightArrow->SetVisibility(ESlateVisibility::Collapsed);
+        if (bNewAtlas && !Save(Atlas)) return 1;
+        if (!Compile(Selection) || !Save(Selection))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Commission wood buttons: compile/save failed; backup=%s"), *BackupDir);
+            return 1;
+        }
+        UE_LOG(LogTemp, Display, TEXT("CommissionWoodButtons SAVED; backup=%s"), *BackupDir);
+        return 0;
+    }
+    if (FParse::Param(*Params, TEXT("PolishCommissionSelectionNavigation")))
+    {
+        auto* Selection = LoadObject<UWidgetBlueprint>(nullptr,
+            TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection"));
+        auto* Canvas = Selection && Selection->WidgetTree
+            ? Cast<UCanvasPanel>(Selection->WidgetTree->RootWidget) : nullptr;
+        auto* LeftGroup = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ReturnFromSelection"))) : nullptr;
+        auto* RightGroup = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ViewDossier"))) : nullptr;
+        auto* LeftArrow = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ReturnArrow"))) : nullptr;
+        auto* RightArrow = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ViewArrow"))) : nullptr;
+        auto* LeftRule = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_3"))) : nullptr;
+        auto* RightRule = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_5"))) : nullptr;
+        auto* LeftText = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("Text_ReturnFromSelection"))) : nullptr;
+        auto* RightText = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("Text_ViewDossier"))) : nullptr;
+        if (!Canvas || !LeftGroup || !RightGroup || !LeftArrow || !RightArrow
+            || !LeftRule || !RightRule || !LeftText || !RightText
+            || (LeftText->GetParent() != Canvas && LeftText->GetParent() != LeftGroup)
+            || (RightText->GetParent() != Canvas && RightText->GetParent() != RightGroup))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Selection navigation hierarchy changed; refusing polish"));
+            return 1;
+        }
+        const FString BackupDir = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+            (TEXT("CommissionSelectionNavPolish_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+        IFileManager::Get().MakeDirectory(*BackupDir, true);
+        if (IFileManager::Get().Copy(*(BackupDir / TEXT("WBP_CommissionSelection.uasset")),
+            *AssetFile(CommissionSelectionPath), false) != COPY_OK) return 1;
+
+        auto Layout = [](UWidget* Widget, FVector2D Position, FVector2D Size, int32 Z)
+        {
+            auto* Slot = CastChecked<UCanvasPanelSlot>(Widget->Slot);
+            Slot->SetAnchors(FAnchors(0.f, 0.f));
+            Slot->SetAlignment(FVector2D::ZeroVector);
+            Slot->SetPosition(Position);
+            Slot->SetSize(Size);
+            Slot->SetZOrder(Z);
+        };
+        Layout(LeftGroup, FVector2D(58.f, 942.f), FVector2D(410.f, 80.f), 20);
+        Layout(RightGroup, FVector2D(1452.f, 942.f), FVector2D(410.f, 80.f), 20);
+        Layout(LeftArrow, FVector2D(63.f, 948.f), FVector2D(145.f, 68.f), 21);
+        Layout(RightArrow, FVector2D(1712.f, 948.f), FVector2D(145.f, 68.f), 21);
+        Layout(LeftRule, FVector2D(211.f, 1018.f), FVector2D(280.f, 38.f), 12);
+        Layout(RightRule, FVector2D(1429.f, 1013.f), FVector2D(280.f, 38.f), 12);
+        LeftRule->SetVisibility(ESlateVisibility::HitTestInvisible);
+        RightRule->SetVisibility(ESlateVisibility::HitTestInvisible);
+        LeftArrow->SetVisibility(ESlateVisibility::HitTestInvisible);
+        RightArrow->SetVisibility(ESlateVisibility::HitTestInvisible);
+        for (UButton* Arrow : {LeftArrow, RightArrow})
+        {
+            FButtonStyle Style = Arrow->GetStyle();
+            for (FSlateBrush* Brush : {&Style.Normal, &Style.Hovered, &Style.Pressed, &Style.Disabled})
+                Brush->ImageSize = FVector2f(145.f, 68.f);
+            Arrow->SetStyle(Style);
+        }
+        auto StyleGroup = [](UButton* Group)
+        {
+            FButtonStyle Style = Group->GetStyle();
+            Style.Normal.DrawAs = ESlateBrushDrawType::NoDrawType;
+            Style.Disabled.DrawAs = ESlateBrushDrawType::NoDrawType;
+            Style.Hovered.DrawAs = ESlateBrushDrawType::RoundedBox;
+            Style.Hovered.TintColor = FSlateColor(FLinearColor(.025f, .015f, .008f, .08f));
+            Style.Hovered.OutlineSettings = FSlateBrushOutlineSettings(8.f,
+                FSlateColor(FLinearColor(.49f, .31f, .14f, .84f)), 1.5f);
+            Style.Pressed.DrawAs = ESlateBrushDrawType::RoundedBox;
+            Style.Pressed.TintColor = FSlateColor(FLinearColor(.05f, .03f, .012f, .18f));
+            Style.Pressed.OutlineSettings = FSlateBrushOutlineSettings(8.f,
+                FSlateColor(FLinearColor(.68f, .45f, .22f, .94f)), 2.f);
+            Style.NormalPadding = FMargin(0.f);
+            Style.PressedPadding = FMargin(0.f, 2.f, 0.f, 0.f);
+            Group->SetStyle(Style);
+        };
+        StyleGroup(LeftGroup);
+        StyleGroup(RightGroup);
+
+        if (LeftText->GetParent() == Canvas)
+        {
+            Canvas->RemoveChild(LeftText);
+            LeftGroup->AddChild(LeftText);
+        }
+        if (RightText->GetParent() == Canvas)
+        {
+            Canvas->RemoveChild(RightText);
+            RightGroup->AddChild(RightText);
+        }
+        auto* LeftTextSlot = CastChecked<UButtonSlot>(LeftText->Slot);
+        LeftTextSlot->SetHorizontalAlignment(HAlign_Fill);
+        LeftTextSlot->SetVerticalAlignment(VAlign_Center);
+        LeftTextSlot->SetPadding(FMargin(114.f, 0.f, 0.f, 0.f));
+        auto* RightTextSlot = CastChecked<UButtonSlot>(RightText->Slot);
+        RightTextSlot->SetHorizontalAlignment(HAlign_Fill);
+        RightTextSlot->SetVerticalAlignment(VAlign_Center);
+        RightTextSlot->SetPadding(FMargin(0.f, 0.f, 114.f, 0.f));
+        LeftText->SetJustification(ETextJustify::Center);
+        RightText->SetJustification(ETextJustify::Center);
+        LeftText->SetVisibility(ESlateVisibility::HitTestInvisible);
+        RightText->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+        if (!Compile(Selection) || !Save(Selection))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Selection navigation polish failed; backup=%s"), *BackupDir);
+            return 1;
+        }
+        UE_LOG(LogTemp, Display, TEXT("SelectionNavigationPolish SAVED; backup=%s"), *BackupDir);
+        return 0;
+    }
+    if (FParse::Param(*Params, TEXT("RefineCommissionSelectionUserOrnaments")))
+    {
+        auto* Selection = LoadObject<UWidgetBlueprint>(nullptr,
+            TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection"));
+        auto* Canvas = Selection && Selection->WidgetTree
+            ? Cast<UCanvasPanel>(Selection->WidgetTree->RootWidget) : nullptr;
+        auto* Title = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("TextBlock_178"))) : nullptr;
+        auto* TitleArt = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_1"))) : nullptr;
+        auto* LeftRule = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_3"))) : nullptr;
+        auto* RightRule = Selection && Selection->WidgetTree
+            ? Cast<UImage>(Selection->WidgetTree->FindWidget(TEXT("Image_5"))) : nullptr;
+        auto* LeftTextButton = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ReturnFromSelection"))) : nullptr;
+        auto* RightTextButton = Selection && Selection->WidgetTree
+            ? Cast<UButton>(Selection->WidgetTree->FindWidget(TEXT("Button_ViewDossier"))) : nullptr;
+        if (!Canvas || !Title || !TitleArt || !LeftRule || !RightRule
+            || !LeftTextButton || !RightTextButton
+            || Selection->WidgetTree->FindWidget(TEXT("Button_ReturnArrow"))
+            || Selection->WidgetTree->FindWidget(TEXT("Button_ViewArrow")))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Selection user ornament hierarchy changed; refusing to overwrite"));
+            return 1;
+        }
+        auto* TopTexture = Cast<UTexture2D>(TitleArt->GetBrush().GetResourceObject());
+        auto* LeftTexture = Cast<UTexture2D>(LeftRule->GetBrush().GetResourceObject());
+        auto* RightTexture = Cast<UTexture2D>(RightRule->GetBrush().GetResourceObject());
+        if (!TopTexture || !LeftTexture || !RightTexture
+            || TopTexture->Source.GetSizeX() != 2172 || TopTexture->Source.GetSizeY() != 724
+            || LeftTexture->Source.GetSizeX() != 2048 || LeftTexture->Source.GetSizeY() != 682
+            || RightTexture->Source.GetSizeX() != 2172 || RightTexture->Source.GetSizeY() != 724)
+        {
+            UE_LOG(LogTemp, Error, TEXT("Selection user ornament textures: top=%s %dx%d left=%s %dx%d right=%s %dx%d"),
+                *GetNameSafe(TopTexture), TopTexture ? TopTexture->Source.GetSizeX() : 0, TopTexture ? TopTexture->Source.GetSizeY() : 0,
+                *GetNameSafe(LeftTexture), LeftTexture ? LeftTexture->Source.GetSizeX() : 0, LeftTexture ? LeftTexture->Source.GetSizeY() : 0,
+                *GetNameSafe(RightTexture), RightTexture ? RightTexture->Source.GetSizeX() : 0, RightTexture ? RightTexture->Source.GetSizeY() : 0);
+            return 1;
+        }
+        const FString BackupDir = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+            (TEXT("CommissionSelectionUserOrnaments_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+        IFileManager::Get().MakeDirectory(*BackupDir, true);
+        if (IFileManager::Get().Copy(*(BackupDir / TEXT("WBP_CommissionSelection.uasset")),
+            *AssetFile(CommissionSelectionPath), false) != COPY_OK) return 1;
+
+        // Anchor the supplied full-width ornament and the live title to the same page center.
+        auto* TopSlot = Cast<UCanvasPanelSlot>(TitleArt->Slot);
+        auto* TitleSlot = Cast<UCanvasPanelSlot>(Title->Slot);
+        if (!TopSlot || !TitleSlot) return 1;
+        TopSlot->SetAnchors(FAnchors(.5f, 0.f));
+        TopSlot->SetAlignment(FVector2D(.5f, 0.f));
+        TopSlot->SetPosition(FVector2D(0.f, -8.f));
+        TopSlot->SetZOrder(12);
+        TitleArt->SetVisibility(ESlateVisibility::HitTestInvisible);
+        TitleSlot->SetAlignment(FVector2D(.5f, 0.f));
+        TitleSlot->SetPosition(FVector2D(0.f, TitleSlot->GetPosition().Y));
+        TitleSlot->SetZOrder(13);
+
+        auto CropRule = [](UImage* Rule, const FVector2D& OriginalPos,
+            const FVector2D& OriginalSize, const FVector2f& MinPixels,
+            const FVector2f& MaxPixels, const FVector2f& TextureSize)
+        {
+            FSlateBrush Brush = Rule->GetBrush();
+            Brush.SetUVRegion(FBox2f(MinPixels / TextureSize, MaxPixels / TextureSize));
+            Rule->SetBrush(Brush);
+            Rule->SetVisibility(ESlateVisibility::HitTestInvisible);
+            auto* Slot = CastChecked<UCanvasPanelSlot>(Rule->Slot);
+            Slot->SetPosition(OriginalPos + FVector2D(MinPixels.X / TextureSize.X * OriginalSize.X,
+                MinPixels.Y / TextureSize.Y * OriginalSize.Y));
+            Slot->SetSize(FVector2D((MaxPixels.X - MinPixels.X) / TextureSize.X * OriginalSize.X,
+                (MaxPixels.Y - MinPixels.Y) / TextureSize.Y * OriginalSize.Y));
+            Slot->SetZOrder(12);
+        };
+        CropRule(LeftRule, FVector2D(28.f, 916.f), FVector2D(506.006f, 184.945f),
+            FVector2f(900.f, 360.f), FVector2f(2048.f, 510.f), FVector2f(2048.f, 682.f));
+        CropRule(RightRule, FVector2D(1448.f, 934.828f), FVector2D(379.213f, 145.172f),
+            FVector2f(0.f, 280.f), FVector2f(1220.f, 500.f), FVector2f(2172.f, 724.f));
+
+        auto MakeInteractiveArrow = [&](const TCHAR* Name, UTexture2D* Texture,
+            FVector2D Position, FVector2D Size, FVector2f MinUV, FVector2f MaxUV)
+        {
+            auto* Button = Make<UButton>(Selection, Name);
+            Button->bIsVariable = true;
+            FSlateBrush ArrowBrush;
+            ArrowBrush.SetResourceObject(Texture);
+            ArrowBrush.DrawAs = ESlateBrushDrawType::Image;
+            ArrowBrush.ImageSize = FVector2f(Size);
+            ArrowBrush.SetUVRegion(FBox2f(MinUV, MaxUV));
+            FButtonStyle Style = Button->GetStyle();
+            Style.Normal = ArrowBrush;
+            Style.Hovered = ArrowBrush;
+            Style.Hovered.TintColor = FSlateColor(FLinearColor(1.35f, 1.22f, .95f, 1.f));
+            Style.Pressed = ArrowBrush;
+            Style.Pressed.TintColor = FSlateColor(FLinearColor(.73f, .63f, .49f, 1.f));
+            Style.Disabled = ArrowBrush;
+            Style.Disabled.TintColor = FSlateColor(FLinearColor(.43f, .40f, .36f, .7f));
+            Style.NormalPadding = FMargin(0.f);
+            Style.PressedPadding = FMargin(0.f, 2.f, 0.f, 0.f);
+            Button->SetStyle(Style);
+            Place(Canvas, Button, Position, Size, 20);
+        };
+        MakeInteractiveArrow(TEXT("Button_ReturnArrow"), LeftTexture,
+            FVector2D(40.35f, 955.33f), FVector2D(214.99f, 108.48f),
+            FVector2f(50.f / 2048.f, 145.f / 682.f), FVector2f(920.f / 2048.f, 545.f / 682.f));
+        MakeInteractiveArrow(TEXT("Button_ViewArrow"), RightTexture,
+            FVector2D(1657.47f, 960.9f), FVector2D(143.17f, 80.22f),
+            FVector2f(1200.f / 2172.f, 130.f / 724.f), FVector2f(2020.f / 2172.f, 530.f / 724.f));
+
+        auto* LeftTextSlot = Cast<UCanvasPanelSlot>(LeftTextButton->Slot);
+        auto* RightTextSlot = Cast<UCanvasPanelSlot>(RightTextButton->Slot);
+        if (!LeftTextSlot || !RightTextSlot) return 1;
+        LeftTextSlot->SetPosition(FVector2D(258.f, 952.f));
+        LeftTextSlot->SetSize(FVector2D(146.f, 62.f));
+        RightTextSlot->SetPosition(FVector2D(1385.f, 952.f));
+        RightTextSlot->SetSize(FVector2D(245.f, 62.f));
+        LeftTextSlot->SetZOrder(20);
+        RightTextSlot->SetZOrder(20);
+
+        if (!Compile(Selection) || !Save(Selection))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Selection user ornament save failed; backup=%s"), *BackupDir);
+            return 1;
+        }
+        UE_LOG(LogTemp, Display, TEXT("SelectionUserOrnaments SAVED; backup=%s"), *BackupDir);
+        return 0;
+    }
+    if (FParse::Param(*Params, TEXT("ApplyCommissionSelectionNavigation")))
+    {
+        auto* Selection = LoadObject<UWidgetBlueprint>(nullptr,
+            TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection"));
+        auto* Canvas = Selection && Selection->WidgetTree
+            ? Cast<UCanvasPanel>(Selection->WidgetTree->RootWidget) : nullptr;
+        auto* Title = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("TextBlock_178"))) : nullptr;
+        auto* OldHint = Selection && Selection->WidgetTree
+            ? Cast<UTextBlock>(Selection->WidgetTree->FindWidget(TEXT("TextBlock_121"))) : nullptr;
+        if (!Canvas || !Title || !OldHint
+            || Selection->WidgetTree->FindWidget(TEXT("Button_ViewDossier"))
+            || Selection->WidgetTree->FindWidget(TEXT("Button_ReturnFromSelection")))
+        {
+            UE_LOG(LogTemp, Error, TEXT("CommissionSelectionNavigation: unexpected selection hierarchy or already applied"));
+            return 1;
+        }
+        const FString Source = FPaths::ProjectSavedDir() /
+            TEXT("CodexSourceArt/CommissionSelection/T_CommissionSelection_NavArrows_v1.png");
+        TArray<uint8> Bytes;
+        if (!FFileHelper::LoadFileToArray(Bytes, *Source)) return 1;
+        const FString BackupDir = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+            (TEXT("CommissionSelectionNavigation_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+        IFileManager::Get().MakeDirectory(*BackupDir, true);
+        if (IFileManager::Get().Copy(*(BackupDir / TEXT("WBP_CommissionSelection.uasset")),
+            *AssetFile(CommissionSelectionPath), false) != COPY_OK) return 1;
+
+        auto* NavigationArt = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_NavArrows_v1.T_CommissionSelection_NavArrows_v1"));
+        if (!NavigationArt)
+        {
+            if (FPackageName::DoesPackageExist(CommissionNavigationArtPath)) return 1;
+            auto* Factory = NewObject<UTextureFactory>();
+            Factory->AddToRoot();
+            const uint8* Begin = Bytes.GetData();
+            NavigationArt = Cast<UTexture2D>(Factory->FactoryCreateBinary(UTexture2D::StaticClass(),
+                CreatePackage(CommissionNavigationArtPath), TEXT("T_CommissionSelection_NavArrows_v1"),
+                RF_Public | RF_Standalone, nullptr, TEXT("png"), Begin, Begin + Bytes.Num(), GWarn));
+            Factory->RemoveFromRoot();
+            if (!NavigationArt) return 1;
+            NavigationArt->LODGroup = TEXTUREGROUP_UI;
+            NavigationArt->CompressionSettings = TC_EditorIcon;
+            NavigationArt->MipGenSettings = TMGS_NoMipmaps;
+            NavigationArt->SRGB = true;
+            NavigationArt->PostEditChange();
+        }
+
+        OldHint->SetVisibility(ESlateVisibility::Collapsed);
+        auto* TitleSlot = Cast<UCanvasPanelSlot>(Title->Slot);
+        if (!TitleSlot) return 1;
+        TitleSlot->SetPosition(FVector2D(-236.961f, -498.f));
+        Title->SetColorAndOpacity(FSlateColor(FLinearColor(.91f, .75f, .53f, 1.f)));
+
+        auto* FooterArt = Make<UImage>(Selection, TEXT("Image_NavigationOrnaments"));
+        FooterArt->SetBrushFromTexture(NavigationArt);
+        FooterArt->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Canvas, FooterArt, FVector2D(0.f, 700.f), FVector2D(1920.f, 630.f), 12);
+
+        auto* LeftRule = Make<UBorder>(Selection, TEXT("Border_TitleRuleLeft"));
+        LeftRule->SetBrushColor(FLinearColor(.66f, .46f, .24f, .86f));
+        LeftRule->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Canvas, LeftRule, FVector2D(565.f, 113.f), FVector2D(360.f, 2.f), 12);
+        auto* RightRule = Make<UBorder>(Selection, TEXT("Border_TitleRuleRight"));
+        RightRule->SetBrushColor(FLinearColor(.66f, .46f, .24f, .86f));
+        RightRule->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Canvas, RightRule, FVector2D(995.f, 113.f), FVector2D(360.f, 2.f), 12);
+        auto* CenterMark = Make<UImage>(Selection, TEXT("Image_TitleDivider"));
+        auto* CenterTexture = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/PreparationSelection/Decorations/T_Selection_Quatrefoil.T_Selection_Quatrefoil"));
+        if (!CenterTexture) return 1;
+        CenterMark->SetBrushFromTexture(CenterTexture);
+        CenterMark->SetColorAndOpacity(FLinearColor(2.5f, 2.0f, 1.45f, .95f));
+        CenterMark->SetVisibility(ESlateVisibility::HitTestInvisible);
+        Place(Canvas, CenterMark, FVector2D(940.f, 90.f), FVector2D(40.f, 48.f), 13);
+
+        auto MakeArrowButton = [&](const TCHAR* ButtonName, const TCHAR* LabelName,
+            const TCHAR* Label, FVector2D Position, FVector2D Size)
+        {
+            auto* Button = Make<UButton>(Selection, ButtonName);
+            Button->bIsVariable = true;
+            FButtonStyle Style = Button->GetStyle();
+            for (FSlateBrush* Brush : {&Style.Normal, &Style.Hovered, &Style.Pressed, &Style.Disabled})
+                Brush->DrawAs = ESlateBrushDrawType::NoDrawType;
+            Style.NormalPadding = FMargin(0.f); Style.PressedPadding = FMargin(0.f);
+            Button->SetStyle(Style);
+            Place(Canvas, Button, Position, Size, 20);
+            auto* Text = Make<UTextBlock>(Selection, LabelName);
+            Text->SetText(FText::FromString(Label));
+            auto Font = Title->GetFont(); Font.Size = 30; Text->SetFont(Font);
+            Text->SetColorAndOpacity(FSlateColor(FLinearColor(.88f, .69f, .44f, 1.f)));
+            Text->SetVisibility(ESlateVisibility::HitTestInvisible);
+            Text->SetJustification(ETextJustify::Center);
+            auto* Slot = CastChecked<UButtonSlot>(Button->AddChild(Text));
+            Slot->SetHorizontalAlignment(HAlign_Center);
+            Slot->SetVerticalAlignment(VAlign_Center);
+            Slot->SetPadding(FMargin(0.f));
+        };
+        MakeArrowButton(TEXT("Button_ReturnFromSelection"), TEXT("Text_ReturnFromSelection"),
+            TEXT("返回"), FVector2D(50.f, 945.f), FVector2D(410.f, 70.f));
+        MakeArrowButton(TEXT("Button_ViewDossier"), TEXT("Text_ViewDossier"),
+            TEXT("查看派遣卷宗"), FVector2D(1460.f, 945.f), FVector2D(410.f, 70.f));
+
+        if (!Compile(Selection) || !Save(NavigationArt) || !Save(Selection))
+        {
+            UE_LOG(LogTemp, Error, TEXT("CommissionSelectionNavigation: compile/save failed; backup=%s"), *BackupDir);
+            return 1;
+        }
+        UE_LOG(LogTemp, Display, TEXT("CommissionSelectionNavigation SAVED; backup=%s"), *BackupDir);
+        return 0;
+    }
     if (FParse::Param(*Params, TEXT("RestorePreparationButtonBase")))
     {
         auto* Sheet = LoadObject<UWidgetBlueprint>(nullptr, *(FString(SheetPath) + TEXT(".WBP_PreparationSelection")));

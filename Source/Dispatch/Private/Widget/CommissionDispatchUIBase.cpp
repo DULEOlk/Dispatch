@@ -1,4 +1,5 @@
 #include "Widget/CommissionDispatchUIBase.h"
+#include "WoodButtonHoverArtwork.h"
 #include "Components/Image.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -157,6 +158,31 @@ void UCommissionDispatchUIBase::NativeTick(const FGeometry& Geometry, float Delt
 {
     Super::NativeTick(Geometry, DeltaTime);
     if (IsDesignTime()) return;
+    const bool bDispatchActive = DeskState == EDeskState::Dossier && !bReturnRequested && !bPreviewDispatchConfirmed;
+    DispatchHoverProgress = FMath::FInterpConstantTo(DispatchHoverProgress,
+        bDispatchActive && bDispatchHoverTarget ? 1.f : 0.f, DeltaTime, 1.f / .18f);
+    DispatchPressProgress = FMath::FInterpConstantTo(DispatchPressProgress,
+        bDispatchActive && bDispatchPressTarget ? 1.f : 0.f, DeltaTime,
+        bDispatchPressTarget ? 1.f / .07f : 1.f / .1f);
+    if (auto* Hover = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchAction_Hover"))))
+        Hover->SetRenderOpacity(FMath::InterpEaseInOut(0.f, 1.f, DispatchHoverProgress, 2.f));
+    if (auto* Press = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchAction_Pressed"))))
+        Press->SetRenderOpacity(FMath::InterpEaseInOut(0.f, 1.f, DispatchPressProgress, 2.f));
+    if (auto* Return = Cast<UButton>(GetWidgetFromName(TEXT("Button_ReturnToSelection"))))
+    {
+        const bool bActive = DeskState == EDeskState::Dossier && !bReturnRequested && !bPreviewDispatchConfirmed;
+        ReturnHoverProgress = FMath::FInterpConstantTo(ReturnHoverProgress,
+            bActive && Return->IsHovered() ? 1.f : 0.f, DeltaTime, 5.f);
+        ReturnPressProgress = FMath::FInterpConstantTo(ReturnPressProgress,
+            bActive && Return->IsPressed() ? 1.f : 0.f, DeltaTime, 12.5f);
+        const float Hover = FMath::InterpEaseInOut(0.f, 1.f, ReturnHoverProgress, 2.f);
+        const float Press = FMath::InterpEaseInOut(0.f, 1.f, ReturnPressProgress, 2.f);
+        const float Brightness = 1.f - .08f * Press;
+        Return->SetRenderScale(FVector2D(1.f));
+        Return->SetRenderTranslation(FVector2D(0.f, 1.5f * Press));
+        Return->SetBackgroundColor(FLinearColor(Brightness, Brightness, Brightness, 1.f));
+        Dispatch::WoodButton::UpdateHoverArtwork(this, Return, Hover * (1.f - Press));
+    }
     const bool bForward = DeskState == EDeskState::MovingToPreparation;
     if (!bForward && DeskState != EDeskState::MovingToDossier) return;
     DeskProgress = FMath::Clamp(DeskProgress + (bForward ? 1.f : -1.f) * FMath::Max(0.f, DeltaTime) / .85f, 0.f, 1.f);
@@ -263,6 +289,28 @@ void UCommissionDispatchUIBase::RequestReturn()
 void UCommissionDispatchUIBase::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+    // The preparation frame overlaps the wax seal's top edge. Both canvases
+    // cover the same desk coordinates, so only this ornament needs to move.
+    if (auto* ActionCanvas = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("Canvas_ActionArtwork"))))
+    {
+        auto* Frame = Cast<UImage>(GetWidgetFromName(TEXT("Image_DecorPreparationFrame")));
+        auto* Artwork = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchActionArtwork")));
+        auto* FrameSlot = Frame ? Cast<UCanvasPanelSlot>(Frame->Slot) : nullptr;
+        auto* ArtworkSlot = Artwork ? Cast<UCanvasPanelSlot>(Artwork->Slot) : nullptr;
+        if (FrameSlot && ArtworkSlot)
+        {
+            if (Frame->GetParent() != ActionCanvas)
+            {
+                const FAnchorData Layout = FrameSlot->GetLayout();
+                const bool bAutoSize = FrameSlot->GetAutoSize();
+                Frame->RemoveFromParent();
+                FrameSlot = ActionCanvas->AddChildToCanvas(Frame);
+                FrameSlot->SetLayout(Layout);
+                FrameSlot->SetAutoSize(bAutoSize);
+            }
+            FrameSlot->SetZOrder(ArtworkSlot->GetZOrder() - 1);
+        }
+    }
     // Author the entire desk, but never widen the player's visible area.
     if (auto* DeskViewport = Cast<USizeBox>(GetWidgetFromName(TEXT("Size_DeskViewport"))))
     {
@@ -277,6 +325,96 @@ void UCommissionDispatchUIBase::NativeConstruct()
     Super::NativeConstruct();
     ResetDeskNavigation();
     EnsurePreparationSlotButtons();
+    if (auto* Artwork = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchActionArtwork"))))
+    {
+        auto* Canvas = Cast<UCanvasPanel>(Artwork->GetParent());
+        auto* ArtworkSlot = Cast<UCanvasPanelSlot>(Artwork->Slot);
+        auto* NormalTexture = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Normal_v2.T_DispatchWaxButton_Normal_v2"));
+        auto* HoverTexture = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Hover_v2.T_DispatchWaxButton_Hover_v2"));
+        auto* PressTexture = LoadObject<UTexture2D>(nullptr,
+            TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Pressed_v2.T_DispatchWaxButton_Pressed_v2"));
+        if (Canvas && ArtworkSlot && NormalTexture && HoverTexture && PressTexture)
+        {
+            auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("Button_DispatchAction")));
+            if (!Button)
+            {
+                Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Button_DispatchAction"));
+                Canvas->AddChildToCanvas(Button);
+            }
+            auto* ButtonSlot = CastChecked<UCanvasPanelSlot>(Button->Slot);
+            ButtonSlot->SetLayout(ArtworkSlot->GetLayout());
+            ButtonSlot->SetAutoSize(ArtworkSlot->GetAutoSize());
+            ButtonSlot->SetZOrder(ArtworkSlot->GetZOrder() + 1);
+            const FVector2D ButtonSize = ArtworkSlot->GetSize() * FVector2D(.784f, .672f);
+            ButtonSlot->SetSize(ButtonSize);
+            ButtonSlot->SetPosition(ArtworkSlot->GetPosition()
+                + (ArtworkSlot->GetSize() - ButtonSize) * .5f);
+            const FBox2f SharedCrop(FVector2f(96.f / 1536.f, 72.f / 1024.f),
+                FVector2f(1440.f / 1536.f, 952.f / 1024.f));
+            const auto MakeState = [&](UTexture2D* Texture)
+            {
+                FSlateBrush Brush;
+                Brush.DrawAs = ESlateBrushDrawType::Image;
+                Brush.SetResourceObject(Texture);
+                Brush.SetUVRegion(SharedCrop);
+                Brush.ImageSize = ButtonSize;
+                return Brush;
+            };
+            FButtonStyle Style = Button->GetStyle();
+            Style.Normal = MakeState(NormalTexture);
+            const FSlateBrush HoverBrush = MakeState(HoverTexture);
+            const FSlateBrush PressBrush = MakeState(PressTexture);
+            Style.Hovered = Style.Pressed = Style.Normal;
+            Style.Disabled = Style.Normal;
+            Style.NormalPadding = Style.PressedPadding = FMargin(0.f);
+            Button->SetStyle(Style);
+            const auto AddFadeLayer = [&](const FName Name, const FSlateBrush& Brush, const int32 ZOffset)
+            {
+                auto* Layer = Cast<UImage>(GetWidgetFromName(Name));
+                if (!Layer)
+                {
+                    Layer = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), Name);
+                    Canvas->AddChildToCanvas(Layer);
+                }
+                auto* LayerSlot = CastChecked<UCanvasPanelSlot>(Layer->Slot);
+                LayerSlot->SetLayout(ButtonSlot->GetLayout());
+                LayerSlot->SetAutoSize(ButtonSlot->GetAutoSize());
+                LayerSlot->SetSize(ButtonSize);
+                LayerSlot->SetPosition(ButtonSlot->GetPosition());
+                LayerSlot->SetZOrder(ButtonSlot->GetZOrder() + ZOffset);
+                Layer->SetBrush(Brush);
+                Layer->SetVisibility(ESlateVisibility::HitTestInvisible);
+                Layer->SetRenderOpacity(0.f);
+            };
+            AddFadeLayer(TEXT("Image_DispatchAction_Hover"), HoverBrush, 1);
+            AddFadeLayer(TEXT("Image_DispatchAction_Pressed"), PressBrush, 2);
+            Button->OnHovered.RemoveAll(this);
+            Button->OnUnhovered.RemoveAll(this);
+            Button->OnPressed.RemoveAll(this);
+            Button->OnReleased.RemoveAll(this);
+            Button->OnHovered.AddDynamic(this, &ThisClass::HandleDispatchActionHovered);
+            Button->OnUnhovered.AddDynamic(this, &ThisClass::HandleDispatchActionUnhovered);
+            Button->OnPressed.AddDynamic(this, &ThisClass::HandleDispatchActionPressed);
+            Button->OnReleased.AddDynamic(this, &ThisClass::HandleDispatchActionReleased);
+            Artwork->SetRenderOpacity(0.f);
+        }
+    }
+    ReturnHoverProgress = ReturnPressProgress = 0.f;
+    DispatchHoverProgress = DispatchPressProgress = 0.f;
+    bDispatchHoverTarget = bDispatchPressTarget = false;
+    if (auto* Return = Cast<UButton>(GetWidgetFromName(TEXT("Button_ReturnToSelection"))))
+    {
+        FButtonStyle Style = Return->GetStyle();
+        Style.Hovered = Style.Pressed = Style.Normal;
+        Style.PressedPadding = Style.NormalPadding;
+        Return->SetStyle(Style);
+        Dispatch::WoodButton::UpdateHoverArtwork(this, Return, 0.f);
+        Return->SetRenderTransformPivot(FVector2D(.5f, .5f));
+        Return->OnClicked.RemoveAll(this);
+        Return->OnClicked.AddDynamic(this, &ThisClass::RequestReturn);
+    }
     // Hit-test visibility does not exclude keyboard navigation. Keep focus in
     // the active authored region without applying a disabled visual tint.
     if (Canvas_Root) Canvas_Root->SetAllNavigationRules(EUINavigationRule::Wrap, NAME_None);
@@ -289,6 +427,10 @@ void UCommissionDispatchUIBase::NativeConstruct()
         PreparationSelection->OnPreparationCommitRequestedNative.AddUObject(this, &ThisClass::HandlePreparationCommitRequested);
     }
 }
+void UCommissionDispatchUIBase::HandleDispatchActionHovered() { bDispatchHoverTarget = true; }
+void UCommissionDispatchUIBase::HandleDispatchActionUnhovered() { bDispatchHoverTarget = false; bDispatchPressTarget = false; }
+void UCommissionDispatchUIBase::HandleDispatchActionPressed() { bDispatchPressTarget = true; }
+void UCommissionDispatchUIBase::HandleDispatchActionReleased() { bDispatchPressTarget = false; }
 void UCommissionDispatchUIBase::UnbindPreparationSlots()
 {
     for (const auto& PreparationSlot : BoundPreparationSlots)

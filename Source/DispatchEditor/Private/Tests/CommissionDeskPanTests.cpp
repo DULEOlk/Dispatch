@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Widget/CommissionDispatchUIBase.h"
+#include "Widget/CommissionSelectionUIBase.h"
+#include "Widget/CommissionCardWidgetBase.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/SizeBox.h"
@@ -41,6 +43,470 @@ UCommissionDispatchUIBase* MakeDesk()
     if (Desk) Desk->Initialize();
     return Desk;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionSelectionLayeredCardsTest,
+    "Dispatch.Widget.CommissionSelection.LayeredCards", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionSelectionLayeredCardsTest::RunTest(const FString&)
+{
+    UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+    UClass* CardClass = LoadClass<UCommissionCardWidgetBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionCard.WBP_CommissionCard_C"));
+    if (!TestNotNull(TEXT("Authored selection"), SelectionClass)
+        || !TestNotNull(TEXT("Authored card"), CardClass)) return false;
+    auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+    Selection->CardWidgetClass = CardClass;
+    Selection->TakeWidget();
+    auto* Background = Cast<UImage>(Selection->GetWidgetFromName(TEXT("Image_0")));
+    if (!TestNotNull(TEXT("Desk background layer"), Background)) return false;
+    auto* BackgroundTexture = Cast<UTexture2D>(Background->GetBrush().GetResourceObject());
+    if (!TestNotNull(TEXT("Grounded board artwork"), BackgroundTexture)) return false;
+    TestEqual(TEXT("Selection preserves the user's darker desk-and-board background"), BackgroundTexture->GetPathName(),
+        FString(TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_DeskBackground_v1.T_CommissionSelection_DeskBackground_v1")));
+
+    TArray<UCommissionDefinition*> Definitions;
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        auto* Definition = NewObject<UCommissionDefinition>(Selection);
+        Definition->CommissionID = FName(*FString::Printf(TEXT("LayeredCard.%d"), Index));
+        Definitions.Add(Definition);
+    }
+    TestTrue(TEXT("Three choices initialize"), Selection->InitializeCommissionSelection(Definitions));
+    auto* Row = Cast<UHorizontalBox>(Selection->GetWidgetFromName(TEXT("Box_CommissionCards")));
+    if (!TestNotNull(TEXT("Real card row"), Row)) return false;
+    TestEqual(TEXT("Three dynamic cards remain"), Row->GetChildrenCount(), 3);
+    TSet<const UTexture2D*> Artworks;
+    for (int32 Index = 0; Index < Row->GetChildrenCount(); ++Index)
+    {
+        auto* Card = Cast<UCommissionCardWidgetBase>(Row->GetChildAt(Index));
+        if (!TestNotNull(TEXT("Dynamic card"), Card)) continue;
+        auto* Paper = Cast<UImage>(Card->GetWidgetFromName(TEXT("Image_CardPaper")));
+        if (!TestNotNull(TEXT("Double-layer paper artwork"), Paper)) continue;
+        auto* Texture = Cast<UTexture2D>(Paper->GetBrush().GetResourceObject());
+        if (TestNotNull(TEXT("Per-card paper texture"), Texture))
+        {
+            Artworks.Add(Texture);
+            TArray64<uint8> SourcePixels;
+            const int32 Width = Texture->Source.GetSizeX();
+            const int32 Height = Texture->Source.GetSizeY();
+            if (TestTrue(TEXT("Paper source pixels are readable"),
+                Texture->Source.GetFormat() == TSF_BGRA8
+                && Texture->Source.GetMipData(SourcePixels, 0)
+                && uint64(SourcePixels.Num()) >= uint64(Width) * Height * sizeof(FColor)))
+            {
+                const FColor Center = reinterpret_cast<const FColor*>(SourcePixels.GetData())[(Height / 2) * Width + Width / 2];
+                bool bVisibleOverlapShadow = false;
+                const int32 OverlapY = Height * 45 / 100;
+                for (int32 X = Width * 92 / 100; X <= Width * 95 / 100; ++X)
+                {
+                    const FColor Seam = reinterpret_cast<const FColor*>(SourcePixels.GetData())[OverlapY * Width + X];
+                    bVisibleOverlapShadow |= Seam.A >= 150 && int32(Center.R) - int32(Seam.R) >= 40
+                        && int32(Center.G) - int32(Seam.G) >= 45;
+                }
+                TestTrue(TEXT("Paper surface matches the reference's weighted warm-brown tone"),
+                    Center.A >= 240 && Center.R <= 215 && Center.G <= 190 && Center.B <= 155);
+                TestTrue(TEXT("Exposed backing sheet keeps a visible contact shadow"), bVisibleOverlapShadow);
+            }
+        }
+        TestNotNull(TEXT("Live title remains separate"), Card->GetWidgetFromName(TEXT("Text_Title")));
+        TestNotNull(TEXT("Live illustration remains separate"), Card->GetWidgetFromName(TEXT("Image_Commission")));
+        TestNotNull(TEXT("Live summary remains separate"), Card->GetWidgetFromName(TEXT("Text_Summary")));
+        TestNotNull(TEXT("Selection hit target remains"), Card->GetWidgetFromName(TEXT("Button_Select")));
+    }
+    TestEqual(TEXT("Three paper silhouettes are distinct"), Artworks.Num(), 3);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionSelectionPageNavigationVisualTest,
+    "Dispatch.Widget.CommissionSelection.PageNavigationVisual", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionSelectionPageNavigationVisualTest::RunTest(const FString&)
+{
+    UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+    if (!TestNotNull(TEXT("Selection page class"), SelectionClass)) return false;
+    auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+    Selection->TakeWidget();
+    Selection->WidgetTree->ForEachWidget([this](UWidget* Widget)
+    {
+        if (Widget)
+        {
+            const UCanvasPanelSlot* Slot = Cast<UCanvasPanelSlot>(Widget->Slot);
+            AddInfo(FString::Printf(TEXT("Selection widget %s parent %s pos %s size %s anchors %s/%s align %s z %d text %s"),
+                *Widget->GetName(), *GetNameSafe(Widget->GetParent()),
+                Slot ? *Slot->GetPosition().ToString() : TEXT("-"),
+                Slot ? *Slot->GetSize().ToString() : TEXT("-"),
+                Slot ? *Slot->GetAnchors().Minimum.ToString() : TEXT("-"),
+                Slot ? *Slot->GetAnchors().Maximum.ToString() : TEXT("-"),
+                Slot ? *Slot->GetAlignment().ToString() : TEXT("-"), Slot ? Slot->GetZOrder() : -1,
+                Cast<UTextBlock>(Widget) ? *Cast<UTextBlock>(Widget)->GetText().ToString() : TEXT("-")));
+        }
+    });
+    TestNotNull(TEXT("Bottom-left return arrow is a separate button"),
+        Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection"))));
+    TestNotNull(TEXT("Bottom-right dossier arrow is a separate button"),
+        Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ViewDossier"))));
+    TestNotNull(TEXT("Header ornament remains independent of title text"),
+        Cast<UImage>(Selection->GetWidgetFromName(TEXT("Image_1"))));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionSelectionUserOrnamentsTest,
+    "Dispatch.Widget.CommissionSelection.UserOrnaments",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionSelectionUserOrnamentsTest::RunTest(const FString&)
+{
+    UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+    if (!TestNotNull(TEXT("Selection page class"), SelectionClass)) return false;
+    auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+    Selection->TakeWidget();
+    auto* TitleArt = Cast<UImage>(Selection->GetWidgetFromName(TEXT("Image_1")));
+    auto* LeftGroup = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection")));
+    auto* RightGroup = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ViewDossier")));
+    if (!TestNotNull(TEXT("User's full title ornament"), TitleArt)
+        || !TestNotNull(TEXT("Left navigation group"), LeftGroup)
+        || !TestNotNull(TEXT("Right navigation group"), RightGroup)) return false;
+    const auto* TitleSlot = Cast<UCanvasPanelSlot>(TitleArt->Slot);
+    if (!TestNotNull(TEXT("Title art canvas slot"), TitleSlot)) return false;
+    const float TitleCenterX = TitleSlot->GetAnchors().Minimum.X * 1920.f
+        + TitleSlot->GetPosition().X
+        + (0.5f - TitleSlot->GetAlignment().X) * TitleSlot->GetSize().X;
+    TestTrue(TEXT("Top ornament is centered on the 1920-wide page"),
+        FMath::IsNearlyEqual(TitleCenterX, 960.f, 1.f));
+    UTexture2D* ButtonAtlas = LoadObject<UTexture2D>(nullptr,
+        TEXT("/Game/UI/Commission/Selection/T_CommissionSelection_WoodButtons_v1.T_CommissionSelection_WoodButtons_v1"));
+    if (!TestNotNull(TEXT("User's button master is imported"), ButtonAtlas)) return false;
+    for (const UButton* Group : {LeftGroup, RightGroup})
+    {
+        const FButtonStyle& Style = Group->GetStyle();
+        const FSlateBrush* States[] = {&Style.Normal, &Style.Hovered, &Style.Pressed, &Style.Disabled};
+        const FBox2f MasterUV = Style.Normal.GetUVRegion();
+        TestEqual(TEXT("Normal button uses the first-row master artwork"),
+            Style.Normal.GetResourceObject(), static_cast<UObject*>(ButtonAtlas));
+        TestEqual(TEXT("Master artwork is drawn as an image"), Style.Normal.DrawAs, ESlateBrushDrawType::Image);
+        TestTrue(TEXT("Every state uses only the first row"), MasterUV.Min.Y >= 0.f && MasterUV.Max.Y < .34f);
+        for (const FSlateBrush* State : States)
+        {
+            TestEqual(TEXT("All states use the same master texture"),
+                State->GetResourceObject(), static_cast<UObject*>(ButtonAtlas));
+            TestTrue(TEXT("All states share exactly the same decoration"), FBox2f(State->GetUVRegion()) == MasterUV);
+        }
+        TestTrue(TEXT("Hover uses the same artwork tint; brightness is animated at runtime"),
+            Style.Hovered.TintColor.GetSpecifiedColor().Equals(Style.Normal.TintColor.GetSpecifiedColor(), .001f));
+        TestTrue(TEXT("Disabled is darker than normal"),
+            Style.Disabled.TintColor.GetSpecifiedColor().R < Style.Normal.TintColor.GetSpecifiedColor().R);
+    }
+    const auto* LeftGroupSlot = Cast<UCanvasPanelSlot>(LeftGroup->Slot);
+    const auto* RightGroupSlot = Cast<UCanvasPanelSlot>(RightGroup->Slot);
+    if (TestNotNull(TEXT("Left navigation bounds"), LeftGroupSlot)
+        && TestNotNull(TEXT("Right navigation bounds"), RightGroupSlot))
+    {
+        TestTrue(TEXT("Both button artworks share a height"),
+            FMath::IsNearlyEqual(LeftGroupSlot->GetSize().Y, RightGroupSlot->GetSize().Y, 1.f));
+        TestTrue(TEXT("Both complete button bounds remain inside the 1920-wide page"),
+            LeftGroupSlot->GetPosition().X >= 0.f
+            && RightGroupSlot->GetPosition().X + RightGroupSlot->GetSize().X <= 1920.f);
+    }
+    TestEqual(TEXT("Hover retains the physical button silhouette"),
+        LeftGroup->GetStyle().Hovered.DrawAs, ESlateBrushDrawType::Image);
+    TestEqual(TEXT("Pressed retains the physical button silhouette"),
+        LeftGroup->GetStyle().Pressed.DrawAs, ESlateBrushDrawType::Image);
+    TestEqual(TEXT("Left live label belongs to its button"),
+        Selection->GetWidgetFromName(TEXT("Text_ReturnFromSelection"))->GetParent(),
+        static_cast<UPanelWidget*>(LeftGroup));
+    TestEqual(TEXT("Right live label belongs to its button"),
+        Selection->GetWidgetFromName(TEXT("Text_ViewDossier"))->GetParent(),
+        static_cast<UPanelWidget*>(RightGroup));
+    TestEqual(TEXT("Baked label is not doubled by live text"),
+        Selection->GetWidgetFromName(TEXT("Text_ReturnFromSelection"))->GetRenderOpacity(), 0.f);
+    TestEqual(TEXT("Right baked label is not doubled by live text"),
+        Selection->GetWidgetFromName(TEXT("Text_ViewDossier"))->GetRenderOpacity(), 0.f);
+    auto* Definition = NewObject<UCommissionDefinition>(Selection);
+    Definition->CommissionID = TEXT("Arrow.UserArt");
+    int32 OpenRequests = 0;
+    int32 ReturnRequests = 0;
+    Selection->OnCommissionSelectedNative.AddLambda([&](UCommissionDefinition*) { ++OpenRequests; });
+    Selection->OnSelectionReturnRequestedNative.AddLambda([&]() { ++ReturnRequests; });
+    TestTrue(TEXT("One choice initializes"), Selection->InitializeCommissionSelection({Definition}));
+    TestFalse(TEXT("Right group is disabled before choosing a card"), RightGroup->GetIsEnabled());
+    LeftGroup->OnClicked.Broadcast();
+    TestEqual(TEXT("Left group requests return"), ReturnRequests, 1);
+    TestTrue(TEXT("Choice can be stored for arrow reentry"), Selection->SelectCommissionByIndex(0));
+    TestTrue(TEXT("Right group enables for chosen card"), RightGroup->GetIsEnabled());
+    RightGroup->OnClicked.Broadcast();
+    TestEqual(TEXT("Right group opens the chosen dossier"), OpenRequests, 1);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionSelectionWoodButtonFeedbackTest,
+    "Dispatch.Widget.CommissionSelection.WoodButtonFeedback", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionSelectionWoodButtonFeedbackTest::RunTest(const FString&)
+{
+    UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+    if (!TestNotNull(TEXT("Selection class"), SelectionClass)) return false;
+    auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+    const TSharedRef<SWidget> SelectionSlate = Selection->TakeWidget();
+    auto* Left = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection")));
+    auto* Right = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ViewDossier")));
+    if (!TestNotNull(TEXT("Return button"), Left) || !TestNotNull(TEXT("Dossier button"), Right)) return false;
+    const FBox2f LeftUV(Left->GetStyle().Normal.GetUVRegion());
+    const FBox2f RightUV(Right->GetStyle().Normal.GetUVRegion());
+    TestTrue(TEXT("Left crop contains all first-row opaque ornament pixels"),
+        LeftUV.Min.X * 2172.f <= 72.f && LeftUV.Max.X * 2172.f >= 764.f
+        && LeftUV.Min.Y * 724.f <= 42.f && LeftUV.Max.Y * 724.f >= 224.f);
+    TestTrue(TEXT("Right crop contains all first-row opaque ornament pixels"),
+        RightUV.Min.X * 2172.f <= 834.f && RightUV.Max.X * 2172.f >= 1864.f
+        && RightUV.Min.Y * 724.f <= 46.f && RightUV.Max.Y * 724.f >= 224.f);
+    auto* Definition = NewObject<UCommissionDefinition>(Selection);
+    Definition->CommissionID = TEXT("Button.Feedback");
+    TestTrue(TEXT("Commission initializes"), Selection->InitializeCommissionSelection({Definition}));
+    TestFalse(TEXT("Dossier button is disabled before a commission is chosen"), Right->GetIsEnabled());
+    for (const UButton* Button : {Left, Right})
+    {
+        const FLinearColor NormalTint = Button->GetStyle().Normal.TintColor.GetSpecifiedColor();
+        const FLinearColor HoverTint = Button->GetStyle().Hovered.TintColor.GetSpecifiedColor();
+        TestTrue(TEXT("Hover style does not switch to a warmer tint"),
+            HoverTint.Equals(NormalTint, .001f));
+    }
+    const FGeometry Geometry = Selection->GetCachedGeometry();
+    auto TickFeedback = [&](float DeltaSeconds)
+    {
+        SelectionSlate->Tick(Geometry, FPlatformTime::Seconds(), DeltaSeconds);
+    };
+    Left->OnHovered.Broadcast();
+    TestTrue(TEXT("Return button does not jump in size on pointer entry"),
+        FMath::IsNearlyEqual(Left->GetRenderTransform().Scale.X, 1.f, .001f));
+    TickFeedback(.05f);
+    TestTrue(TEXT("Return button preserves the baked label scale during hover"),
+        FMath::IsNearlyEqual(Left->GetRenderTransform().Scale.X, 1.f, .001f));
+    TickFeedback(.2f);
+    TestTrue(TEXT("Return button remains at native scale after hover completes"),
+        FMath::IsNearlyEqual(Left->GetRenderTransform().Scale.X, 1.f, .001f));
+    const FLinearColor HoverColor = Left->GetBackgroundColor();
+    auto* HoverArtwork = Cast<UImage>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection_HoverArtwork")));
+    if (!TestNotNull(TEXT("Hover displays the alternate user artwork"), HoverArtwork)) return false;
+    auto* ReturnHoverTexture = LoadObject<UTexture2D>(nullptr,
+        TEXT("/Game/UI/Commission/Selection/T_WoodButton_Return_Hover_v2.T_WoodButton_Return_Hover_v2"));
+    TestTrue(TEXT("Return hover uses the supplied replacement image"),
+        HoverArtwork->GetBrush().GetResourceObject() == ReturnHoverTexture && ReturnHoverTexture);
+    const FBox2f HoverUV = HoverArtwork->GetBrush().GetUVRegion();
+    TestTrue(TEXT("Return hover crop aligns its painted bounds with the normal button"),
+        HoverUV.Min.Equals(FVector2f(0.f, 44.f / 724.f), .0001f)
+        && HoverUV.Max.Equals(FVector2f(2110.f / 2172.f, 652.f / 724.f), .0001f));
+    TestTrue(TEXT("Highlight fades fully in"), HoverArtwork->GetRenderOpacity() > .99f);
+    TestEqual(TEXT("Hover artwork does not intercept clicks"), HoverArtwork->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    TestTrue(TEXT("Hover does not brighten the entire wooden base"), HoverColor.Equals(FLinearColor::White, .001f));
+    Left->OnUnhovered.Broadcast();
+    TestTrue(TEXT("Return button retains highlight until fade out"),
+        HoverArtwork->GetRenderOpacity() > .99f);
+    TickFeedback(.2f);
+    TestTrue(TEXT("Return button restores size after fade out"),
+        FMath::IsNearlyEqual(Left->GetRenderTransform().Scale.X, 1.f, .001f));
+    TestTrue(TEXT("Highlight fades out on pointer exit"), FMath::IsNearlyZero(HoverArtwork->GetRenderOpacity()));
+    Left->OnPressed.Broadcast();
+    TickFeedback(.1f);
+    TestTrue(TEXT("Pressed return button keeps the baked label at native scale"),
+        FMath::IsNearlyEqual(Left->GetRenderTransform().Scale.X, 1.f, .001f));
+    TestTrue(TEXT("Pressed return button moves down one to two pixels"),
+        Left->GetRenderTransform().Translation.Y >= 1.f && Left->GetRenderTransform().Translation.Y <= 2.f);
+    TestTrue(TEXT("Pressed return button darkens"), Left->GetBackgroundColor().R < 1.f);
+    Left->OnReleased.Broadcast();
+    TickFeedback(.2f);
+    TestTrue(TEXT("Released return button restores size and position"),
+        FMath::IsNearlyEqual(Left->GetRenderTransform().Scale.X, 1.f, .001f)
+        && FMath::IsNearlyZero(Left->GetRenderTransform().Translation.Y, .01f));
+    TestTrue(TEXT("Choice enables dossier button"), Selection->SelectCommissionByIndex(0));
+    Right->OnHovered.Broadcast();
+    TestTrue(TEXT("Dossier button also avoids an entry jump"),
+        FMath::IsNearlyEqual(Right->GetRenderTransform().Scale.X, 1.f, .001f));
+    TickFeedback(.1f);
+    TestTrue(TEXT("Dossier button also remains at native scale"),
+        FMath::IsNearlyEqual(Right->GetRenderTransform().Scale.X, 1.f, .001f));
+    auto* RightHoverArtwork = Cast<UImage>(Selection->GetWidgetFromName(TEXT("Button_ViewDossier_HoverArtwork")));
+    auto* DossierHoverTexture = LoadObject<UTexture2D>(nullptr,
+        TEXT("/Game/UI/Commission/Selection/T_WoodButton_Dossier_Hover_v2.T_WoodButton_Dossier_Hover_v2"));
+    TestTrue(TEXT("Dossier hover uses its supplied replacement image"),
+        RightHoverArtwork && RightHoverArtwork->GetBrush().GetResourceObject() == DossierHoverTexture
+        && DossierHoverTexture);
+    if (RightHoverArtwork)
+    {
+        const FBox2f RightHoverUV = RightHoverArtwork->GetBrush().GetUVRegion();
+        TestTrue(TEXT("Dossier hover crop aligns its painted bounds with the normal button"),
+            RightHoverUV.Min.Equals(FVector2f(0.f, 142.f / 724.f), .0001f)
+            && RightHoverUV.Max.Equals(FVector2f(1.f, 574.f / 724.f), .0001f));
+    }
+    Right->OnUnhovered.Broadcast();
+    TickFeedback(.2f);
+    TestTrue(TEXT("Dossier button restores size on unhover"),
+        FMath::IsNearlyEqual(Right->GetRenderTransform().Scale.X, 1.f, .001f));
+    Right->OnPressed.Broadcast();
+    TickFeedback(.1f);
+    TestTrue(TEXT("Dossier button uses the same pressed movement"),
+        FMath::IsNearlyEqual(Right->GetRenderTransform().Scale.X, 1.f, .001f)
+        && Right->GetRenderTransform().Translation.Y >= 1.f);
+    Right->OnReleased.Broadcast();
+    TickFeedback(.2f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionSelectionArrowRequiresChoiceTest,
+    "Dispatch.Widget.CommissionSelection.ArrowRequiresChoice", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionSelectionArrowRequiresChoiceTest::RunTest(const FString&)
+{
+    UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+    if (!TestNotNull(TEXT("Selection page class"), SelectionClass)) return false;
+    auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+    Selection->TakeWidget();
+    auto* Proceed = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ViewDossier")));
+    if (!TestNotNull(TEXT("Dossier arrow button"), Proceed)) return false;
+    auto* Definition = NewObject<UCommissionDefinition>(Selection);
+    Definition->CommissionID = TEXT("Arrow.Choice");
+    int32 OpenRequests = 0;
+    Selection->OnCommissionSelectedNative.AddLambda([&OpenRequests](UCommissionDefinition*) { ++OpenRequests; });
+    TestTrue(TEXT("Choice initializes"), Selection->InitializeCommissionSelection({Definition}));
+    TestFalse(TEXT("Right arrow is disabled before selecting a commission"), Proceed->GetIsEnabled());
+    TestTrue(TEXT("Card can be selected without leaving the page"), Selection->SelectCommissionByIndex(0));
+    TestEqual(TEXT("Selection alone does not open a dossier"), OpenRequests, 0);
+    TestTrue(TEXT("Right arrow enables after a valid selection"), Proceed->GetIsEnabled());
+    Proceed->OnClicked.Broadcast();
+    TestEqual(TEXT("Right arrow opens exactly once"), OpenRequests, 1);
+    auto* Return = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection")));
+    if (!TestNotNull(TEXT("Return arrow button"), Return)) return false;
+    int32 ReturnRequests = 0;
+    Selection->OnSelectionReturnRequestedNative.AddLambda([&ReturnRequests]() { ++ReturnRequests; });
+    Return->OnClicked.Broadcast();
+    TestEqual(TEXT("Left arrow requests a return exactly once"), ReturnRequests, 1);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionSelectionLayeredRenderTest,
+    "Dispatch.Widget.CommissionSelection.LayeredRender", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionSelectionLayeredRenderTest::RunTest(const FString&)
+{
+    UClass* SelectionClass = LoadClass<UCommissionSelectionUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionSelection.WBP_CommissionSelection_C"));
+    UClass* CardClass = LoadClass<UCommissionCardWidgetBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionCard.WBP_CommissionCard_C"));
+    if (!SelectionClass || !CardClass) return false;
+    auto* Selection = NewObject<UCommissionSelectionUIBase>(GetTransientPackage(), SelectionClass);
+    Selection->CardWidgetClass = CardClass;
+    const TSharedRef<SWidget> Slate = Selection->TakeWidget();
+    TArray<UCommissionDefinition*> Definitions;
+    const TCHAR* Titles[] = {TEXT("林地里的脚印"), TEXT("迟到的货车"), TEXT("旧塔的灯光")};
+    const TCHAR* Summaries[] = {
+        TEXT("调查林地边缘出现的异常脚印。"),
+        TEXT("寻找未按时抵达的运输货车。"),
+        TEXT("确认城墙灯光出现的原因。")};
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        auto* Definition = NewObject<UCommissionDefinition>(Selection);
+        Definition->CommissionID = FName(*FString::Printf(TEXT("RenderCard.%d"), Index));
+        Definition->Presentation.Title = FText::FromString(Titles[Index]);
+        Definition->Presentation.Summary = FText::FromString(Summaries[Index]);
+        Definition->Presentation.DetailImage = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(
+            TEXT("/Game/UI/Quest_Notice/Quest/Quest01/ChatGPT_Image_2026年9月5日_16_52_54.ChatGPT_Image_2026年9月5日_16_52_54")));
+        Definitions.Add(Definition);
+    }
+    if (!Selection->InitializeCommissionSelection(Definitions)) return false;
+    const FVector2D Resolution(1920, 1080);
+    auto Window = SNew(SVirtualWindow).Size(Resolution);
+    Window->SetContent(Slate);
+    FHittestGrid Grid;
+    FWidgetRenderer Renderer(true);
+    auto* Target = FWidgetRenderer::CreateTargetFor(Resolution, TF_Bilinear, true);
+    FAssetCompilingManager::Get().FinishAllCompilation();
+    FSlateApplication::Get().RegisterVirtualWindow(Window);
+    Renderer.DrawWindow(Target, Grid, Window, 1.f, Resolution, 0.f);
+    FlushRenderingCommands();
+    if (auto* ReturnButton = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection"))))
+    {
+        const FGeometry Geometry = ReturnButton->GetCachedGeometry();
+        const FVector2D Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f);
+        bool bReturnHit = false;
+        for (const FArrangedWidget& Entry : Grid.GetBubblePath(Center, 0.f, false))
+            bReturnHit |= Entry.Widget == ReturnButton->GetCachedWidget();
+        TestTrue(TEXT("Visible return button receives pointer hit tests"), bReturnHit);
+    }
+    auto* Row = Cast<UHorizontalBox>(Selection->GetWidgetFromName(TEXT("Box_CommissionCards")));
+    if (!TestNotNull(TEXT("Rendered card row"), Row)) return false;
+    TArray<FVector2D> PaperCenters;
+    TArray<float> PaperWidths;
+    for (int32 Index = 0; Index < Row->GetChildrenCount(); ++Index)
+    {
+        auto* Card = Cast<UCommissionCardWidgetBase>(Row->GetChildAt(Index));
+        auto* Button = Card ? Cast<UButton>(Card->GetWidgetFromName(TEXT("Button_Select"))) : nullptr;
+        auto* Paper = Card ? Cast<UImage>(Card->GetWidgetFromName(TEXT("Image_CardPaper"))) : nullptr;
+        if (!TestNotNull(TEXT("Card selection button"), Button)) continue;
+        if (TestNotNull(TEXT("Paper fills its commission position"), Paper))
+        {
+            const FGeometry PaperGeometry = Paper->GetCachedGeometry();
+            const FVector2D PaperSize = PaperGeometry.GetLocalSize();
+            const FVector2D DrawSize = PaperGeometry.LocalToAbsolute(PaperSize) - PaperGeometry.LocalToAbsolute(FVector2D::ZeroVector);
+            AddInfo(FString::Printf(TEXT("Card %d rendered paper bounds %.0f x %.0f"), Index, DrawSize.X, DrawSize.Y));
+            TestTrue(TEXT("Paper width matches the reference's visual weight"), DrawSize.X >= 490.f);
+            TestTrue(TEXT("Paper height matches the reference's visual weight"), DrawSize.Y >= 650.f);
+            PaperWidths.Add(DrawSize.X);
+            PaperCenters.Add(PaperGeometry.LocalToAbsolute(PaperSize * .5f));
+        }
+        const FGeometry Geometry = Button->GetCachedGeometry();
+        const FVector2D Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f);
+        bool bHitButton = false;
+        for (const FArrangedWidget& Entry : Grid.GetBubblePath(Center, 0.f, false))
+            bHitButton |= Entry.Widget == Button->GetCachedWidget();
+        TestTrue(TEXT("Paper artwork does not block card hit target"), bHitButton);
+    }
+    if (PaperCenters.Num() == 3 && PaperWidths.Num() == 3)
+    {
+        const float GroupCenterX = (PaperCenters[0].X + PaperCenters[2].X) * .5f;
+        AddInfo(FString::Printf(TEXT("Commission paper group center X %.0f"), GroupCenterX));
+        TestTrue(TEXT("Three papers remain centered on the darker board"), GroupCenterX >= 970.f && GroupCenterX <= 1000.f);
+        for (int32 Index = 1; Index < 3; ++Index)
+        {
+            const float Gap = PaperCenters[Index].X - PaperCenters[Index - 1].X - PaperWidths[Index - 1];
+            AddInfo(FString::Printf(TEXT("Commission paper gap %d %.0f"), Index, Gap));
+            TestTrue(TEXT("Adjacent paper bounds leave room around the wax seals"), Gap >= 0.f);
+            TestTrue(TEXT("Adjacent papers remain a single group on the board"), Gap <= 35.f);
+        }
+    }
+    TArray<FColor> Pixels;
+    Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels);
+    const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/CommissionSelection");
+    IFileManager::Get().MakeDirectory(*Directory, true);
+    const FString File = Directory / TEXT("LayeredCards_1920x1080.bmp");
+    TestTrue(TEXT("Actual selection page rendered at native resolution"),
+        Pixels.Num() == 1920 * 1080 && FFileHelper::CreateBitmap(*File, 1920, 1080, Pixels.GetData()));
+    if (auto* ReturnGroup = Cast<UButton>(Selection->GetWidgetFromName(TEXT("Button_ReturnFromSelection"))))
+    {
+        const TArray<FColor> NormalPixels = Pixels;
+        ReturnGroup->OnHovered.Broadcast();
+        Slate->Tick(Selection->GetCachedGeometry(), FPlatformTime::Seconds(), .2f);
+        Renderer.DrawWindow(Target, Grid, Window, 1.f, Resolution, 0.f);
+        FlushRenderingCommands();
+        Pixels.Reset();
+        Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels);
+        int32 ChangedButtonPixels = 0;
+        if (Pixels.Num() == NormalPixels.Num())
+        {
+            for (int32 Y = 900; Y < 1070; ++Y)
+            for (int32 X = 0; X < 430; ++X)
+            {
+                const FColor A = NormalPixels[Y * 1920 + X];
+                const FColor B = Pixels[Y * 1920 + X];
+                ChangedButtonPixels += (A.R != B.R || A.G != B.G || A.B != B.B) ? 1 : 0;
+            }
+        }
+        TestTrue(TEXT("Hover changes visible pixels around the return button"), ChangedButtonPixels >= 100);
+        TestTrue(TEXT("Button hover state renders separately for visual review"),
+            Pixels.Num() == 1920 * 1080 && FFileHelper::CreateBitmap(
+                *(Directory / TEXT("LayeredCards_HoverPreview_1920x1080.bmp")),
+                1920, 1080, Pixels.GetData()));
+        ReturnGroup->OnUnhovered.Broadcast();
+    }
+    FSlateApplication::Get().UnregisterVirtualWindow(Window);
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionDeskLayoutTest,
@@ -521,8 +987,111 @@ bool FCommissionDeskPanTest::RunTest(const FString&)
         TestTrue(TEXT("Closing keeps resident instance"), Resident == Desk->GetPreparationPage());
         for (const auto& Ref : Desk->GetPreviewDraftSlots()) TestFalse(TEXT("No item assignment"), Ref.IsValid());
     }
+    TestNull(TEXT("Obsolete defer-delivery artwork is removed"), Desk->GetWidgetFromName(TEXT("Image_CancelActionArtwork")));
+    auto* Return = Cast<UButton>(Desk->GetWidgetFromName(TEXT("Button_ReturnToSelection")));
+    if (TestNotNull(TEXT("Dossier has an authored return button"), Return))
+    {
+        int32 ReturnRequests = 0;
+        Desk->OnCommissionDispatchReturnRequestedNative.AddLambda([&]() { ++ReturnRequests; });
+        Return->OnClicked.Broadcast();
+        Return->OnClicked.Broadcast();
+        TestEqual(TEXT("Return button requests selection once"), ReturnRequests, 1);
+        Desk->OnCommissionDispatchReturnRequestedNative.Clear();
+    }
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionDispatchWaxButtonStatesTest,
+    "Dispatch.Widget.CommissionDispatch.WaxButtonStates", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommissionDispatchWaxButtonStatesTest::RunTest(const FString&)
+{
+    auto* Desk = MakeDesk();
+    if (!TestNotNull(TEXT("Authored dossier"), Desk)) return false;
+    auto* Commission = NewObject<UCommissionDefinition>();
+    Commission->CommissionID = TEXT("WaxButton.Commission");
+    Commission->MaxPreparationSlots = 3;
+    auto* NPC = NewObject<UNPCDefinition>();
+    NPC->NPCID = TEXT("WaxButton.NPC");
+    TestTrue(TEXT("Valid preview draft"), Desk->InitializePreviewDraft(Commission, NPC, {}));
+    const auto Slate = Desk->TakeWidget();
+    auto* Artwork = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchActionArtwork")));
+    auto* Button = Cast<UButton>(Desk->GetWidgetFromName(TEXT("Button_DispatchAction")));
+    auto* PreparationFrame = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DecorPreparationFrame")));
+    if (!TestNotNull(TEXT("Authored dispatch artwork"), Artwork)
+        || !TestNotNull(TEXT("Dispatch action has a real hit target"), Button)
+        || !TestNotNull(TEXT("Preparation ornament above the seal"), PreparationFrame)) return false;
+    auto* ArtworkSlot = Cast<UCanvasPanelSlot>(Artwork->Slot);
+    auto* ButtonSlot = Cast<UCanvasPanelSlot>(Button->Slot);
+    if (!TestNotNull(TEXT("Artwork canvas slot"), ArtworkSlot)
+        || !TestNotNull(TEXT("Button canvas slot"), ButtonSlot)) return false;
+    auto* PreparationFrameSlot = Cast<UCanvasPanelSlot>(PreparationFrame->Slot);
+    TestTrue(TEXT("Only preparation ornament renders underneath the wax seal"),
+        PreparationFrame->GetParent() == Button->GetParent()
+        && PreparationFrameSlot && PreparationFrameSlot->GetZOrder() < ButtonSlot->GetZOrder());
+    const FVector2D ExpectedSize = ArtworkSlot->GetSize() * FVector2D(.784f, .672f);
+    const FVector2D ExpectedPosition = ArtworkSlot->GetPosition()
+        + (ArtworkSlot->GetSize() - ExpectedSize) * .5f;
+    TestTrue(TEXT("Wax seal is enlarged twelve percent while staying centered"),
+        ExpectedPosition.Equals(ButtonSlot->GetPosition(), .1f)
+        && ExpectedSize.Equals(ButtonSlot->GetSize(), .1f));
+    const FButtonStyle& Style = Button->GetStyle();
+    auto* NormalTexture = Cast<UTexture2D>(Style.Normal.GetResourceObject());
+    if (!TestNotNull(TEXT("Normal uses the replacement wax art"), NormalTexture)) return false;
+    TestEqual(TEXT("Normal uses first user image"), NormalTexture->GetPathName(),
+        FString(TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Normal_v2.T_DispatchWaxButton_Normal_v2")));
+    TestTrue(TEXT("Native button states do not switch the image instantly"),
+        FBox2f(Style.Normal.GetUVRegion()) == FBox2f(Style.Hovered.GetUVRegion())
+        && FBox2f(Style.Normal.GetUVRegion()) == FBox2f(Style.Pressed.GetUVRegion()));
+    auto* Hover = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchAction_Hover")));
+    auto* Press = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchAction_Pressed")));
+    if (!TestNotNull(TEXT("Hover crossfade layer"), Hover)
+        || !TestNotNull(TEXT("Pressed crossfade layer"), Press)) return false;
+    auto* HoverTexture = Cast<UTexture2D>(Hover->GetBrush().GetResourceObject());
+    auto* PressTexture = Cast<UTexture2D>(Press->GetBrush().GetResourceObject());
+    if (!TestNotNull(TEXT("Hover uses second user image"), HoverTexture)
+        || !TestNotNull(TEXT("Pressed uses third user image"), PressTexture)) return false;
+    TestEqual(TEXT("Hover replacement path"), HoverTexture->GetPathName(),
+        FString(TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Hover_v2.T_DispatchWaxButton_Hover_v2")));
+    TestEqual(TEXT("Pressed replacement path"), PressTexture->GetPathName(),
+        FString(TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Pressed_v2.T_DispatchWaxButton_Pressed_v2")));
+    const FBox2f Crop(FVector2f(96.f / 1536.f, 72.f / 1024.f),
+        FVector2f(1440.f / 1536.f, 952.f / 1024.f));
+    TestTrue(TEXT("Three states use one identical crop to prevent jumping"),
+        FBox2f(Style.Normal.GetUVRegion()) == Crop
+        && FBox2f(Hover->GetBrush().GetUVRegion()) == Crop
+        && FBox2f(Press->GetBrush().GetUVRegion()) == Crop);
+    TestTrue(TEXT("Overlay size and position exactly match button"),
+        CastChecked<UCanvasPanelSlot>(Hover->Slot)->GetPosition().Equals(ButtonSlot->GetPosition(), .1f)
+        && CastChecked<UCanvasPanelSlot>(Press->Slot)->GetPosition().Equals(ButtonSlot->GetPosition(), .1f)
+        && CastChecked<UCanvasPanelSlot>(Hover->Slot)->GetSize().Equals(ButtonSlot->GetSize(), .1f)
+        && CastChecked<UCanvasPanelSlot>(Press->Slot)->GetSize().Equals(ButtonSlot->GetSize(), .1f));
+    TestTrue(TEXT("Overlays cannot intercept button input"),
+        Hover->GetVisibility() == ESlateVisibility::HitTestInvisible
+        && Press->GetVisibility() == ESlateVisibility::HitTestInvisible);
+    TestTrue(TEXT("Transition starts from normal state"), Hover->GetRenderOpacity() == 0.f && Press->GetRenderOpacity() == 0.f);
+    Button->OnHovered.Broadcast();
+    Slate->Tick(FGeometry(), 0., .09f);
+    TestTrue(TEXT("Hover fades in rather than appearing immediately"),
+        Hover->GetRenderOpacity() > 0.f && Hover->GetRenderOpacity() < 1.f);
+    Slate->Tick(FGeometry(), 0., .12f);
+    TestTrue(TEXT("Hover reaches full state"), Hover->GetRenderOpacity() > .99f);
+    Button->OnPressed.Broadcast();
+    Slate->Tick(FGeometry(), 0., .035f);
+    TestTrue(TEXT("Press fades in rather than appearing immediately"),
+        Press->GetRenderOpacity() > 0.f && Press->GetRenderOpacity() < 1.f);
+    Slate->Tick(FGeometry(), 0., .05f);
+    TestTrue(TEXT("Press reaches full state"), Press->GetRenderOpacity() > .99f);
+    Button->OnReleased.Broadcast();
+    Slate->Tick(FGeometry(), 0., .05f);
+    TestTrue(TEXT("Release fades out"), Press->GetRenderOpacity() > 0.f && Press->GetRenderOpacity() < 1.f);
+    Button->OnUnhovered.Broadcast();
+    Slate->Tick(FGeometry(), 0., .2f);
+    TestTrue(TEXT("Hover fades back to normal"), Hover->GetRenderOpacity() < .01f);
+    TestTrue(TEXT("Dispatch artwork is hidden only at runtime"), Artwork->GetRenderOpacity() <= .01f);
+    Button->OnClicked.Broadcast();
+    TestFalse(TEXT("Visual click does not confirm preview dispatch"), Desk->IsPreviewDraftConfirmed());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommissionDeskReversalTest,
     "Dispatch.Widget.CommissionDispatch.DeskPanReversalAndLifecycle", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FCommissionDeskReversalTest::RunTest(const FString&)

@@ -486,6 +486,8 @@ bool FStoryUIPreviewCoordinator::StartCommissionPreviewInPIE(
 	Selection->OnCommissionSelectedNative.AddRaw(
 		this,
 		&FStoryUIPreviewCoordinator::HandleCommissionSelected);
+	Selection->OnSelectionReturnRequestedNative.AddRaw(
+		this, &FStoryUIPreviewCoordinator::StopPreview);
 	ActiveCommissionSelection.Reset(Selection);
 
 	FInputModeUIOnly InputMode;
@@ -527,6 +529,7 @@ void FStoryUIPreviewCoordinator::HandleCommissionSelected(
 		return;
 	}
 	Selection->OnCommissionSelectedNative.RemoveAll(this);
+	Selection->OnSelectionReturnRequestedNative.RemoveAll(this);
 	Selection->RemoveFromParent();
 	DispatchWidget->SetIsFocusable(true);
 	DispatchWidget->AddToViewport();
@@ -556,10 +559,18 @@ void FStoryUIPreviewCoordinator::HandleCommissionDraftReturned()
 	DispatchWidget->RemoveFromParent();
 	ActiveCommissionDispatch.Reset();
 
-	Selection->SelectedCommission = nullptr;
-	Selection->SelectedCommissionIndex = INDEX_NONE;
+	TArray<UCommissionDefinition*> Choices;
+	const int32 PreviousSelectionIndex = Selection->SelectedCommissionIndex;
+	for (UCommissionDefinition* Definition : Selection->AvailableCommissions)
+	{
+		Choices.Add(Definition);
+	}
+	Selection->InitializeCommissionSelection(Choices);
+	Selection->SelectCommissionByIndex(PreviousSelectionIndex);
 	Selection->OnCommissionSelectedNative.AddRaw(
 		this, &FStoryUIPreviewCoordinator::HandleCommissionSelected);
+	Selection->OnSelectionReturnRequestedNative.AddRaw(
+		this, &FStoryUIPreviewCoordinator::StopPreview);
 	Selection->SetIsFocusable(true);
 	Selection->AddToViewport();
 
@@ -588,6 +599,7 @@ void FStoryUIPreviewCoordinator::ResetCommissionPreviewUI()
 	if (UCommissionSelectionUIBase* Selection = ActiveCommissionSelection.Get())
 	{
 		Selection->OnCommissionSelectedNative.RemoveAll(this);
+		Selection->OnSelectionReturnRequestedNative.RemoveAll(this);
 		Selection->AvailableCommissions.Reset();
 		Selection->SelectedCommission = nullptr;
 		Selection->SelectedCommissionIndex = INDEX_NONE;

@@ -144,9 +144,19 @@ private:
 	void HandlePreparationSlotClicked(int32 SlotIndex);
 	void HandlePreparationCommitRequested(int32 PreparationIndex);
 	void RefreshPreparationSlotDisplay();
+	UFUNCTION() void HandleDispatchActionHovered();
+	UFUNCTION() void HandleDispatchActionUnhovered();
+	UFUNCTION() void HandleDispatchActionPressed();
+	UFUNCTION() void HandleDispatchActionReleased();
 	enum class EDeskState : uint8 { Dossier, MovingToPreparation, Preparation, MovingToDossier };
 	EDeskState DeskState = EDeskState::Dossier;
 	float DeskProgress = 0.f;
+	float ReturnHoverProgress = 0.f;
+	float ReturnPressProgress = 0.f;
+	float DispatchHoverProgress = 0.f;
+	float DispatchPressProgress = 0.f;
+	bool bDispatchHoverTarget = false;
+	bool bDispatchPressTarget = false;
 	UPROPERTY(Transient) TArray<TObjectPtr<UPreparationSlotWidgetBase>> BoundPreparationSlots;
 
 	UPROPERTY(Transient) FName DraftCommissionID = NAME_None;
