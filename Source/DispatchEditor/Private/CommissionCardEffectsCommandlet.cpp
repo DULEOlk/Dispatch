@@ -36,9 +36,91 @@
 #include "Components/CanvasPanel.h"
 #include "Engine/Texture2D.h"
 #include "Widget/PreparationSlotWidgetBase.h"
+#include "Factories/TextureFactory.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "Misc/FileHelper.h"
 
 namespace
 {
+int32 UseSharedPreparationDividers()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+    if (!BP || !BP->WidgetTree) return 1;
+    auto& Tree = *BP->WidgetTree;
+    auto* Frame = Cast<UImage>(Tree.FindWidget(TEXT("Image_DecorPreparationFrame")));
+    auto* Top = Cast<UImage>(Tree.FindWidget(TEXT("Image_PreparationDividerTop")));
+    auto* Bottom = Cast<UImage>(Tree.FindWidget(TEXT("Image_PreparationDividerBottom")));
+    auto* Canvas = Cast<UCanvasPanel>(Tree.FindWidget(TEXT("Canvas_ActionArtwork")));
+    auto* Row = Cast<UHorizontalBox>(Tree.FindWidget(TEXT("Box_PreparationSlots")));
+    auto* Artwork = Cast<UImage>(Tree.FindWidget(TEXT("Image_DispatchActionArtwork")));
+    if (!Canvas || !Row || Row->GetChildrenCount() != 3 || !Artwork || (!Frame && (!Top || !Bottom))) return 1;
+    const auto* FrameSlot = Frame ? Cast<UCanvasPanelSlot>(Frame->Slot) : Cast<UCanvasPanelSlot>(Top->Slot);
+    const auto* RowSlot = Cast<UCanvasPanelSlot>(Row->Slot);
+    const auto* ArtworkSlot = Cast<UCanvasPanelSlot>(Artwork->Slot);
+    if (!FrameSlot || !RowSlot || !ArtworkSlot) return 1;
+    const float Left = FrameSlot->GetPosition().X;
+    const float Width = FrameSlot->GetSize().X;
+    const FVector2D RowPosition = RowSlot->GetPosition(), RowSize = RowSlot->GetSize();
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("DispatchDividers_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+    IFileManager::Get().MakeDirectory(*Backup, true);
+    const FString Filename = FPackageName::LongPackageNameToFilename(BP->GetOutermost()->GetName(), FPackageName::GetAssetPackageExtension());
+    if (IFileManager::Get().Copy(*(Backup / TEXT("WBP_CommissionDispatch.uasset")), *Filename, false) != COPY_OK) return 1;
+    const FString TexturePackage(TEXT("/Game/UI/Commission/PreparationSlot/T_Preparation_SharedDivider"));
+    UTexture2D* Texture = LoadObject<UTexture2D>(nullptr, *TexturePackage);
+    if (!Texture)
+    {
+        const FString Source = FPaths::ProjectContentDir() / TEXT("UI/Commission/PreparationSlot/SourcePNG/T_Preparation_SharedDivider.png");
+        TArray<uint8> Bytes;
+        if (!FFileHelper::LoadFileToArray(Bytes, *Source)) return 1;
+        auto* Factory = NewObject<UTextureFactory>();
+        const uint8* Begin = Bytes.GetData();
+        Texture = Cast<UTexture2D>(Factory->FactoryCreateBinary(UTexture2D::StaticClass(), CreatePackage(*TexturePackage),
+            TEXT("T_Preparation_SharedDivider"), RF_Public | RF_Standalone, nullptr, TEXT("png"), Begin, Begin + Bytes.Num(), GWarn));
+        if (!Texture) return 1;
+        FAssetRegistryModule::AssetCreated(Texture);
+    }
+    if (Texture->GetImportedSize() != FIntPoint(2172, 724)) return 1;
+    Texture->LODGroup = TEXTUREGROUP_UI; Texture->CompressionSettings = TC_EditorIcon;
+    Texture->MipGenSettings = TMGS_SimpleAverage; Texture->Filter = TF_Trilinear;
+    Texture->NeverStream = true; Texture->AddressX = TA_Clamp; Texture->AddressY = TA_Clamp;
+    Texture->SRGB = true; Texture->PostEditChange();
+    FSavePackageArgs Args; Args.TopLevelFlags = RF_Public | RF_Standalone;
+    const FString TextureFilename = FPackageName::LongPackageNameToFilename(TexturePackage, FPackageName::GetAssetPackageExtension());
+    if (!UPackage::SavePackage(Texture->GetOutermost(), Texture, *TextureFilename, Args)) return 1;
+    BP->Modify(); Tree.Modify();
+    // Replace the old decoration as a whole. The three slot widgets are untouched.
+    BP->OnVariableRemoved(TEXT("Image_DecorPreparationFrame"));
+    if (Frame) Tree.RemoveWidget(Frame);
+    FSlateBrush Brush;
+    Brush.SetResourceObject(Texture); Brush.DrawAs = ESlateBrushDrawType::Image;
+    Brush.ImageSize = FVector2D(2132.f, 68.f);
+    Brush.SetUVRegion(FBox2f(FVector2f(20.f / 2172.f, 324.f / 724.f), FVector2f(2152.f / 2172.f, 392.f / 724.f)));
+    const float Height = Width * 68.f / 2132.f;
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        UImage* Image = Index == 0 ? Top : Bottom;
+        const FName Name(Index == 0 ? TEXT("Image_PreparationDividerTop") : TEXT("Image_PreparationDividerBottom"));
+        if (!Image)
+        {
+            Image = Tree.ConstructWidget<UImage>(UImage::StaticClass(), Name);
+            Canvas->AddChildToCanvas(Image); BP->OnVariableAdded(Name);
+        }
+        Image->SetBrush(Brush); Image->SetColorAndOpacity(FLinearColor::White);
+        Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+        auto* Slot = CastChecked<UCanvasPanelSlot>(Image->Slot);
+        Slot->SetAnchors(FAnchors(0.f)); Slot->SetAlignment(FVector2D::ZeroVector); Slot->SetAutoSize(false);
+        const float CenterY = Index == 0 ? RowPosition.Y - 16.f : RowPosition.Y + RowSize.Y + 16.f;
+        Slot->SetPosition(FVector2D(Left, CenterY - Height * .5f)); Slot->SetSize(FVector2D(Width, Height));
+        Slot->SetZOrder(ArtworkSlot->GetZOrder() - 1);
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP); FKismetEditorUtilities::CompileBlueprint(BP);
+    if (BP->Status == BS_Error || !UPackage::SavePackage(BP->GetOutermost(), BP, *Filename, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("SharedDividers: removed entire old frame; row unchanged; width=%.3f; backup=%s"), Width, *Backup);
+    return 0;
+}
+
 int32 CreatePreparationSlotBlueprint()
 {
     constexpr TCHAR AssetPath[] = TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot");
@@ -459,6 +541,7 @@ int32 InstallUserClipPreparationCard();
 
 int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params, TEXT("UseSharedPreparationDividers"))) return UseSharedPreparationDividers();
     if (FParse::Param(*Params, TEXT("InstallUserClipPreparationCard"))) return InstallUserClipPreparationCard();
     if (FParse::Param(*Params, TEXT("InstallWeatheredPreparationCard"))) return InstallWeatheredPreparationCard();
     if (FParse::Param(*Params, TEXT("InstallAgedPreparationCard"))) return InstallAgedPreparationCard();

@@ -14,6 +14,16 @@
 #include "Components/TextBlock.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
+#include "Components/ScrollBox.h"
+#include "Components/WrapBox.h"
+#include "Components/SizeBox.h"
+#include "Components/WidgetSwitcher.h"
+#include "Blueprint/WidgetTree.h"
+#include "Widget/QuestListItemWidget.h"
+#include "Widget/InventorySlotWidget.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 #include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
 #include "Engine/Texture2D.h"
@@ -181,6 +191,8 @@ struct FPreviewTestContext
 	bool bOriginalLaunchSeparateServer = false;
 	bool bHostilePlayDefaultsApplied = false;
 	TArray<FStoryCommissionPreviewAssetEntry> CommissionAssets;
+	FIntPoint OriginalNotebookWindowSize = FIntPoint(GetDefault<ULevelEditorPlaySettings>()->NewWindowWidth, GetDefault<ULevelEditorPlaySettings>()->NewWindowHeight);
+	FIntPoint OriginalNotebookLastSize = GetDefault<ULevelEditorPlaySettings>()->LastSize;
 
 	FPreviewTestContext()
 	{
@@ -301,6 +313,25 @@ struct FPreviewTestContext
 		}
 		Request.PreviewMap = FSoftObjectPath(
 			TEXT("/Game/Developers/StoryPreview/L_StoryUIPreview.L_StoryUIPreview"));
+		return Request;
+	}
+
+	FStoryNotebookPreviewRequest MakeNotebookRequest() const
+	{
+		FStoryNotebookPreviewRequest Request;
+		static_cast<FStoryCluePreviewRequest&>(Request) = MakeValidRequest();
+		Request.CollectedClues = {ClueA};
+		Request.NotebookWidgetClass = GetDefault<UStoryWorkspaceEditorSettings>()->NotebookWidgetClass;
+		for (int32 I = 0; I < 3; ++I)
+		{
+			FStoryNotebookQuestPreviewEntry Entry;
+			Entry.Commission = CommissionAssets[I].Commission;
+			Entry.Stage = static_cast<EQuestNotebookStage>(I + 1);
+			Request.Quests.Add(Entry);
+		}
+		FStoryNotebookItemPreviewEntry Item;
+		Item.ItemClass = TSoftClassPtr<AItem>(FSoftObjectPath(TEXT("/Game/BluePrints/Items/Pickup/BP_Item_Apple.BP_Item_Apple_C")));
+		Item.Count = 2; Request.Items.Add(Item);
 		return Request;
 	}
 
@@ -1588,6 +1619,165 @@ bool FStoryUIPreviewCoordinatorActiveReplacementTest::RunTest(const FString& Par
 	ADD_LATENT_AUTOMATION_COMMAND(FQueueActiveReplacementAndDestroyCommand(Context, this));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForActiveReplacementCommand(Context, this, FPlatformTime::Seconds()));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForEditorSessionIdleCommand(this, FPlatformTime::Seconds()));
+	return true;
+}
+
+namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests
+{
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FVerifyNotebookWindowPreferencesCommand,
+	TSharedRef<FPreviewTestContext>, Context, FAutomationTestBase*, Test);
+bool FVerifyNotebookWindowPreferencesCommand::Update()
+{
+	const ULevelEditorPlaySettings* Settings = GetDefault<ULevelEditorPlaySettings>();
+	Test->TestTrue(TEXT("Notebook preview does not replace the user's PIE window size"),
+		Context->OriginalNotebookWindowSize == FIntPoint(Settings->NewWindowWidth, Settings->NewWindowHeight));
+	Test->TestTrue(TEXT("Notebook preview restores the previous PIE size history"), Context->OriginalNotebookLastSize == Settings->LastSize);
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FStartEmptyNotebookQuickPreviewCommand,
+	TSharedRef<FPreviewTestContext>, Context, FAutomationTestBase*, Test);
+bool FStartEmptyNotebookQuickPreviewCommand::Update()
+{
+	FStoryNotebookPreviewRequest Request;
+	Request.NotebookWidgetClass = GetDefault<UStoryWorkspaceEditorSettings>()->NotebookWidgetClass;
+	Request.PreviewMap = UStoryWorkspaceEditorSettings::GetDefaultPreviewMapPath();
+	Test->TestTrue(TEXT("Whole notebook can restart with no configured content or Day"), Context->Coordinator->StartNotebookPreview(Request));
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FInspectEmptyNotebookQuickPreviewCommand,
+	TSharedRef<FPreviewTestContext>, Context, FAutomationTestBase*, Test);
+bool FInspectEmptyNotebookQuickPreviewCommand::Update()
+{
+	UPlayerNotebookWidget* Notebook = Context->Coordinator->GetActiveNotebookForTesting();
+	if (!Test->TestNotNull(TEXT("Empty J notebook is active"), Notebook)) return true;
+	Test->TestEqual(TEXT("Previous preview clues and legacy samples do not leak into an empty run"), Notebook->GetDisplayedClueRecords().Num(), 0);
+	UScrollBox* Scroll = CastChecked<UScrollBox>(Notebook->WidgetTree->FindWidget(TEXT("ScrollBox_QuestList")));
+	Test->TestEqual(TEXT("Previous preview commissions do not leak"), Scroll->GetChildrenCount(), 0);
+	UWrapBox* Bag = CastChecked<UWrapBox>(Notebook->WidgetTree->FindWidget(TEXT("WrapBox_BagItems")));
+	Test->TestEqual(TEXT("Empty inventory still renders its slots"), Bag->GetChildrenCount(), 16);
+	UInventorySlotWidget* Slot = CastChecked<UInventorySlotWidget>(CastChecked<USizeBox>(Bag->GetChildAt(0))->GetContent());
+	Test->TestFalse(TEXT("Previous inventory does not leak"), Slot->HasItem());
+	Test->TestEqual(TEXT("Previous preview Day is not active in the new PIE"), Notebook->GetGameInstance()->GetSubsystem<UDailyWritingSubsystem>()->GetCurrentDay(), INDEX_NONE);
+	return true;
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FStartNotebookQuickPreviewCommand,
+	TSharedRef<FPreviewTestContext>, Context, FAutomationTestBase*, Test);
+bool FStartNotebookQuickPreviewCommand::Update()
+{
+	Test->TestTrue(TEXT("Whole notebook preview starts with one clue and authored content"),
+		Context->Coordinator->StartNotebookPreview(Context->MakeNotebookRequest()));
+	return true;
+}
+
+class FInspectNotebookQuickPreviewCommand : public IAutomationLatentCommand
+{
+	TSharedRef<FPreviewTestContext> Context;
+	FAutomationTestBase* Test;
+	int32 Step = 0;
+	double NextTime = 0.;
+public:
+	FInspectNotebookQuickPreviewCommand(TSharedRef<FPreviewTestContext> InContext, FAutomationTestBase* InTest)
+		: Context(InContext), Test(InTest) {}
+	bool Update() override
+	{
+		if (FPlatformTime::Seconds() < NextTime) return false;
+		UPlayerNotebookWidget* Notebook = Context->Coordinator->GetActiveNotebookForTesting();
+		if (!Test->TestNotNull(TEXT("Real J notebook is active in PIE"), Notebook)) return true;
+		UWidgetSwitcher* Switcher = Cast<UWidgetSwitcher>(Notebook->WidgetTree->FindWidget(TEXT("WidgetSwitcher_Page")));
+		if (!Test->TestNotNull(TEXT("All notebook pages share the real page switcher"), Switcher)) return true;
+		auto Click = [&](const TCHAR* Name)
+		{
+			UButton* Button = Cast<UButton>(Notebook->WidgetTree->FindWidget(Name));
+			if (Test->TestNotNull(Name, Button)) Button->OnClicked.Broadcast();
+		};
+		auto Capture = [&](const TCHAR* Name)
+		{
+			TArray<FColor> Pixels;
+			FIntVector Size;
+			if (!Test->TestTrue(TEXT("Read the actual PIE Slate UI"), FSlateApplication::Get().TakeScreenshot(Notebook->TakeWidget(), Pixels, Size))) return;
+			UE_LOG(LogTemp, Display, TEXT("NotebookQuickPreview screenshot=%s size=%dx%d local=%s draw=%s"), Name, Size.X, Size.Y,
+				*Notebook->GetCachedGeometry().GetLocalSize().ToString(), *Notebook->GetCachedGeometry().GetDrawSize().ToString());
+			Test->TestTrue(TEXT("Preview preserves a usable full-book aspect ratio"), Size.Y > 0 && float(Size.X) / Size.Y < 2.f);
+			Test->TestTrue(TEXT("Captured evidence includes visible UI pixels"), Pixels.ContainsByPredicate([](const FColor& Pixel)
+				{ return Pixel.R > 80 && Pixel.G > 60; }));
+			const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/NotebookQuickPreview");
+			IFileManager::Get().MakeDirectory(*Directory, true);
+			Test->TestTrue(TEXT("Actual PIE page evidence saved"), FFileHelper::CreateBitmap(*(Directory / Name), Size.X, Size.Y, Pixels.GetData()));
+		};
+		if (Step == 0)
+		{
+			Test->TestTrue(TEXT("Preview uses an isolated PIE world"), Notebook->IsInViewport() && Notebook->GetWorld()->WorldType == EWorldType::PIE);
+			Test->TestEqual(TEXT("Single clue is shown without requiring a second clue"), Notebook->GetDisplayedClueRecords().Num(), 1);
+			UScrollBox* Scroll = CastChecked<UScrollBox>(Notebook->WidgetTree->FindWidget(TEXT("ScrollBox_QuestList")));
+			Test->TestEqual(TEXT("Pending category has one authored commission"), Scroll->GetChildrenCount(), 1);
+			Click(TEXT("Button_CommissionActive"));
+			Test->TestEqual(TEXT("Active category has one authored commission"), Scroll->GetChildrenCount(), 1);
+			UQuestListItemWidget* Row = Cast<UQuestListItemWidget>(Scroll->GetChildAt(0));
+			if (Test->TestNotNull(TEXT("Generated row uses the current real widget"), Row))
+			{
+				Test->TestEqual(TEXT("Selected category carries the configured UI state"), Row->GetQuestData().NotebookStage, EQuestNotebookStage::Active);
+				CastChecked<UButton>(Row->WidgetTree->FindWidget(TEXT("Button_Quest")))->OnClicked.Broadcast();
+				Test->TestTrue(TEXT("Preview click opens the existing commission detail"), Notebook->GetSelectedQuestItem() == Row);
+			}
+			Test->TestFalse(TEXT("Starting a second preview is rejected"), Context->Coordinator->StartNotebookPreview(Context->MakeNotebookRequest()));
+			Click(TEXT("Button_TabQuest"));
+		}
+		else if (Step == 1)
+		{
+			Test->TestEqual(TEXT("Commission page can be opened"), Switcher->GetActiveWidgetIndex(), 0);
+			Capture(TEXT("Commissions.bmp")); Click(TEXT("Button_TabBag"));
+			UWrapBox* Bag = CastChecked<UWrapBox>(Notebook->WidgetTree->FindWidget(TEXT("WrapBox_BagItems")));
+			Test->TestEqual(TEXT("Inventory uses the current sixteen-slot page"), Bag->GetChildrenCount(), 16);
+			UInventorySlotWidget* Slot = Cast<UInventorySlotWidget>(CastChecked<USizeBox>(Bag->GetChildAt(0))->GetContent());
+			if (Test->TestNotNull(TEXT("Inventory item uses the current real widget"), Slot))
+			{
+				Test->TestTrue(TEXT("Selected item class appears in inventory"), Slot->HasItem());
+				Test->TestEqual(TEXT("Preview item quantity"), Slot->GetItemInfo().Count, 2);
+				Slot->OnSelected.Broadcast(Slot);
+				Test->TestTrue(TEXT("Inventory detail selection works"), Slot->IsInventorySelected());
+			}
+		}
+		else if (Step == 2)
+		{
+			Test->TestEqual(TEXT("Inventory page can be opened"), Switcher->GetActiveWidgetIndex(), 1);
+			Capture(TEXT("Inventory.bmp")); Click(TEXT("Button_TabClue"));
+			Test->TestTrue(TEXT("Clue detail selection works in the same preview"), Notebook->SelectClue(TEXT("Clue.Preview.A")));
+		}
+		else
+		{
+			Test->TestEqual(TEXT("Clue page can be opened"), Switcher->GetActiveWidgetIndex(), 2);
+			Capture(TEXT("Clues.bmp"));
+			TestSourceAssetsUnchanged(Test, *Context);
+			return true;
+		}
+		++Step; NextTime = FPlatformTime::Seconds() + 0.25;
+		return false;
+	}
+};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryNotebookQuickPreviewLifecycleTest,
+	"Dispatch.Editor.StoryWorkspace.NotebookQuickPreview.Lifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStoryNotebookQuickPreviewLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace Dispatch::StoryWorkspace::PreviewCoordinatorTests;
+	const TSharedRef<FPreviewTestContext> Context = MakeShared<FPreviewTestContext>();
+	Context->ConfigureCommissionAssets();
+	ADD_LATENT_AUTOMATION_COMMAND(FStartNotebookQuickPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FInspectNotebookQuickPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartEmptyNotebookQuickPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewRunningCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FInspectEmptyNotebookQuickPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FStopPreviewCommand(Context, this));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPreviewStoppedCommand(Context, this, FPlatformTime::Seconds()));
+	ADD_LATENT_AUTOMATION_COMMAND(FVerifyNotebookWindowPreferencesCommand(Context, this));
 	return true;
 }
 

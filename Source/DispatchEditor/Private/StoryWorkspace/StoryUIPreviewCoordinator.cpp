@@ -88,6 +88,7 @@ FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 		{
 			if (!HasUnrelatedQueuedPlaySessionRequest())
 			{
+				QueueNotebookWindowSettingsRestore();
 				GUnrealEd->RequestEndPlayMap();
 			}
 		}
@@ -100,6 +101,7 @@ FStoryUIPreviewCoordinator::~FStoryUIPreviewCoordinator()
 	ActiveNotebook.Reset();
 	PendingClueRequest.Reset();
 	PendingCommissionRequest.Reset();
+	PendingNotebookRequest.Reset();
 	bOwnsPreviewRun = false;
 	OwnedPlaySettings.Reset();
 }
@@ -120,6 +122,7 @@ bool FStoryUIPreviewCoordinator::StartCluePreview(const FStoryCluePreviewRequest
 
 	PendingClueRequest = Request;
 	PendingCommissionRequest.Reset();
+	PendingNotebookRequest.Reset();
 	if (!QueuePreviewSession(Request.PreviewMap))
 	{
 		PendingClueRequest.Reset();
@@ -145,11 +148,23 @@ bool FStoryUIPreviewCoordinator::StartCommissionPreview(
 
 	PendingCommissionRequest = Request;
 	PendingClueRequest.Reset();
+	PendingNotebookRequest.Reset();
 	if (!QueuePreviewSession(Request.PreviewMap))
 	{
 		PendingCommissionRequest.Reset();
 		return false;
 	}
+	return true;
+}
+
+bool FStoryUIPreviewCoordinator::StartNotebookPreview(const FStoryNotebookPreviewRequest& Request)
+{
+	if (!CanAcceptPreviewRequest()) return false;
+	TArray<FText> Errors;
+	if (!Request.Validate(Errors)) { FailBeforeStart(JoinValidationErrors(Errors)); return false; }
+	PendingNotebookRequest = Request;
+	PendingClueRequest.Reset(); PendingCommissionRequest.Reset();
+	if (!QueuePreviewSession(Request.PreviewMap)) { PendingNotebookRequest.Reset(); return false; }
 	return true;
 }
 
@@ -201,6 +216,23 @@ bool FStoryUIPreviewCoordinator::QueuePreviewSession(
 	OwnedPlaySettings->SetRunUnderOneProcess(true);
 	OwnedPlaySettings->SetPlayNumberOfClients(1);
 	OwnedPlaySettings->bLaunchSeparateServer = false;
+	if (PendingNotebookRequest.IsSet())
+	{
+		const ULevelEditorPlaySettings* Defaults = GetDefault<ULevelEditorPlaySettings>();
+		RestoreNotebookWindowSettings = [Width = Defaults->NewWindowWidth, Height = Defaults->NewWindowHeight,
+			Position = Defaults->NewWindowPosition, LastSize = Defaults->LastSize, Positions = Defaults->MultipleInstancePositions]()
+		{
+			ULevelEditorPlaySettings* Settings = GetMutableDefault<ULevelEditorPlaySettings>();
+			Settings->NewWindowWidth = Width; Settings->NewWindowHeight = Height;
+			Settings->NewWindowPosition = Position; Settings->LastSize = LastSize;
+			Settings->MultipleInstancePositions = Positions;
+			Settings->SaveConfig();
+		};
+		OwnedPlaySettings->NewWindowWidth = 1280;
+		OwnedPlaySettings->NewWindowHeight = 720;
+		OwnedPlaySettings->LastSize = FIntPoint(1280, 720);
+		OwnedPlaySettings->CenterNewWindow = true;
+	}
 	Params.EditorPlaySettings = OwnedPlaySettings.Get();
 	GUnrealEd->RequestPlaySession(Params);
 
@@ -296,7 +328,7 @@ void FStoryUIPreviewCoordinator::UnbindPIEDelegates()
 void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 {
 	if (!bOwnsPreviewRun || State != EStoryUIPreviewState::Starting
-		|| (!PendingClueRequest.IsSet() && !PendingCommissionRequest.IsSet()))
+		|| (!PendingClueRequest.IsSet() && !PendingCommissionRequest.IsSet() && !PendingNotebookRequest.IsSet()))
 	{
 		return;
 	}
@@ -314,7 +346,9 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 	}
 
 	TArray<FText> PostStartValidationErrors;
-	const bool bRequestStillValid = PendingCommissionRequest.IsSet()
+	const bool bRequestStillValid = PendingNotebookRequest.IsSet()
+		? PendingNotebookRequest->Validate(PostStartValidationErrors)
+		: PendingCommissionRequest.IsSet()
 		? PendingCommissionRequest->Validate(PostStartValidationErrors)
 		: PendingClueRequest->Validate(PostStartValidationErrors);
 	if (!bRequestStillValid)
@@ -333,7 +367,9 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 		return;
 	}
 
-	const bool bStartedInPIE = PendingCommissionRequest.IsSet()
+	const bool bStartedInPIE = PendingNotebookRequest.IsSet()
+		? StartNotebookPreviewInPIE(PIEContext.GameInstance, PIEContext.PlayerController)
+		: PendingCommissionRequest.IsSet()
 		? StartCommissionPreviewInPIE(PIEContext.PlayerController)
 		: StartCluePreviewInPIE(
 			PIEContext.GameInstance,
@@ -345,6 +381,46 @@ void FStoryUIPreviewCoordinator::HandlePostPIEStarted(const bool bIsSimulating)
 
 	LastError = FText::GetEmpty();
 	SetState(EStoryUIPreviewState::Running);
+}
+
+bool FStoryUIPreviewCoordinator::StartNotebookPreviewInPIE(UGameInstance* GameInstance, APlayerController* PlayerController)
+{
+	if (!PendingNotebookRequest.IsSet()) return false;
+	TArray<FQuestInfo> Quests; TArray<FDispatchItemInfo> Items; TArray<FText> Errors;
+	if (!PendingNotebookRequest->BuildContents(Quests, Items, Errors))
+	{
+		FailActivePreview(JoinValidationErrors(Errors)); return false;
+	}
+	if (!PendingNotebookRequest->Day.IsNull())
+	{
+		// Reuse the existing isolated Day/catalog collection path, with zero or more selected clues.
+		PendingClueRequest = static_cast<const FStoryCluePreviewRequest&>(*PendingNotebookRequest);
+		const bool bCreated = StartCluePreviewInPIE(GameInstance, PlayerController);
+		PendingClueRequest.Reset();
+		if (!bCreated) return false;
+	}
+	else
+	{
+		UPlayerNotebookWidget* Notebook = CreateWidget<UPlayerNotebookWidget>(PlayerController,
+			PendingNotebookRequest->NotebookWidgetClass.LoadSynchronous());
+		if (!Notebook) { FailActivePreview(FText::FromString(TEXT("无法创建玩家记录本预览。"))); return false; }
+		Notebook->bEnableSimpleClueTestOnConstruct = false;
+		Notebook->SetIsFocusable(true);
+		Notebook->AddToViewport();
+		ActiveNotebook = Notebook;
+		Notebook->BuildCluePage(0);
+	}
+	UPlayerNotebookWidget* Notebook = ActiveNotebook.Get();
+	if (!Notebook) return false;
+	Notebook->SetIsFocusable(true);
+	Notebook->BuildQuestList(Quests);
+	Notebook->BuildInventoryGrid(Items);
+	PlayerController->bShowMouseCursor = true;
+	FInputModeUIOnly InputMode;
+	InputMode.SetWidgetToFocus(Notebook->TakeWidget());
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	PlayerController->SetInputMode(InputMode);
+	return true;
 }
 
 bool FStoryUIPreviewCoordinator::StartCluePreviewInPIE(
@@ -426,6 +502,10 @@ bool FStoryUIPreviewCoordinator::StartCluePreviewInPIE(
 		return false;
 	}
 
+	// User-authored widgets may still have the deprecated debug checkbox enabled.
+	// Change this instance only, before Construct can inject the legacy A/B/D fixture.
+	Notebook->bEnableSimpleClueTestOnConstruct = false;
+	Notebook->SetIsFocusable(true);
 	Notebook->AddToViewport();
 	ActiveNotebook = Notebook;
 	return true;
@@ -638,7 +718,22 @@ void FStoryUIPreviewCoordinator::HandleEndPIE(const bool bIsSimulating)
 		LastError = FText::FromString(TEXT("Story UI preview PIE ended before startup completed."));
 		bRunFailed = true;
 	}
+	QueueNotebookWindowSettingsRestore();
 	ClearOwnedRun(bRunFailed);
+}
+
+void FStoryUIPreviewCoordinator::QueueNotebookWindowSettingsRestore()
+{
+	if (!RestoreNotebookWindowSettings) return;
+	// EndPIE fires before the engine persists its cached window size. Restore after that,
+	// without capturing this coordinator, which the workspace may already have destroyed.
+	const TSharedRef<FDelegateHandle> Handle = MakeShared<FDelegateHandle>();
+	*Handle = FEditorDelegates::ShutdownPIE.AddLambda(
+		[Restore = MoveTemp(RestoreNotebookWindowSettings), Handle](bool) mutable
+		{
+			Restore();
+			FEditorDelegates::ShutdownPIE.Remove(*Handle);
+		});
 }
 
 void FStoryUIPreviewCoordinator::HandlePIECanceled()
@@ -698,9 +793,11 @@ void FStoryUIPreviewCoordinator::ClearOwnedRun(const bool bPreserveFailure)
 	ResetCommissionPreviewUI();
 	PendingClueRequest.Reset();
 	PendingCommissionRequest.Reset();
+	PendingNotebookRequest.Reset();
 	bOwnsPreviewRun = false;
 	UnbindPIEDelegates();
 	OwnedPlaySettings.Reset();
+	RestoreNotebookWindowSettings = nullptr;
 	bRunFailed = false;
 	bStopRequested = false;
 	if (bKeepFailure)

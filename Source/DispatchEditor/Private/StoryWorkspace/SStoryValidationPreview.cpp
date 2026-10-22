@@ -13,6 +13,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SSplitter.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Views/SListView.h"
@@ -118,11 +119,26 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 		GetMutableDefault<UStoryWorkspaceEditorSettings>()->SaveConfig();
 		RefreshRequestValidation();
 	});
+	NotebookDataDetails = FModuleManager::LoadModuleChecked<FPropertyEditorModule>(TEXT("PropertyEditor")).CreateDetailView(DataArgs);
+	NotebookDataDetails->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([](const FPropertyAndParent& Property)
+	{
+		const FProperty& P = Property.Property;
+		return P.GetFName() == TEXT("NotebookPreviewQuests") || P.GetFName() == TEXT("NotebookPreviewItems")
+			|| P.GetOwnerStruct() == FStoryNotebookQuestPreviewEntry::StaticStruct()
+			|| P.GetOwnerStruct() == FStoryNotebookItemPreviewEntry::StaticStruct();
+	}));
+	NotebookDataDetails->SetObject(GetMutableDefault<UStoryWorkspaceEditorSettings>());
+	NotebookDataDetails->OnFinishedChangingProperties().AddLambda([this](const FPropertyChangedEvent&)
+	{
+		GetMutableDefault<UStoryWorkspaceEditorSettings>()->SaveConfig();
+		RefreshRequestValidation();
+	});
 	PreviewTypeChoices = {
 		MakeShared<EStoryWorkspacePreviewType>(
 			EStoryWorkspacePreviewType::ClueNotebook),
 		MakeShared<EStoryWorkspacePreviewType>(
-			EStoryWorkspacePreviewType::CommissionDispatch)};
+			EStoryWorkspacePreviewType::CommissionDispatch),
+		MakeShared<EStoryWorkspacePreviewType>(EStoryWorkspacePreviewType::PlayerNotebook)};
 	if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = PreviewCoordinator.Pin())
 	{
 		PreviewState = Coordinator->GetState();
@@ -162,6 +178,9 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 			SNew(SBorder)
 			.Padding(8.0f)
 			[
+				SNew(SScrollBox)
+				+ SScrollBox::Slot()
+				[
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot()
 				.AutoHeight()
@@ -222,6 +241,15 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
+				.Padding(0.f, 6.f, 0.f, 0.f)
+				[
+					SNew(SBox).MaxDesiredHeight(230.f)
+					.Visibility_Lambda([this]() { return SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook ? EVisibility::Visible : EVisibility::Collapsed; })
+					.IsEnabled_Lambda([this]() { return !IsActivePreviewState(PreviewState); })
+					[ NotebookDataDetails.ToSharedRef() ]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
 				[
 					SNew(STextBlock)
 					.Text(LOCTEXT("DayLabel", "Day"))
@@ -248,7 +276,8 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 				.Padding(0.0f, 6.0f, 0.0f, 0.0f)
 				[
 					SNew(STextBlock)
-					.Text(LOCTEXT("ClueLabel", "Clues（至少选择两个）"))
+					.Text_Lambda([this]() { return SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook
+						? LOCTEXT("NotebookClueLabel", "线索（可留空，选线索时需选择Day）") : LOCTEXT("ClueLabel", "Clues（至少选择两个）"); })
 					.Visibility(this, &SStoryValidationPreview::GetClueConfigurationVisibility)
 				]
 				+ SVerticalBox::Slot()
@@ -320,6 +349,7 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 					.IsEnabled(this, &SStoryValidationPreview::CanUsePreviewButton)
 					.OnClicked(this, &SStoryValidationPreview::HandlePreviewButtonClicked)
 				]
+				]
 			]
 		]
 	];
@@ -368,6 +398,7 @@ SStoryValidationPreview::~SStoryValidationPreview()
 	InferenceListView.Reset();
 	PreviewErrorListView.Reset();
 	CommissionDataDetails.Reset();
+	NotebookDataDetails.Reset();
 	ValidationMessages.Reset();
 	DayChoices.Reset();
 	ClueChoices.Reset();
@@ -479,6 +510,8 @@ TSharedRef<SWidget> SStoryValidationPreview::GeneratePreviewTypeComboItem(
 	const EStoryWorkspacePreviewType Type = Item.IsValid()
 		? *Item
 		: EStoryWorkspacePreviewType::ClueNotebook;
+	if (Type == EStoryWorkspacePreviewType::PlayerNotebook)
+		return SNew(STextBlock).Text(LOCTEXT("NotebookPreviewOption", "玩家记录本（J 页面）"));
 	return SNew(STextBlock).Text(
 		Type == EStoryWorkspacePreviewType::CommissionDispatch
 			? LOCTEXT("CommissionDispatchPreviewOption", "委托派发")
@@ -570,7 +603,9 @@ void SStoryValidationPreview::RefreshRequestValidation()
 {
 	PreviewValidationErrors.Reset();
 	TArray<FText> RequestErrors;
-	bCurrentRequestValid = SelectedPreviewType
+	bCurrentRequestValid = SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook
+		? BuildNotebookRequest().Validate(RequestErrors)
+		: SelectedPreviewType
 		== EStoryWorkspacePreviewType::CommissionDispatch
 		? BuildCommissionRequest().Validate(RequestErrors)
 		: BuildRequest().Validate(RequestErrors);
@@ -771,6 +806,16 @@ FStoryCommissionPreviewRequest SStoryValidationPreview::BuildCommissionRequest()
 	return Request;
 }
 
+FStoryNotebookPreviewRequest SStoryValidationPreview::BuildNotebookRequest() const
+{
+	FStoryNotebookPreviewRequest Request;
+	static_cast<FStoryCluePreviewRequest&>(Request) = BuildRequest();
+	const UStoryWorkspaceEditorSettings* Settings = GetDefault<UStoryWorkspaceEditorSettings>();
+	Request.Quests = Settings->NotebookPreviewQuests;
+	Request.Items = Settings->NotebookPreviewItems;
+	return Request;
+}
+
 bool SStoryValidationPreview::SetPreviewType(
 	const EStoryWorkspacePreviewType NewType)
 {
@@ -827,7 +872,11 @@ FReply SStoryValidationPreview::HandlePreviewButtonClicked()
 		RefreshRequestValidation();
 		if (bCurrentRequestValid)
 		{
-			if (SelectedPreviewType
+			if (SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook)
+			{
+				Coordinator->StartNotebookPreview(BuildNotebookRequest());
+			}
+			else if (SelectedPreviewType
 				== EStoryWorkspacePreviewType::CommissionDispatch)
 			{
 				Coordinator->StartCommissionPreview(BuildCommissionRequest());
@@ -884,6 +933,8 @@ FText SStoryValidationPreview::GetSelectedDayText() const
 
 FText SStoryValidationPreview::GetSelectedPreviewTypeText() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook)
+		return LOCTEXT("NotebookPreviewSelected", "玩家记录本（J 页面）");
 	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
 		? LOCTEXT("CommissionDispatchPreviewSelected", "委托派发")
 		: LOCTEXT("ClueNotebookPreviewSelected", "线索笔记");
@@ -891,6 +942,8 @@ FText SStoryValidationPreview::GetSelectedPreviewTypeText() const
 
 FText SStoryValidationPreview::GetPreviewRequirementsText() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook)
+		return LOCTEXT("NotebookPreviewRequirements", "打开完整记录本，可切换委托、物品、线索页和查看详情。添加委托DA并选择列表分类，物品选择现有物品蓝图类并填写数量；可全部留空检查空状态。选择线索时需选择Catalog Day，单条线索也可预览。停止后重启读取最新内容；这是界面预览，不执行派遣或开局流程。");
 	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
 		? LOCTEXT(
 			"CommissionPreviewRequirements",
@@ -902,7 +955,7 @@ FText SStoryValidationPreview::GetPreviewRequirementsText() const
 
 EVisibility SStoryValidationPreview::GetClueConfigurationVisibility() const
 {
-	return SelectedPreviewType == EStoryWorkspacePreviewType::ClueNotebook
+	return SelectedPreviewType != EStoryWorkspacePreviewType::CommissionDispatch
 		? EVisibility::Visible
 		: EVisibility::Collapsed;
 }

@@ -231,11 +231,13 @@ bool FPlayerNotebookWidgetBuildListTest::RunTest(const FString& Parameters)
 
 	FQuestInfo FirstQuest;
 	FirstQuest.QuestID = TEXT("Quest.Deer");
+	FirstQuest.QuestState = EQuestRuntimeState::Accepted;
 	FQuestInfo SecondQuest;
 	SecondQuest.QuestID = TEXT("Quest.Bell");
+	SecondQuest.QuestState = EQuestRuntimeState::Accepted;
 	Notebook->BuildQuestList({FirstQuest, SecondQuest});
 
-	TestEqual(TEXT("Build creates one row per quest"), QuestList->GetChildrenCount(), 2);
+	TestEqual(TEXT("Build creates one row per accepted quest in pending category"), QuestList->GetChildrenCount(), 2);
 	TestFalse(TEXT("Build does not select a quest"), Notebook->HasQuestSelection());
 	TestEqual(TEXT("Build leaves details collapsed"), DetailPanel->GetVisibility(), ESlateVisibility::Collapsed);
 

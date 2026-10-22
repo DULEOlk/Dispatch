@@ -12,6 +12,7 @@
 #include "Components/PanelWidget.h"
 #include "Components/RichTextBlock.h"
 #include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
@@ -74,6 +75,11 @@ float UPlayerNotebookWidget::ResolveQuestTabBodyScale(
 void UPlayerNotebookWidget::InitializeNotebookTabInteraction()
 {
 	BindNotebookTabInteraction();
+}
+
+void UPlayerNotebookWidget::InitializeCommissionFilterInteraction()
+{
+	BindCommissionFilterButtons();
 }
 
 bool UPlayerNotebookWidget::BuildCluePage(const int32 Day)
@@ -712,6 +718,7 @@ void UPlayerNotebookWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	InitializeNotebookTabInteraction();
+	InitializeCommissionFilterInteraction();
 	BindInventoryItemAction();
 	RebuildInventoryGrid();
 	#if !UE_BUILD_SHIPPING
@@ -733,6 +740,7 @@ void UPlayerNotebookWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 
+	InitializeCommissionFilterInteraction();
 	ResolveNotebookTabBindings();
 	ConfigureNotebookTabAppearance();
 	ConfigureNotebookTabDrawoutLayouts();
@@ -740,6 +748,7 @@ void UPlayerNotebookWidget::NativePreConstruct()
 
 void UPlayerNotebookWidget::NativeDestruct()
 {
+	UnbindCommissionFilterButtons();
 	UnbindNotebookTabInteraction();
 	ClearClueInferenceTimer();
 	if (Button_ItemAction)
@@ -806,6 +815,7 @@ void UPlayerNotebookWidget::NativeTick(const FGeometry& MyGeometry, const float 
 		ClueTabBodyCurrentScale,
 		ClueTabBodyTargetScale);
 	ApplyNotebookTabBodyTransforms();
+	UpdateCommissionFilterLabelColors(InDeltaTime);
 }
 
 void UPlayerNotebookWidget::ResolveNotebookTabBindings()
@@ -936,6 +946,10 @@ void UPlayerNotebookWidget::ConfigureNotebookTabAppearance()
 	NoDrawBrush.DrawAs = ESlateBrushDrawType::NoDrawType;
 	auto ConfigureTab = [&NoDrawBrush](UButton* Button, UImage* BodyImage, UImage* FixedRootImage)
 	{
+		if (!Button || !BodyImage || !FixedRootImage)
+		{
+			return;
+		}
 		FButtonStyle TransparentStyle = Button->GetStyle();
 		TransparentStyle.SetNormal(NoDrawBrush);
 		TransparentStyle.SetHovered(NoDrawBrush);
@@ -959,13 +973,13 @@ void UPlayerNotebookWidget::ConfigureNotebookTabAppearance()
 		nullptr,
 		TEXT("/Game/UI/Inventory_UI/Tabs/T_NotebookTab_Inventory_Bronze_FixedRoot_UI256.T_NotebookTab_Inventory_Bronze_FixedRoot_UI256")))
 	{
-		BagTabFixedRootImage->SetBrushFromTexture(BagFixedRootTexture, false);
+		if (BagTabFixedRootImage) BagTabFixedRootImage->SetBrushFromTexture(BagFixedRootTexture, false);
 	}
 	if (UTexture2D* ClueFixedRootTexture = LoadObject<UTexture2D>(
 		nullptr,
 		TEXT("/Game/UI/Inventory_UI/Tabs/T_NotebookTab_Clue_Silver_FixedRoot_UI256.T_NotebookTab_Clue_Silver_FixedRoot_UI256")))
 	{
-		ClueTabFixedRootImage->SetBrushFromTexture(ClueFixedRootTexture, false);
+		if (ClueTabFixedRootImage) ClueTabFixedRootImage->SetBrushFromTexture(ClueFixedRootTexture, false);
 	}
 }
 
@@ -1631,6 +1645,12 @@ void UPlayerNotebookWidget::EnsureModalBackground()
 
 void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)
 {
+	QuestRecords = QuestArray;
+	RebuildFilteredQuestList();
+}
+
+void UPlayerNotebookWidget::RebuildFilteredQuestList()
+{
 	ClearQuestSelection();
 
 	for (UQuestListItemWidget* QuestItem : RegisteredQuestItems)
@@ -1638,6 +1658,7 @@ void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)
 		if (QuestItem)
 		{
 			QuestItem->OnQuestItemClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
+			QuestItem->OnQuestStatusTagClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
 		}
 	}
 	RegisteredQuestItems.Reset();
@@ -1648,6 +1669,7 @@ void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)
 		return;
 	}
 	ScrollBox_QuestList->ClearChildren();
+	ScrollBox_QuestList->SetScrollOffset(0.0f);
 
 	if (!QuestListItemClass)
 	{
@@ -1655,8 +1677,25 @@ void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)
 		return;
 	}
 
-	for (const FQuestInfo& QuestData : QuestArray)
+	UCanvasPanelSlot* QuestViewportSlot = Cast<UCanvasPanelSlot>(ScrollBox_QuestList->Slot);
+	float RequiredQuestViewportWidth = QuestViewportSlot ? QuestViewportSlot->GetSize().X : 0.f;
+	for (const FQuestInfo& QuestData : QuestRecords)
 	{
+		EQuestNotebookStage Stage = QuestData.NotebookStage;
+		if (Stage == EQuestNotebookStage::Unspecified)
+		{
+			Stage = QuestData.QuestState == EQuestRuntimeState::Accepted
+				? EQuestNotebookStage::Pending
+				: QuestData.QuestState == EQuestRuntimeState::Sealed
+					? EQuestNotebookStage::Completed
+					: EQuestNotebookStage::Unspecified;
+		}
+		const EQuestNotebookStage SelectedStage =
+			static_cast<EQuestNotebookStage>(SelectedCommissionFilterIndex + 1);
+		if (Stage != SelectedStage)
+		{
+			continue;
+		}
 		UQuestListItemWidget* QuestItem =
 			CreateWidget<UQuestListItemWidget>(this, QuestListItemClass);
 		if (!QuestItem)
@@ -1671,11 +1710,203 @@ void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)
 		}
 
 		QuestItem->ConfigureQuestItem(QuestData);
+		RequiredQuestViewportWidth = FMath::Max(RequiredQuestViewportWidth, FMath::CeilToFloat(QuestItem->GetNotebookContentRightExtent() + 32.f));
 		if (RegisterQuestItem(QuestItem))
 		{
-			ScrollBox_QuestList->AddChild(QuestItem);
+			if (UScrollBoxSlot* RowSlot = Cast<UScrollBoxSlot>(ScrollBox_QuestList->AddChild(QuestItem)))
+			{
+				// Keep the 616-wide row in place while reserving room for the outward-moving clasp.
+				RowSlot->SetPadding(FMargin(16.f, ScrollBox_QuestList->GetChildrenCount() == 1 ? 8.f : 0.f, 48.f, 0.f));
+				RowSlot->SetHorizontalAlignment(HAlign_Left);
+				RowSlot->SetVerticalAlignment(VAlign_Top);
+			}
 		}
 	}
+	if (QuestViewportSlot)
+		QuestViewportSlot->SetSize(FVector2D(RequiredQuestViewportWidth, QuestViewportSlot->GetSize().Y));
+}
+
+void UPlayerNotebookWidget::BindCommissionFilterButtons()
+{
+	static const FName Names[] = {
+		TEXT("Button_CommissionPending"),
+		TEXT("Button_CommissionActive"),
+		TEXT("Button_CommissionCompleted")
+	};
+	static const FName FrameNames[] = {
+		TEXT("Image_27"), TEXT("Image_CommissionActiveNormal"),
+		TEXT("Image_CommissionCompletedNormal")
+	};
+	static const FName FillNames[] = {
+		TEXT("Image_CommissionPendingFill"), TEXT("Image_CommissionActiveFill"),
+		TEXT("Image_CommissionCompletedFill")
+	};
+	static const FName HoverNames[] = {
+		TEXT("Image_CommissionPendingHover"), TEXT("Image_CommissionActiveHover"),
+		TEXT("Image_CommissionCompletedHover")
+	};
+	static const FName PressedNames[] = {
+		TEXT("Image_CommissionPendingPressed"), TEXT("Image_CommissionActivePressed"),
+		TEXT("Image_CommissionCompletedPressed")
+	};
+	CommissionFilterButtons.Reset();
+	CommissionFilterLabels.Reset();
+	CommissionFilterFills.Reset();
+	CommissionFilterFrames.Reset();
+	CommissionFilterHoverImages.Reset();
+	CommissionFilterPressedImages.Reset();
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		UButton* Button = Cast<UButton>(GetWidgetFromName(Names[Index]));
+		CommissionFilterButtons.Add(Button);
+		CommissionFilterLabels.Add(Button ? Cast<UTextBlock>(Button->GetContent()) : nullptr);
+		CommissionFilterFrames.Add(Cast<UImage>(GetWidgetFromName(FrameNames[Index])));
+		CommissionFilterFills.Add(Cast<UImage>(GetWidgetFromName(FillNames[Index])));
+		CommissionFilterHoverImages.Add(Cast<UImage>(GetWidgetFromName(HoverNames[Index])));
+		CommissionFilterPressedImages.Add(Cast<UImage>(GetWidgetFromName(PressedNames[Index])));
+		CommissionHoverBlend[Index] = 0.f;
+		CommissionPressedBlend[Index] = 0.f;
+	}
+	if (!CommissionFilterButtons[0] || !CommissionFilterButtons[1] || !CommissionFilterButtons[2])
+	{
+		return;
+	}
+	CommissionFilterButtons[0]->OnClicked.RemoveDynamic(this, &ThisClass::HandleCommissionPendingClicked);
+	CommissionFilterButtons[0]->OnClicked.AddDynamic(this, &ThisClass::HandleCommissionPendingClicked);
+	CommissionFilterButtons[1]->OnClicked.RemoveDynamic(this, &ThisClass::HandleCommissionActiveClicked);
+	CommissionFilterButtons[1]->OnClicked.AddDynamic(this, &ThisClass::HandleCommissionActiveClicked);
+	CommissionFilterButtons[2]->OnClicked.RemoveDynamic(this, &ThisClass::HandleCommissionCompletedClicked);
+	CommissionFilterButtons[2]->OnClicked.AddDynamic(this, &ThisClass::HandleCommissionCompletedClicked);
+	UpdateCommissionFilterLabelColors(0.f);
+}
+
+void UPlayerNotebookWidget::UnbindCommissionFilterButtons()
+{
+	if (CommissionFilterButtons.Num() == 3)
+	{
+		if (CommissionFilterButtons[0]) CommissionFilterButtons[0]->OnClicked.RemoveDynamic(this, &ThisClass::HandleCommissionPendingClicked);
+		if (CommissionFilterButtons[1]) CommissionFilterButtons[1]->OnClicked.RemoveDynamic(this, &ThisClass::HandleCommissionActiveClicked);
+		if (CommissionFilterButtons[2]) CommissionFilterButtons[2]->OnClicked.RemoveDynamic(this, &ThisClass::HandleCommissionCompletedClicked);
+	}
+	CommissionFilterButtons.Reset();
+	CommissionFilterLabels.Reset();
+	CommissionFilterFills.Reset();
+	CommissionFilterFrames.Reset();
+	CommissionFilterHoverImages.Reset();
+	CommissionFilterPressedImages.Reset();
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		CommissionHoverBlend[Index] = 0.f;
+		CommissionPressedBlend[Index] = 0.f;
+	}
+}
+
+void UPlayerNotebookWidget::UpdateCommissionFilterLabelColors(const float DeltaTime)
+{
+	if (CommissionFilterButtons.Num() != 3 || CommissionFilterLabels.Num() != 3
+		|| CommissionFilterFrames.Num() != 3 || CommissionFilterFills.Num() != 3
+		|| CommissionFilterHoverImages.Num() != 3 || CommissionFilterPressedImages.Num() != 3)
+	{
+		return;
+	}
+	const FLinearColor DefaultColor(0.046f, 0.012f, 0.003f, 1.f);
+	const FLinearColor HoverTextColor(0.22f, 0.035f, 0.012f, 1.f);
+	const FLinearColor PressedTextColor(0.13f, 0.015f, 0.004f, 1.f);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		UButton* Button = CommissionFilterButtons[Index];
+		UTextBlock* Label = CommissionFilterLabels[Index];
+		if (!Button || !Label)
+		{
+			continue;
+		}
+		const bool bPressed = Button->IsPressed();
+		const bool bHovered = Button->IsHovered();
+		const bool bEmphasized = bHovered || bPressed;
+		CommissionHoverBlend[Index] = FMath::FInterpTo(CommissionHoverBlend[Index],
+			bEmphasized ? 1.f : 0.f, DeltaTime, 5.f);
+		CommissionPressedBlend[Index] = FMath::FInterpTo(CommissionPressedBlend[Index],
+			bPressed ? 1.f : 0.f, DeltaTime, 6.f);
+		if (FMath::Abs(CommissionHoverBlend[Index] - (bEmphasized ? 1.f : 0.f)) < 0.001f)
+		{
+			CommissionHoverBlend[Index] = bEmphasized ? 1.f : 0.f;
+		}
+		if (FMath::Abs(CommissionPressedBlend[Index] - (bPressed ? 1.f : 0.f)) < 0.001f)
+		{
+			CommissionPressedBlend[Index] = bPressed ? 1.f : 0.f;
+		}
+		if (UImage* Fill = CommissionFilterFills[Index])
+		{
+			const FLinearColor MaskColor(1.f, 1.f, 1.f, 0.22f);
+			if (!Fill->GetColorAndOpacity().Equals(MaskColor))
+			{
+				Fill->SetColorAndOpacity(MaskColor);
+			}
+		}
+		if (UImage* Frame = CommissionFilterFrames[Index])
+		{
+			const FLinearColor FrameColor(0.88f, 0.84f, 0.78f,
+				(1.f - CommissionHoverBlend[Index]) * (1.f - CommissionPressedBlend[Index]));
+			if (!Frame->GetColorAndOpacity().Equals(FrameColor))
+			{
+				Frame->SetColorAndOpacity(FrameColor);
+			}
+		}
+		if (UImage* HoverImage = CommissionFilterHoverImages[Index])
+		{
+			const FLinearColor HoverColor(1.f, 1.f, 1.f,
+				CommissionHoverBlend[Index] * (1.f - CommissionPressedBlend[Index]));
+			if (!HoverImage->GetColorAndOpacity().Equals(HoverColor))
+			{
+				HoverImage->SetColorAndOpacity(HoverColor);
+			}
+		}
+		if (UImage* PressedImage = CommissionFilterPressedImages[Index])
+		{
+			const FLinearColor PressedColor(1.f, 1.f, 1.f, CommissionPressedBlend[Index]);
+			if (!PressedImage->GetColorAndOpacity().Equals(PressedColor))
+			{
+				PressedImage->SetColorAndOpacity(PressedColor);
+			}
+		}
+		const FVector2D PressOffset(0.f, CommissionPressedBlend[Index]);
+		if (!Label->GetRenderTransform().Translation.Equals(PressOffset))
+		{
+			Label->SetRenderTranslation(PressOffset);
+		}
+		const FLinearColor LabelColor = FMath::Lerp(
+			FMath::Lerp(DefaultColor, HoverTextColor, CommissionHoverBlend[Index]),
+			PressedTextColor, CommissionPressedBlend[Index]);
+		if (!Label->GetColorAndOpacity().GetSpecifiedColor().Equals(LabelColor))
+		{
+			Label->SetColorAndOpacity(FSlateColor(LabelColor));
+		}
+	}
+}
+
+void UPlayerNotebookWidget::SelectCommissionFilter(const int32 FilterIndex)
+{
+	if (CommissionFilterButtons.Num() != 3 || FilterIndex < 0 || FilterIndex >= 3)
+	{
+		return;
+	}
+	SelectedCommissionFilterIndex = FilterIndex;
+	RebuildFilteredQuestList();
+}
+
+void UPlayerNotebookWidget::HandleCommissionPendingClicked()
+{
+	SelectCommissionFilter(0);
+}
+
+void UPlayerNotebookWidget::HandleCommissionActiveClicked()
+{
+	SelectCommissionFilter(1);
+}
+
+void UPlayerNotebookWidget::HandleCommissionCompletedClicked()
+{
+	SelectCommissionFilter(2);
 }
 
 bool UPlayerNotebookWidget::RegisterQuestItem(UQuestListItemWidget* QuestItem)
@@ -1688,6 +1919,8 @@ bool UPlayerNotebookWidget::RegisterQuestItem(UQuestListItemWidget* QuestItem)
 	RegisteredQuestItems.Add(QuestItem);
 	QuestItem->OnQuestItemClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
 	QuestItem->OnQuestItemClicked.AddDynamic(this, &ThisClass::HandleQuestItemClicked);
+	QuestItem->OnQuestStatusTagClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
+	QuestItem->OnQuestStatusTagClicked.AddDynamic(this, &ThisClass::HandleQuestItemClicked);
 	return true;
 }
 
@@ -1784,6 +2017,14 @@ void UPlayerNotebookWidget::PopulateQuestDetails(const FQuestInfo& QuestData)
 	if (Panel_QuestDetailContent)
 	{
 		Panel_QuestDetailContent->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		// Transparent margins of decorative detail images can extend over the left list.
+		// They are presentation only and must not intercept the next row/tag click.
+		TArray<UWidget*> DetailWidgets;
+		UWidgetTree::GetChildWidgets(Panel_QuestDetailContent, DetailWidgets);
+		for (UWidget* Widget : DetailWidgets)
+			if (UImage* DetailDecoration = Cast<UImage>(Widget))
+				if (DetailDecoration->GetVisibility() == ESlateVisibility::Visible)
+					DetailDecoration->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 }
 

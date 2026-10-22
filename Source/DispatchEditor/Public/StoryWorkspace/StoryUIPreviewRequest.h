@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "UObject/SoftObjectPath.h"
 #include "StoryWorkspace/StoryCommissionPreviewSession.h"
+#include "StoryWorkspace/StoryNotebookPreviewData.h"
+#include "Items/Item.h"
 
 class UClueDefinition;
 class UCommissionCardWidgetBase;
@@ -24,7 +26,16 @@ struct DISPATCHEDITOR_API FStoryCluePreviewRequest
 	TSoftClassPtr<UPlayerNotebookWidget> NotebookWidgetClass;
 	FSoftObjectPath PreviewMap;
 
+	bool Validate(TArray<FText>& OutErrors, int32 MinimumClues = 2) const;
+};
+
+/** Whole-notebook quick preview; all three pages share one isolated UI session. */
+struct DISPATCHEDITOR_API FStoryNotebookPreviewRequest : FStoryCluePreviewRequest
+{
+	TArray<FStoryNotebookQuestPreviewEntry> Quests;
+	TArray<FStoryNotebookItemPreviewEntry> Items;
 	bool Validate(TArray<FText>& OutErrors) const;
+	bool BuildContents(TArray<FQuestInfo>& OutQuests, TArray<FDispatchItemInfo>& OutItems, TArray<FText>& OutErrors) const;
 };
 
 /**

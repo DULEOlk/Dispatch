@@ -14,6 +14,15 @@ enum class EQuestRuntimeState : uint8
 	Sealed
 };
 
+UENUM(BlueprintType)
+enum class EQuestNotebookStage : uint8
+{
+	Unspecified,
+	Pending,
+	Active,
+	Completed
+};
+
 USTRUCT(BlueprintType)
 struct DISPATCH_API FQuestWritingOption
 {
@@ -108,6 +117,16 @@ struct DISPATCH_API FQuestInfo
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
 	EQuestRuntimeState QuestState = EQuestRuntimeState::None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	EQuestNotebookStage NotebookStage = EQuestNotebookStage::Unspecified;
+
+	/** Display dates supplied by the caller; zero means not recorded. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook", meta=(ClampMin="0"))
+	int32 DispatchDay = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook", meta=(ClampMin="0"))
+	int32 CompletedDay = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
 	TSoftObjectPtr<UTexture2D> QuestListIcon;

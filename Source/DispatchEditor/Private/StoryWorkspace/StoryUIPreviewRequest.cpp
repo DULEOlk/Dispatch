@@ -1,6 +1,7 @@
 #include "StoryWorkspace/StoryUIPreviewRequest.h"
 
 #include "Engine/World.h"
+#include "Commission/CommissionDefinition.h"
 #include "Quest/ClueDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
 #include "Story/Narrative/StoryCampaignDefinition.h"
@@ -50,7 +51,7 @@ void AddError(TArray<FText>& OutErrors, const FString& Message)
 }
 }
 
-bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
+bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors, const int32 MinimumClues) const
 {
 	OutErrors.Reset();
 
@@ -132,7 +133,7 @@ bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
 		}
 	}
 
-	if (CollectedClues.Num() < 2)
+	if (CollectedClues.Num() < MinimumClues)
 	{
 		AddError(OutErrors, FString::Printf(TEXT("Collected clue selection %s must contain at least two clues."),
 			*DescribeClueSelection(CollectedClues)));
@@ -242,6 +243,98 @@ bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors) const
 			*DescribePath(PreviewMap)));
 	}
 
+	return OutErrors.IsEmpty();
+}
+
+bool FStoryNotebookPreviewRequest::BuildContents(TArray<FQuestInfo>& OutQuests,
+	TArray<FDispatchItemInfo>& OutItems, TArray<FText>& OutErrors) const
+{
+	OutQuests.Reset(); OutItems.Reset(); OutErrors.Reset();
+	TSet<FName> QuestIDs;
+	for (int32 Index = 0; Index < Quests.Num(); ++Index)
+	{
+		const auto& Entry = Quests[Index];
+		if (Entry.DispatchDay < 0 || Entry.CompletedDay < 0
+			|| (Entry.DispatchDay > 0 && Entry.CompletedDay > 0 && Entry.CompletedDay < Entry.DispatchDay))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("记录本委托[%d]：日期不能为负，完成日不能早于派遣日；0表示未记录。"), Index));
+			continue;
+		}
+		UCommissionDefinition* Definition = Entry.Commission.LoadSynchronous();
+		if (!Definition || Definition->GetStoryContentID().IsNone()
+			|| Definition->GetResolvedPresentation().Title.IsEmpty()
+			|| (Entry.Stage != EQuestNotebookStage::Pending && Entry.Stage != EQuestNotebookStage::Active && Entry.Stage != EQuestNotebookStage::Completed))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("记录本委托[%d] %s：请选择有ID/标题的委托和待处理/进行中/已完成分类。"), Index,
+				*DescribePath(Entry.Commission.ToSoftObjectPath())));
+			continue;
+		}
+		const FName ID = Definition->GetStoryContentID();
+		if (QuestIDs.Contains(ID))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("记录本委托[%d] %s：重复委托ID %s。"), Index, *Definition->GetPathName(), *ID.ToString()));
+			continue;
+		}
+		QuestIDs.Add(ID);
+		const FCommissionPresentation P = Definition->GetResolvedPresentation();
+		FQuestInfo& Quest = OutQuests.AddDefaulted_GetRef();
+		Quest.QuestID = ID; Quest.QuestTitle = P.Title; Quest.QuestSummary = P.Summary;
+		Quest.QuestDescription = P.Description; Quest.QuestMeta = P.Meta; Quest.QuestLocation = P.Location;
+		Quest.QuestListIcon = P.ListIcon; Quest.QuestDetailImage = P.DetailImage; Quest.QuestMapImage = P.MapImage;
+		Quest.NotebookStage = Entry.Stage;
+		Quest.DispatchDay = Entry.DispatchDay;
+		Quest.CompletedDay = Entry.CompletedDay;
+		Quest.QuestState = Entry.Stage == EQuestNotebookStage::Completed ? EQuestRuntimeState::Sealed : EQuestRuntimeState::Accepted;
+	}
+	if (Items.Num() > UPlayerNotebookWidget::InventorySlotsPerPage)
+		AddError(OutErrors, TEXT("记录本物品预览最多16项；当前物品页只有16个显示槽。"));
+	TSet<FName> ItemIDs;
+	for (int32 Index = 0; Index < Items.Num(); ++Index)
+	{
+		const auto& Entry = Items[Index];
+		UClass* Class = Entry.ItemClass.LoadSynchronous();
+		const AItem* Source = Class && Class->IsChildOf(AItem::StaticClass()) && !Class->HasAnyClassFlags(CLASS_Abstract)
+			? Class->GetDefaultObject<AItem>() : nullptr;
+		if (!Source || Source->ItemInfo.ItemID.IsNone() || Source->ItemInfo.ItemName.IsEmpty()
+			|| Entry.Count < 1 || Entry.Count > Source->ItemInfo.MaxStack)
+		{
+			AddError(OutErrors, FString::Printf(TEXT("记录本物品[%d] %s：请选择有ID/名称的物品蓝图类，数量需在1到其MaxStack之间。"), Index,
+				*DescribePath(Entry.ItemClass.ToSoftObjectPath())));
+			continue;
+		}
+		if (ItemIDs.Contains(Source->ItemInfo.ItemID))
+		{
+			AddError(OutErrors, FString::Printf(TEXT("记录本物品[%d] %s：重复物品ID %s，请合并数量。"), Index,
+				*Class->GetPathName(), *Source->ItemInfo.ItemID.ToString()));
+			continue;
+		}
+		ItemIDs.Add(Source->ItemInfo.ItemID);
+		FDispatchItemInfo Copy = Source->ItemInfo;
+		Copy.Count = Entry.Count;
+		OutItems.Add(Copy);
+	}
+	if (!OutErrors.IsEmpty()) { OutQuests.Reset(); OutItems.Reset(); }
+	return OutErrors.IsEmpty();
+}
+
+bool FStoryNotebookPreviewRequest::Validate(TArray<FText>& OutErrors) const
+{
+	TArray<FQuestInfo> QuestData; TArray<FDispatchItemInfo> ItemData;
+	BuildContents(QuestData, ItemData, OutErrors);
+	if (!Day.IsNull() || !CollectedClues.IsEmpty())
+	{
+		TArray<FText> ClueErrors;
+		FStoryCluePreviewRequest::Validate(ClueErrors, 0);
+		OutErrors.Append(ClueErrors);
+	}
+	else
+	{
+		UClass* Class = NotebookWidgetClass.LoadSynchronous();
+		if (!Class || !Class->IsChildOf(UPlayerNotebookWidget::StaticClass()))
+			AddError(OutErrors, TEXT("请选择有效的玩家记录本Widget类。"));
+		if (PreviewMap.IsNull() || !Cast<UWorld>(PreviewMap.TryLoad()))
+			AddError(OutErrors, FText::Format(NSLOCTEXT("NotebookPreview", "InvalidMap", "预览地图无法加载：{0}"), FText::FromString(DescribePath(PreviewMap))).ToString());
+	}
 	return OutErrors.IsEmpty();
 }
 

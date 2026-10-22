@@ -4,6 +4,7 @@
 #include "Engine/DeveloperSettings.h"
 #include "Engine/EngineTypes.h"
 #include "StoryWorkspace/StoryCommissionPreviewSession.h"
+#include "StoryWorkspace/StoryNotebookPreviewData.h"
 #include "StoryWorkspaceEditorSettings.generated.h"
 
 class UPlayerNotebookWidget;
@@ -84,4 +85,9 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category="Commission Preview Data", meta=(DisplayName="正式委托与执行人（至少一组）", TitleProperty="Commission"))
 	TArray<FStoryCommissionPreviewAssetEntry> CommissionPreviewAssets;
+
+	UPROPERTY(Config, EditAnywhere, Category="Notebook Preview Data", meta=(DisplayName="记录本委托（可留空）", TitleProperty="Commission"))
+	TArray<FStoryNotebookQuestPreviewEntry> NotebookPreviewQuests;
+	UPROPERTY(Config, EditAnywhere, Category="Notebook Preview Data", meta=(DisplayName="记录本物品（最多16项，可留空）", TitleProperty="ItemClass"))
+	TArray<FStoryNotebookItemPreviewEntry> NotebookPreviewItems;
 };

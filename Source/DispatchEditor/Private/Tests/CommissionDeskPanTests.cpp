@@ -1015,18 +1015,33 @@ bool FCommissionDispatchWaxButtonStatesTest::RunTest(const FString&)
     const auto Slate = Desk->TakeWidget();
     auto* Artwork = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchActionArtwork")));
     auto* Button = Cast<UButton>(Desk->GetWidgetFromName(TEXT("Button_DispatchAction")));
-    auto* PreparationFrame = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DecorPreparationFrame")));
+    TestNull(TEXT("The old shared preparation frame is removed"), Desk->GetWidgetFromName(TEXT("Image_DecorPreparationFrame")));
+    auto* PreparationTop = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_PreparationDividerTop")));
+    auto* PreparationBottom = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_PreparationDividerBottom")));
     if (!TestNotNull(TEXT("Authored dispatch artwork"), Artwork)
         || !TestNotNull(TEXT("Dispatch action has a real hit target"), Button)
-        || !TestNotNull(TEXT("Preparation ornament above the seal"), PreparationFrame)) return false;
+        || !TestNotNull(TEXT("Shared preparation top divider"), PreparationTop)
+        || !TestNotNull(TEXT("Shared preparation bottom divider"), PreparationBottom)) return false;
     auto* ArtworkSlot = Cast<UCanvasPanelSlot>(Artwork->Slot);
     auto* ButtonSlot = Cast<UCanvasPanelSlot>(Button->Slot);
     if (!TestNotNull(TEXT("Artwork canvas slot"), ArtworkSlot)
         || !TestNotNull(TEXT("Button canvas slot"), ButtonSlot)) return false;
-    auto* PreparationFrameSlot = Cast<UCanvasPanelSlot>(PreparationFrame->Slot);
-    TestTrue(TEXT("Only preparation ornament renders underneath the wax seal"),
-        PreparationFrame->GetParent() == Button->GetParent()
-        && PreparationFrameSlot && PreparationFrameSlot->GetZOrder() < ButtonSlot->GetZOrder());
+    const auto* RowSlot = CastChecked<UCanvasPanelSlot>(Desk->GetWidgetFromName(TEXT("Box_PreparationSlots"))->Slot);
+    TestTrue(TEXT("The three existing selection positions retain their layout"),
+        RowSlot->GetPosition().Equals(FVector2D(881.530f, 623.183f), .05f)
+        && RowSlot->GetSize().Equals(FVector2D(651.f, 216.637f), .05f));
+    for (UImage* Divider : {PreparationTop, PreparationBottom})
+    {
+        auto* DividerSlot = CastChecked<UCanvasPanelSlot>(Divider->Slot);
+        TestTrue(TEXT("Shared dividers span all three positions and stay below the wax seal"),
+            Divider->GetParent() == Button->GetParent() && DividerSlot->GetZOrder() < ButtonSlot->GetZOrder()
+            && DividerSlot->GetPosition().X < RowSlot->GetPosition().X
+            && DividerSlot->GetPosition().X + DividerSlot->GetSize().X > RowSlot->GetPosition().X + RowSlot->GetSize().X);
+        TestEqual(TEXT("Divider artwork cannot intercept selection input"), Divider->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    }
+    TestTrue(TEXT("One divider is above the row and one below"),
+        CastChecked<UCanvasPanelSlot>(PreparationTop->Slot)->GetPosition().Y + CastChecked<UCanvasPanelSlot>(PreparationTop->Slot)->GetSize().Y < RowSlot->GetPosition().Y
+        && CastChecked<UCanvasPanelSlot>(PreparationBottom->Slot)->GetPosition().Y > RowSlot->GetPosition().Y + RowSlot->GetSize().Y);
     const FVector2D ExpectedSize = ArtworkSlot->GetSize() * FVector2D(.784f, .672f);
     const FVector2D ExpectedPosition = ArtworkSlot->GetPosition()
         + (ArtworkSlot->GetSize() - ExpectedSize) * .5f;

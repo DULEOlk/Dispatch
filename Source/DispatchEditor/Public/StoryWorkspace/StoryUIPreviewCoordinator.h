@@ -33,6 +33,7 @@ public:
 	FStoryUIPreviewCoordinator& operator=(const FStoryUIPreviewCoordinator&) = delete;
 
 	bool StartCluePreview(const FStoryCluePreviewRequest& Request);
+	bool StartNotebookPreview(const FStoryNotebookPreviewRequest& Request);
 	bool StartCommissionPreview(const FStoryCommissionPreviewRequest& Request);
 	void StopPreview();
 
@@ -70,6 +71,7 @@ private:
 	bool StartCluePreviewInPIE(
 		class UGameInstance* GameInstance,
 		class APlayerController* PlayerController);
+	bool StartNotebookPreviewInPIE(class UGameInstance* GameInstance, class APlayerController* PlayerController);
 	bool StartCommissionPreviewInPIE(class APlayerController* PlayerController);
 	void HandleCommissionSelected(UCommissionDefinition* Definition);
 	void HandleCommissionDraftReturned();
@@ -81,12 +83,15 @@ private:
 	void FailActivePreview(const FText& Error);
 	void FailWithoutEndingPlaySession(const FText& Error);
 	void ClearOwnedRun(bool bPreserveFailure);
+	void QueueNotebookWindowSettingsRestore();
+	TFunction<void()> RestoreNotebookWindowSettings;
 	void SetState(EStoryUIPreviewState NewState);
 	bool OwnsQueuedPlaySessionRequest() const;
 	bool HasUnrelatedQueuedPlaySessionRequest() const;
 	bool OwnsActivePlaySession() const;
 
 	TOptional<FStoryCluePreviewRequest> PendingClueRequest;
+	TOptional<FStoryNotebookPreviewRequest> PendingNotebookRequest;
 	TOptional<FStoryCommissionPreviewRequest> PendingCommissionRequest;
 	TStrongObjectPtr<ULevelEditorPlaySettings> OwnedPlaySettings;
 	TWeakObjectPtr<UPlayerNotebookWidget> ActiveNotebook;

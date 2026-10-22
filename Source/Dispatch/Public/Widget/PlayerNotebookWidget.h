@@ -61,6 +61,8 @@ public:
 	static float ResolveQuestTabBodyOffset(bool bSelected, bool bHovered, bool bPressed);
 	static float ResolveQuestTabBodyScale(bool bSelected, bool bHovered, bool bPressed);
 	void InitializeNotebookTabInteraction();
+	void InitializeCommissionFilterInteraction();
+	int32 GetSelectedCommissionFilterIndex() const { return SelectedCommissionFilterIndex; }
 
 	void RebuildInventoryGrid();
 	void BuildInventoryGrid(const TArray<FDispatchItemInfo>& InventoryItems);
@@ -310,6 +312,20 @@ private:
 	void ConfigureNotebookTabDrawoutLayouts();
 	void UpdateNotebookTabTargets();
 	void ApplyNotebookTabBodyTransforms();
+	void BindCommissionFilterButtons();
+	void UnbindCommissionFilterButtons();
+	void UpdateCommissionFilterLabelColors(float DeltaTime);
+	void SelectCommissionFilter(int32 FilterIndex);
+	void RebuildFilteredQuestList();
+
+	UFUNCTION()
+	void HandleCommissionPendingClicked();
+
+	UFUNCTION()
+	void HandleCommissionActiveClicked();
+
+	UFUNCTION()
+	void HandleCommissionCompletedClicked();
 
 	UFUNCTION()
 	void HandleQuestTabHovered();
@@ -361,6 +377,9 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UQuestListItemWidget>> RegisteredQuestItems;
+
+	UPROPERTY(Transient)
+	TArray<FQuestInfo> QuestRecords;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UQuestListItemWidget> SelectedQuestItem;
@@ -427,6 +446,24 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetSwitcher> PageSwitcher;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UButton>> CommissionFilterButtons;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> CommissionFilterLabels;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UImage>> CommissionFilterFills;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UImage>> CommissionFilterFrames;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UImage>> CommissionFilterHoverImages;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UImage>> CommissionFilterPressedImages;
+	float CommissionHoverBlend[3] = {0.f, 0.f, 0.f};
+	float CommissionPressedBlend[3] = {0.f, 0.f, 0.f};
+
+	int32 SelectedCommissionFilterIndex = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDayDefinition> SimpleClueTestDayDefinition;

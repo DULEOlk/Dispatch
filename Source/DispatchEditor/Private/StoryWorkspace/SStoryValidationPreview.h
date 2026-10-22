@@ -21,7 +21,8 @@ class SListView;
 enum class EStoryWorkspacePreviewType : uint8
 {
 	ClueNotebook,
-	CommissionDispatch
+	CommissionDispatch,
+	PlayerNotebook
 };
 
 class SStoryValidationPreview : public SCompoundWidget
@@ -54,6 +55,7 @@ public:
 	bool SetPreviewTypeForTesting(EStoryWorkspacePreviewType NewType);
 	EStoryWorkspacePreviewType GetPreviewTypeForTesting() const;
 	FStoryCommissionPreviewRequest BuildCommissionRequestForTesting() const;
+	FStoryNotebookPreviewRequest BuildNotebookRequestForTesting() const { return BuildNotebookRequest(); }
 	FText GetPreviewButtonLabelForTesting() const { return GetPreviewButtonLabel(); }
 	FText GetPreviewStatusTextForTesting() const { return GetPreviewStatusText(); }
 	void HandlePreviewStateChangedForTesting(EStoryUIPreviewState NewState)
@@ -99,6 +101,7 @@ private:
 	bool IsClueCheckedPath(const FSoftObjectPath& CluePath) const;
 	FStoryCluePreviewRequest BuildRequest() const;
 	FStoryCommissionPreviewRequest BuildCommissionRequest() const;
+	FStoryNotebookPreviewRequest BuildNotebookRequest() const;
 	bool SetPreviewType(EStoryWorkspacePreviewType NewType);
 	bool CanStartPreview() const;
 	bool CanUsePreviewButton() const;
@@ -138,4 +141,5 @@ private:
 	TSharedPtr<SListView<FPathItem>> InferenceListView;
 	TSharedPtr<SListView<FTextItem>> PreviewErrorListView;
 	TSharedPtr<IDetailsView> CommissionDataDetails;
+	TSharedPtr<IDetailsView> NotebookDataDetails;
 };
