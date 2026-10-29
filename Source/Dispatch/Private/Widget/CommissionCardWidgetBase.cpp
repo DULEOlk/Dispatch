@@ -4,6 +4,8 @@
 #include "Components/Button.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Widgets/SWidget.h"
 #include "Engine/Texture2D.h"
 #include "Animation/WidgetAnimation.h"
 
@@ -121,6 +123,18 @@ void UCommissionCardWidgetBase::RefreshBoundWidgets()
 	if (Text_Title)
 	{
 		Text_Title->SetText(CommissionTitle);
+		if(AuthoredTitleFontSize<=0)AuthoredTitleFontSize=Text_Title->GetFont().Size;
+		if(const auto* TitleSlot=Cast<UCanvasPanelSlot>(Text_Title->Slot);TitleSlot && TitleSlot->GetSize().X>0)
+		{
+			Text_Title->SetAutoWrapText(false);Text_Title->SetWrapTextAt(0.f);
+			auto Font=Text_Title->GetFont();
+			for(int32 Size=AuthoredTitleFontSize;Size>=10;--Size)
+			{
+				Font.Size=Size;Text_Title->SetFont(Font);
+				const auto Slate=Text_Title->TakeWidget();Slate->SlatePrepass(1.f);
+				if(Slate->GetDesiredSize().X<=TitleSlot->GetSize().X)break;
+			}
+		}
 	}
 	if (Text_Summary)
 	{

@@ -246,46 +246,40 @@ bool FStoryCluePreviewRequest::Validate(TArray<FText>& OutErrors, const int32 Mi
 	return OutErrors.IsEmpty();
 }
 
+bool FStoryNotebookPreviewRequest::BuildAssociatedRecords(TArray<FNotebookCommissionRecord>& OutRecords,TArray<FText>& OutErrors) const
+{
+    OutRecords.Reset();OutErrors.Reset();TSet<FName> IDs;
+    for(int32 Index=0;Index<Quests.Num();++Index)
+    {
+        const auto& Entry=Quests[Index];FNotebookCommissionRecord Record;
+        Record.Commission=Entry.Commission;Record.Executor=Entry.Executor;Record.Stage=Entry.Stage;
+        Record.bAwaitingReport=Entry.bAwaitingReport;Record.DispatchDay=Entry.DispatchDay;
+        Record.CompletedDay=Entry.CompletedDay;Record.CurrentDay=Entry.CurrentDay;
+        Record.ReviewedOutcomeID=Entry.ReviewedOutcomeID;
+        Record.RelatedObservations=Entry.RelatedObservations;
+        Record.CarriedItems=Entry.CarriedItems;
+        Record.CarriedItemResults=Entry.CarriedItemResults;
+        Record.PreviewReportText=Entry.PreviewReportText;
+        Record.bPreviewAssessmentEnabled=Entry.bPreviewAssessmentEnabled;
+        Record.PreviewAssessment=Entry.PreviewAssessment;
+        FQuestInfo Quest;FCommissionDispatchPresentation Page;
+        if(!UNotebookCommissionData::ReadRecord(Record,Quest,Page) || Quest.QuestTitle.IsEmpty())
+            AddError(OutErrors,FString::Printf(TEXT("记录本委托[%d]：检查委托ID/标题、已关联NPC引用、分类与日期（0表示未记录）。"),Index));
+        else if(IDs.Contains(Quest.QuestID))
+            AddError(OutErrors,FString::Printf(TEXT("记录本委托[%d]：重复委托ID %s。"),Index,*Quest.QuestID.ToString()));
+        else {IDs.Add(Quest.QuestID);OutRecords.Add(Record);}
+    }
+    if(!OutErrors.IsEmpty())OutRecords.Reset();
+    return OutErrors.IsEmpty();
+}
+
 bool FStoryNotebookPreviewRequest::BuildContents(TArray<FQuestInfo>& OutQuests,
 	TArray<FDispatchItemInfo>& OutItems, TArray<FText>& OutErrors) const
 {
 	OutQuests.Reset(); OutItems.Reset(); OutErrors.Reset();
-	TSet<FName> QuestIDs;
-	for (int32 Index = 0; Index < Quests.Num(); ++Index)
-	{
-		const auto& Entry = Quests[Index];
-		if (Entry.DispatchDay < 0 || Entry.CompletedDay < 0
-			|| (Entry.DispatchDay > 0 && Entry.CompletedDay > 0 && Entry.CompletedDay < Entry.DispatchDay))
-		{
-			AddError(OutErrors, FString::Printf(TEXT("记录本委托[%d]：日期不能为负，完成日不能早于派遣日；0表示未记录。"), Index));
-			continue;
-		}
-		UCommissionDefinition* Definition = Entry.Commission.LoadSynchronous();
-		if (!Definition || Definition->GetStoryContentID().IsNone()
-			|| Definition->GetResolvedPresentation().Title.IsEmpty()
-			|| (Entry.Stage != EQuestNotebookStage::Pending && Entry.Stage != EQuestNotebookStage::Active && Entry.Stage != EQuestNotebookStage::Completed))
-		{
-			AddError(OutErrors, FString::Printf(TEXT("记录本委托[%d] %s：请选择有ID/标题的委托和待处理/进行中/已完成分类。"), Index,
-				*DescribePath(Entry.Commission.ToSoftObjectPath())));
-			continue;
-		}
-		const FName ID = Definition->GetStoryContentID();
-		if (QuestIDs.Contains(ID))
-		{
-			AddError(OutErrors, FString::Printf(TEXT("记录本委托[%d] %s：重复委托ID %s。"), Index, *Definition->GetPathName(), *ID.ToString()));
-			continue;
-		}
-		QuestIDs.Add(ID);
-		const FCommissionPresentation P = Definition->GetResolvedPresentation();
-		FQuestInfo& Quest = OutQuests.AddDefaulted_GetRef();
-		Quest.QuestID = ID; Quest.QuestTitle = P.Title; Quest.QuestSummary = P.Summary;
-		Quest.QuestDescription = P.Description; Quest.QuestMeta = P.Meta; Quest.QuestLocation = P.Location;
-		Quest.QuestListIcon = P.ListIcon; Quest.QuestDetailImage = P.DetailImage; Quest.QuestMapImage = P.MapImage;
-		Quest.NotebookStage = Entry.Stage;
-		Quest.DispatchDay = Entry.DispatchDay;
-		Quest.CompletedDay = Entry.CompletedDay;
-		Quest.QuestState = Entry.Stage == EQuestNotebookStage::Completed ? EQuestRuntimeState::Sealed : EQuestRuntimeState::Accepted;
-	}
+    TArray<FNotebookCommissionRecord> Records;
+    if(BuildAssociatedRecords(Records,OutErrors))for(const auto& Record:Records)
+    { FCommissionDispatchPresentation Page;FQuestInfo Quest;UNotebookCommissionData::ReadRecord(Record,Quest,Page);OutQuests.Add(Quest); }
 	if (Items.Num() > UPlayerNotebookWidget::InventorySlotsPerPage)
 		AddError(OutErrors, TEXT("记录本物品预览最多16项；当前物品页只有16个显示槽。"));
 	TSet<FName> ItemIDs;

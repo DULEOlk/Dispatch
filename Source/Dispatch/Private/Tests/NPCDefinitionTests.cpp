@@ -16,6 +16,7 @@ bool FNPCDefinitionTest::RunTest(const FString& Parameters)
 	NPC->Description = FText::FromString(TEXT("A dependable trader."));
 	NPC->InitialBodyState = ENPCBodyState::Fatigued;
 	NPC->InitialCurrentState = ENPCCurrentState::Working;
+	NPC->InitialMoodState = ENPCMoodState::Alert;
 	NPC->InitialTrustLevel = ENPCTrustLevel::Friendly;
 
 	TArray<FText> Errors;
@@ -28,6 +29,7 @@ bool FNPCDefinitionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Initial info keeps description"), InitialInfo.Description.ToString(), NPC->Description.ToString());
 	TestEqual(TEXT("Initial info keeps body state"), InitialInfo.BodyState, NPC->InitialBodyState);
 	TestEqual(TEXT("Initial info keeps work state"), InitialInfo.CurrentState, NPC->InitialCurrentState);
+	TestEqual(TEXT("Initial info keeps mood state"), InitialInfo.MoodState, NPC->InitialMoodState);
 	TestEqual(TEXT("Initial info keeps trust"), InitialInfo.TrustLevel, NPC->InitialTrustLevel);
 
 	UNPCDefinition* MissingID = NewObject<UNPCDefinition>();

@@ -21,6 +21,13 @@ struct DISPATCHEDITOR_API FStoryCommissionPreviewAssetEntry
 	/** Editor-only preview preparations. Never derived from hidden Commission branches. */
 	UPROPERTY(EditAnywhere, meta=(DisplayName="预览交付物"))
 	TArray<FCommissionPreparationViewData> PreviewPreparations;
+	UPROPERTY(EditAnywhere, meta=(DisplayName="模拟身体评估（不计算结果）"))
+	bool bPreviewAssessmentEnabled = false;
+	UPROPERTY(EditAnywhere, meta=(DisplayName="模拟身体评估", EditCondition="bPreviewAssessmentEnabled", EditConditionHides))
+	ENPCCommissionAssessment PreviewAssessment = ENPCCommissionAssessment::Capable;
+	/** Empty preserves the source DA reaction; nonempty overrides only this transient preview. */
+	UPROPERTY(EditAnywhere, meta=(DisplayName="模拟出发反应", MultiLine="true"))
+	FText PreviewReactionText;
 };
 
 USTRUCT()
@@ -30,6 +37,8 @@ struct FStoryCommissionPreviewSnapshot
 	UPROPERTY(Transient) TObjectPtr<UCommissionDefinition> Commission;
 	UPROPERTY(Transient) TObjectPtr<UNPCDefinition> NPC;
 	UPROPERTY(Transient) TArray<FCommissionPreparationViewData> PreviewPreparations;
+	UPROPERTY(Transient) bool bPreviewAssessmentEnabled = false;
+	UPROPERTY(Transient) ENPCCommissionAssessment PreviewAssessment = ENPCCommissionAssessment::Capable;
 };
 
 /** One run's transient copies. Rebuilding reads the latest loaded authoring assets. */

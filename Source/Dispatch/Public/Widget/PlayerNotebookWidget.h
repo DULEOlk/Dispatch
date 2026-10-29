@@ -6,6 +6,8 @@
 #include "Quest/ClueSubsystem.h"
 #include "Quest/QuestTypes.h"
 #include "TimerManager.h"
+#include "Widget/CommissionDispatchUIBase.h"
+#include "Widget/NotebookCommissionData.h"
 #include "PlayerNotebookWidget.generated.h"
 
 class ADispatchPlayerController;
@@ -27,6 +29,8 @@ class UTextBlock;
 class UTexture2D;
 class UWidgetSwitcher;
 class UWrapBox;
+class UCommissionSubsystem;
+class UNPCInfoComponent;
 
 UENUM(BlueprintType)
 enum class EClueComparisonState : uint8
@@ -77,6 +81,17 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
 	void BuildQuestList(const TArray<FQuestInfo>& QuestArray);
+
+    /** Pre-associated sources; no NPC selection or gameplay dispatch occurs here. */
+    UFUNCTION(BlueprintCallable, Category="Quest|Notebook")
+    bool BuildAssociatedQuestRecords(const TArray<FNotebookCommissionRecord>& Records);
+    UFUNCTION(BlueprintCallable, Category="Quest|Notebook")
+    void RefreshCommissionRecords();
+    UFUNCTION(BlueprintCallable, Category="Quest|Notebook")
+    bool ReadQuestDispatchPresentation(FName QuestID, FCommissionDispatchPresentation& OutData) const;
+    /** Disable before constructing an isolated UI preview. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Quest|Notebook")
+    bool bUseRuntimeCommissionRecords = true;
 
 	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
 	bool RegisterQuestItem(UQuestListItemWidget* QuestItem);
@@ -152,6 +167,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quest|Notebook")
 	bool HasQuestSelection() const { return SelectedQuestItem != nullptr; }
 
+    /** Caller supplies only information already known to the player. Never reads hidden outcomes. */
+    UFUNCTION(BlueprintCallable, Category="Quest|Notebook")
+    void SetQuestDispatchPresentation(FName QuestID, const FCommissionDispatchPresentation& Presentation);
+    UFUNCTION(BlueprintCallable, Category="Quest|Notebook")
+    bool OpenQuestDispatchPage(UQuestListItemWidget* QuestItem);
+    UFUNCTION(BlueprintCallable, Category="Quest|Notebook")
+    void CloseQuestDispatchPage();
+
 	UFUNCTION(BlueprintCallable, Category = "Quest|Notebook")
 	void ActivateModalPresentation(ADispatchPlayerController* InPlayerController);
 
@@ -191,6 +214,7 @@ public:
 #endif
 
 protected:
+    virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual void NativeOnInitialized() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
@@ -211,6 +235,18 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Quest|Notebook")
 	TObjectPtr<UTextBlock> Text_Meta;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_QuestRequester;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_QuestLocation;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_QuestReward;
+
+	UPROPERTY(Transient, meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_QuestSpecialRequirements;
 
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "Quest|Notebook")
 	TObjectPtr<UImage> QuestDetailImage;
@@ -276,8 +312,27 @@ protected:
 	TObjectPtr<UTextBlock> Text_ClueInvestigationDirection;
 
 private:
+    void BindCommissionRecordSources();
+    void UnbindCommissionRecordSources();
+    void HandleNotebookCommissionChanged(const FCommissionInstance& Instance);
+    void HandleNotebookNPCChanged(const FNPCInfo& Previous, const FNPCInfo& Current);
+    bool ReadAssociatedRecord(const FNotebookCommissionRecord& Record, FQuestInfo& OutQuest, FCommissionDispatchPresentation& OutData) const;
+    UPROPERTY(Transient) TArray<FNotebookCommissionRecord> AssociatedCommissionRecords;
+    UPROPERTY(Transient) TMap<FName,FNotebookCommissionRecord> RuntimeCommissionRecords;
+    UPROPERTY(Transient) TArray<FQuestInfo> BaseQuestRecords;
+    TWeakObjectPtr<UCommissionSubsystem> BoundCommissionSource;
+    TArray<TWeakObjectPtr<UNPCInfoComponent>> BoundNotebookNPCs;
+    bool bRefreshingCommissionRecords = false;
+    FName OpenDispatchQuestID = NAME_None;
+    UPROPERTY(Transient) FNotebookCommissionRecord OpenDispatchSourceRecord;
+    bool bHasOpenDispatchSource = false;
+    void PinOpenDispatchSource(FName QuestID);
 	UFUNCTION()
 	void HandleQuestItemClicked(UQuestListItemWidget* QuestItem);
+    UFUNCTION() void HandleQuestStatusTagClicked(UQuestListItemWidget* QuestItem);
+    UPROPERTY(Transient) TObjectPtr<UCommissionDispatchUIBase> OpenDispatchPage;
+    UPROPERTY(Transient) TMap<FName,FCommissionDispatchPresentation> QuestDispatchPresentations;
+    UPROPERTY(Transient) TMap<TObjectPtr<UWidget>,ESlateVisibility> DispatchHiddenWidgets;
 
 	void EnsureModalBackground();
 	void ResolveInventoryWidgetBindings();

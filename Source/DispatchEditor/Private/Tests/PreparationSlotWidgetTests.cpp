@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Widget/CommissionDispatchPageBase.h"
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
@@ -180,7 +181,7 @@ bool FPreparationSlotPrintedGridTest::RunTest(const FString&)
     const auto* ArcSlot = Cast<UCanvasPanelSlot>(Arc->Slot);
     if (!TestNotNull(TEXT("Arc has editable canvas bounds"), ArcSlot)) return false;
     const auto* Desk = LoadObject<UWidgetBlueprint>(nullptr,
-        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/DispatchPages/WBP_DispatchPage_Preparation.WBP_DispatchPage_Preparation"));
     const auto* Row = Desk && Desk->WidgetTree
         ? Cast<UHorizontalBox>(Desk->WidgetTree->FindWidget(TEXT("Box_PreparationSlots"))) : nullptr;
     const auto* RowSlot = Row ? Cast<UCanvasPanelSlot>(Row->Slot) : nullptr;
@@ -224,7 +225,7 @@ bool FPreparationSlotPrintedGridTest::RunTest(const FString&)
     Slot->SetSlotIndex(1);
     TestTrue(TEXT("Second column ends with a divider"), Divider->GetVisibility() == ESlateVisibility::HitTestInvisible);
     Slot->SetSlotIndex(2);
-    TestTrue(TEXT("Last column has no trailing divider"), Divider->GetVisibility() == ESlateVisibility::Collapsed);
+    TestTrue(TEXT("Last column keeps the requested outer edge"), Divider->GetVisibility() == ESlateVisibility::HitTestInvisible);
     return true;
 }
 
@@ -433,10 +434,10 @@ bool FPreparationSlotWidgetTest::RunTest(const FString& Parameters)
     TestNotNull(TEXT("Horizontal plus stroke"), Cast<UBorder>(BP->WidgetTree->FindWidget(TEXT("Border_AddHorizontal"))));
     TestNotNull(TEXT("Vertical plus stroke"), Cast<UBorder>(BP->WidgetTree->FindWidget(TEXT("Border_AddVertical"))));
     TestNull(TEXT("Font glyph plus is removed"), BP->WidgetTree->FindWidget(TEXT("Text_Add")));
-    const auto* Dispatch = LoadObject<UWidgetBlueprint>(nullptr,
+    const auto* Shell = LoadObject<UWidgetBlueprint>(nullptr,
         TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
-    const auto* ExistingBodyText = Dispatch && Dispatch->WidgetTree
-        ? Cast<UTextBlock>(Dispatch->WidgetTree->FindWidget(TEXT("Text_SpecialRequirements"))) : nullptr;
+    const auto* ExistingBodyText = Shell && Shell->WidgetTree
+        ? Cast<UTextBlock>(Shell->WidgetTree->FindWidget(TEXT("Text_SpecialRequirements"))) : nullptr;
     const auto* EmptyLabel = Cast<UTextBlock>(BP->WidgetTree->FindWidget(TEXT("Text_EmptyLabel")));
     if (TestNotNull(TEXT("Dossier body font source"), ExistingBodyText)
         && TestNotNull(TEXT("Preparation empty label"), EmptyLabel))
@@ -461,7 +462,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotInputPathTest,
 bool FPreparationSlotInputPathTest::RunTest(const FString& Parameters)
 {
     UClass* DispatchClass = LoadClass<UUserWidget>(nullptr,
-        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch_C"));
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/DispatchPages/WBP_DispatchPage_Preparation.WBP_DispatchPage_Preparation_C"));
     if (!TestNotNull(TEXT("Dossier class"), DispatchClass)) return false;
     auto* Dossier = NewObject<UUserWidget>(GetTransientPackage(), DispatchClass);
     if (!Dossier->Initialize()) return false;
@@ -558,7 +559,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationSlotRowTest,
 bool FPreparationSlotRowTest::RunTest(const FString& Parameters)
 {
     const auto* Dispatch = LoadObject<UWidgetBlueprint>(nullptr,
-        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/DispatchPages/WBP_DispatchPage_Preparation.WBP_DispatchPage_Preparation"));
     if (!TestNotNull(TEXT("Existing dispatch blueprint loads"), Dispatch)) return false;
     if (!TestNotNull(TEXT("Dispatch widget tree exists"), Dispatch->WidgetTree.Get())) return false;
     const auto* PlaceholderCanvas = Cast<UCanvasPanel>(Dispatch->WidgetTree->FindWidget(TEXT("Canvas_PreparationPlaceholders")));

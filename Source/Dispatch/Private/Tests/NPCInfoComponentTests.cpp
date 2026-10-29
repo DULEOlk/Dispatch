@@ -54,6 +54,19 @@ bool FNPCInfoSchemaTest::RunTest(const FString& Parameters)
 	TestEnumEntry(CurrentStateEnum, 4, TEXT("Resting"), TEXT("休息中"));
 	TestEnumEntry(CurrentStateEnum, 5, TEXT("Unavailable"), TEXT("不可派遣"));
 
+	const UEnum* MoodStateEnum = FindObject<UEnum>(nullptr, TEXT("/Script/Dispatch.ENPCMoodState"));
+	TestNotNull(TEXT("ENPCMoodState exists"), MoodStateEnum);
+	if (MoodStateEnum)
+	{
+		TestTrue(TEXT("ENPCMoodState is BlueprintType"), MoodStateEnum->HasMetaData(TEXT("BlueprintType")));
+	}
+	TestEnumEntry(MoodStateEnum, 0, TEXT("Calm"), TEXT("平静"));
+	TestEnumEntry(MoodStateEnum, 1, TEXT("Alert"), TEXT("警惕"));
+	TestEnumEntry(MoodStateEnum, 2, TEXT("Uplifted"), TEXT("振奋"));
+	TestEnumEntry(MoodStateEnum, 3, TEXT("Uneasy"), TEXT("不安"));
+	TestEnumEntry(MoodStateEnum, 4, TEXT("Downcast"), TEXT("低落"));
+	TestEnumEntry(MoodStateEnum, 5, TEXT("Unstable"), TEXT("失控"));
+
 	const UEnum* TrustLevelEnum = FindObject<UEnum>(nullptr, TEXT("/Script/Dispatch.ENPCTrustLevel"));
 	TestNotNull(TEXT("ENPCTrustLevel exists"), TrustLevelEnum);
 	if (TrustLevelEnum)
@@ -81,7 +94,7 @@ bool FNPCInfoSchemaTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("NPCID is advanced"), NPCIDProperty->HasAnyPropertyFlags(CPF_AdvancedDisplay));
 	}
 
-	for (const FName PropertyName : {TEXT("DisplayName"), TEXT("BodyState"), TEXT("CurrentState"), TEXT("TrustLevel"), TEXT("Description")})
+	for (const FName PropertyName : {TEXT("DisplayName"), TEXT("BodyState"), TEXT("CurrentState"), TEXT("MoodState"), TEXT("TrustLevel"), TEXT("Description")})
 	{
 		const FProperty* Property = FindFProperty<FProperty>(NPCInfoStruct, PropertyName);
 		TestNotNull(FString::Printf(TEXT("%s exists"), *PropertyName.ToString()), Property);
@@ -138,6 +151,7 @@ bool FNPCInfoDefinitionRuntimeBoundaryTest::RunTest(const FString& Parameters)
 	Definition->Description = FText::FromString(TEXT("Initial Description"));
 	Definition->InitialBodyState = ENPCBodyState::Fatigued;
 	Definition->InitialCurrentState = ENPCCurrentState::Working;
+	Definition->InitialMoodState = ENPCMoodState::Alert;
 	Definition->InitialTrustLevel = ENPCTrustLevel::Friendly;
 
 	UNPCInfoComponent* Component = NewObject<UNPCInfoComponent>();
@@ -146,11 +160,13 @@ bool FNPCInfoDefinitionRuntimeBoundaryTest::RunTest(const FString& Parameters)
 
 	Component->NPCInfo.BodyState = ENPCBodyState::Injured;
 	Component->NPCInfo.CurrentState = ENPCCurrentState::Resting;
+	Component->NPCInfo.MoodState = ENPCMoodState::Uneasy;
 	Component->NPCInfo.TrustLevel = ENPCTrustLevel::Trusted;
 	Definition->DisplayName = FText::FromString(TEXT("Authored Name"));
 	Definition->Description = FText::FromString(TEXT("Authored Description"));
 	Definition->InitialBodyState = ENPCBodyState::Healthy;
 	Definition->InitialCurrentState = ENPCCurrentState::Idle;
+	Definition->InitialMoodState = ENPCMoodState::Calm;
 	Definition->InitialTrustLevel = ENPCTrustLevel::Stranger;
 
 	const FNPCInfo RuntimeInfo = Component->GetNPCInfo();
@@ -159,6 +175,7 @@ bool FNPCInfoDefinitionRuntimeBoundaryTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Fixed description comes from the definition"), RuntimeInfo.Description.ToString(), Definition->Description.ToString());
 	TestEqual(TEXT("Runtime body state is not reset by definition edits"), RuntimeInfo.BodyState, ENPCBodyState::Injured);
 	TestEqual(TEXT("Runtime current state is not reset by definition edits"), RuntimeInfo.CurrentState, ENPCCurrentState::Resting);
+	TestEqual(TEXT("Runtime mood state is not reset by definition edits"), RuntimeInfo.MoodState, ENPCMoodState::Uneasy);
 	TestEqual(TEXT("Runtime trust is not reset by definition edits"), RuntimeInfo.TrustLevel, ENPCTrustLevel::Trusted);
 
 	TestFalse(TEXT("A null definition is rejected"), Component->InitializeFromDefinition(nullptr));
@@ -196,15 +213,18 @@ bool FNPCInfoRuntimeStateNotificationTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Repeating the body state is idempotent"), Component->SetBodyState(ENPCBodyState::Injured));
 	TestTrue(TEXT("Current state changes once"), Component->SetCurrentState(ENPCCurrentState::Resting));
 	TestFalse(TEXT("Repeating the current state is idempotent"), Component->SetCurrentState(ENPCCurrentState::Resting));
+	TestTrue(TEXT("Mood state changes once"), Component->SetMoodState(ENPCMoodState::Alert));
+	TestFalse(TEXT("Repeating the mood state is idempotent"), Component->SetMoodState(ENPCMoodState::Alert));
 	TestTrue(TEXT("Trust changes once"), Component->SetTrustLevel(ENPCTrustLevel::Friendly));
 	TestFalse(TEXT("Repeating trust is idempotent"), Component->SetTrustLevel(ENPCTrustLevel::Friendly));
 
 	Component->OnNPCInfoChangedNative.Remove(Handle);
-	TestEqual(TEXT("Only real mutations notify"), NotificationCount, 3);
+	TestEqual(TEXT("Only real mutations notify"), NotificationCount, 4);
 	TestEqual(TEXT("The last notification includes previous trust"), LastPrevious.TrustLevel, ENPCTrustLevel::Stranger);
 	TestEqual(TEXT("The last notification includes current trust"), LastCurrent.TrustLevel, ENPCTrustLevel::Friendly);
 	TestEqual(TEXT("Earlier runtime state remains in the notification"), LastCurrent.BodyState, ENPCBodyState::Injured);
 	TestEqual(TEXT("Current runtime state remains in the notification"), LastCurrent.CurrentState, ENPCCurrentState::Resting);
+	TestEqual(TEXT("Current mood remains in the notification"), LastCurrent.MoodState, ENPCMoodState::Alert);
 
 	return true;
 }

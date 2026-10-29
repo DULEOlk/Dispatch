@@ -87,7 +87,7 @@ bool FStoryCommissionAssetSessionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Description from DA"), Widget->Presentation.CommissionDescription.ToString(), FString(TEXT("Authored description")));
 	TestEqual(TEXT("Requirement from DA"), Widget->Presentation.SpecialRequirements.ToString(), FString(TEXT("Authored requirement")));
 	TestEqual(TEXT("Commission image from DA"), Widget->Presentation.CommissionImage.Get(), Image);
-	TestEqual(TEXT("NPC name and profession"), Widget->Presentation.NPCName.ToString(), FString(TEXT("Authored name · Authored profession")));
+	TestEqual(TEXT("NPC name only"), Widget->Presentation.NPCName.ToString(), FString(TEXT("Authored name")));
 	TestEqual(TEXT("NPC image from DA"), Widget->Presentation.NPCPortrait.Get(), Portrait);
 	TestEqual(TEXT("NPC biography from DA"), Widget->Presentation.NPCDescription.ToString(), FString(TEXT("Authored biography")));
 	TestEqual(TEXT("NPC state from DA"), Widget->Presentation.NPCStatus.ToString(), FString(TEXT("Authored state")));

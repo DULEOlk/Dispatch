@@ -2,7 +2,7 @@
 #include "Commandlets/Commandlet.h"
 #include "NotebookPreviewExamplesCommandlet.generated.h"
 
-/** Creates development-only notebook UI examples without registering story content. */
+/** Read-only verification of the six saved notebook commission records; legacy sample generation is retired. */
 UCLASS()
 class UNotebookPreviewExamplesCommandlet : public UCommandlet
 {
@@ -10,3 +10,4 @@ class UNotebookPreviewExamplesCommandlet : public UCommandlet
 public:
 	virtual int32 Main(const FString& Params) override;
 };
+

@@ -1,4 +1,6 @@
-#include "Widget/CommissionDispatchUIBase.h"
+﻿#include "Widget/CommissionDispatchUIBase.h"
+#include "NotebookPageTextLayout.h"
+#include "CommissionIllustrationLayout.h"
 #include "WoodButtonHoverArtwork.h"
 #include "Components/Image.h"
 #include "Components/Button.h"
@@ -16,11 +18,57 @@
 #include "Widget/PreparationSelectionWidgetBase.h"
 #include "Components/HorizontalBox.h"
 #include "Components/SizeBox.h"
+#include "Components/WidgetSwitcher.h"
+#include "Widget/CommissionDispatchPageBase.h"
 
 UCommissionDispatchUIBase::UCommissionDispatchUIBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	SetIsFocusable(true);
+}
+
+UCommissionDispatchPageBase* UCommissionDispatchUIBase::GetPage(ECommissionDispatchPageMode Mode) const
+{
+    switch (Mode)
+    {
+    case ECommissionDispatchPageMode::Preparation: return Page_Preparation;
+    case ECommissionDispatchPageMode::InProgress: return Page_InProgress;
+    case ECommissionDispatchPageMode::Completed: return Page_Completed;
+    default: return nullptr;
+    }
+}
+
+UWidget* UCommissionDispatchUIBase::FindPreparationWidget(FName Name) const
+{
+    return Page_Preparation ? Page_Preparation->FindPageWidget(Name) : nullptr;
+}
+
+void UCommissionDispatchUIBase::RefreshPageMode()
+{
+    if (Switcher_DispatchPages)
+        Switcher_DispatchPages->SetActiveWidgetIndex(static_cast<int32>(PageMode));
+    RefreshDeskNavigation();
+}
+
+void UCommissionDispatchUIBase::SetPageMode(ECommissionDispatchPageMode Mode)
+{
+    if (static_cast<uint8>(Mode) > static_cast<uint8>(ECommissionDispatchPageMode::Completed)) return;
+    if (PageMode != Mode)
+    {
+        // Release focus only when it belongs to the region that is disappearing.
+        auto* OldPage = GetPage(PageMode);
+        auto* Player = GetOwningPlayer();
+        const bool bRestoreFocus = Player &&
+            ((OldPage && (OldPage->HasUserFocus(Player) || OldPage->HasUserFocusedDescendants(Player)))
+            || (PreparationSelection && (PreparationSelection->HasUserFocus(Player)
+                || PreparationSelection->HasUserFocusedDescendants(Player))));
+        ResetDeskNavigation();
+        PageMode = Mode;
+        bDispatchHoverTarget = bDispatchPressTarget = false;
+        RefreshPageMode();
+        if (bRestoreFocus) SetUserFocus(Player);
+    }
+    else RefreshPageMode();
 }
 
 bool UCommissionDispatchUIBase::InitializeFromDefinitions(const UCommissionDefinition* Commission, const UNPCDefinition* NPC)
@@ -33,18 +81,17 @@ bool UCommissionDispatchUIBase::InitializeFromDefinitions(const UCommissionDefin
 		? CommissionPresentation.Summary : CommissionPresentation.Description;
 	Data.CommissionImage = CommissionPresentation.DetailImage.LoadSynchronous();
 	Data.SpecialRequirements = Commission->SpecialRequirements;
-	Data.NPCName = NPC->Profession.IsEmpty() ? NPC->DisplayName
-		: FText::Format(NSLOCTEXT("Commission", "NPCNameProfession", "{0} · {1}"), NPC->DisplayName, NPC->Profession);
+	Data.ExpectedDurationDays = Commission->ExecutionDays;
+	Data.NPCName = NPC->DisplayName;
 	Data.NPCPortrait = NPC->Portrait.LoadSynchronous();
 	Data.NPCDescription = NPC->Description;
-	Data.NPCStatus = NPC->DispatchStatusText;
-	if (Data.NPCStatus.IsEmpty())
-	{
-		Data.NPCStatus = FText::Format(NSLOCTEXT("Commission", "NPCInitialState", "身体：{0}\n状态：{1}\n信任：{2}"),
-			StaticEnum<ENPCBodyState>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialBodyState)),
-			StaticEnum<ENPCCurrentState>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialCurrentState)),
-			StaticEnum<ENPCTrustLevel>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialTrustLevel)));
-	}
+	// Display authored mood as 状态; the activity lifecycle remains internal to dispatch flow.
+	Data.NPCHealth=StaticEnum<ENPCBodyState>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialBodyState));
+	// An isolated notebook sample may supply a rating later; definitions alone cannot calculate it.
+	Data.NPCState=StaticEnum<ENPCMoodState>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialMoodState));
+	Data.NPCTrust=StaticEnum<ENPCTrustLevel>()->GetDisplayNameTextByValue(static_cast<int64>(NPC->InitialTrustLevel));
+	Data.NPCStatus = FText::Format(NSLOCTEXT("Commission", "NPCInitialStructuredState", "健康：{0}\n身体：{1}\n状态：{2}\n信任：{3}"),
+		Data.NPCHealth,Data.NPCBody,Data.NPCState,Data.NPCTrust);
 	Data.NPCReaction = Commission->DefaultPreviewReactionText;
 	ApplyPresentation(Data);
 	return true;
@@ -91,7 +138,7 @@ bool UCommissionDispatchUIBase::InitializePreviewDraft(
 
 bool UCommissionDispatchUIBase::SelectPreparationSlot(const int32 SlotIndex)
 {
-	if (bReturnRequested || bPreviewDispatchConfirmed || !PreviewDraftSlots.IsValidIndex(SlotIndex))
+	if (PageMode != ECommissionDispatchPageMode::Preparation || bReturnRequested || bPreviewDispatchConfirmed || !PreviewDraftSlots.IsValidIndex(SlotIndex))
 	{
 		return false;
 	}
@@ -151,26 +198,32 @@ void UCommissionDispatchUIBase::RefreshDeskNavigation()
         Canvas_DeskContent->SetRenderTranslation(FVector2D(-850.f * DeskProgress * DeskProgress * (3.f - 2.f * DeskProgress), 0.f));
     if (Canvas_Root) Canvas_Root->SetVisibility(DeskState == EDeskState::Dossier
         ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::HitTestInvisible);
-    if (PreparationSelection) PreparationSelection->SetVisibility(DeskState == EDeskState::Preparation
-        ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::HitTestInvisible);
+    for(const TCHAR* Name:{TEXT("Image_FolioShadowContact"),TEXT("Image_FolioShadowSoft"),TEXT("Image_FolioShadowLeftContact")})
+        if(auto* Shadow=GetWidgetFromName(Name))
+            Shadow->SetVisibility(PageMode==ECommissionDispatchPageMode::Preparation ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+    if (PreparationSelection) PreparationSelection->SetVisibility(PageMode != ECommissionDispatchPageMode::Preparation
+        ? ESlateVisibility::Collapsed : DeskState == EDeskState::Preparation
+            ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::HitTestInvisible);
 }
 void UCommissionDispatchUIBase::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
     Super::NativeTick(Geometry, DeltaTime);
     if (IsDesignTime()) return;
-    const bool bDispatchActive = DeskState == EDeskState::Dossier && !bReturnRequested && !bPreviewDispatchConfirmed;
+    const bool bDispatchActive = PageMode == ECommissionDispatchPageMode::Preparation
+        && DeskState == EDeskState::Dossier && !bReturnRequested && !bPreviewDispatchConfirmed;
     DispatchHoverProgress = FMath::FInterpConstantTo(DispatchHoverProgress,
         bDispatchActive && bDispatchHoverTarget ? 1.f : 0.f, DeltaTime, 1.f / .18f);
     DispatchPressProgress = FMath::FInterpConstantTo(DispatchPressProgress,
         bDispatchActive && bDispatchPressTarget ? 1.f : 0.f, DeltaTime,
         bDispatchPressTarget ? 1.f / .07f : 1.f / .1f);
-    if (auto* Hover = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchAction_Hover"))))
+    if (auto* Hover = Cast<UImage>(FindPreparationWidget(TEXT("Image_DispatchAction_Hover"))))
         Hover->SetRenderOpacity(FMath::InterpEaseInOut(0.f, 1.f, DispatchHoverProgress, 2.f));
-    if (auto* Press = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchAction_Pressed"))))
+    if (auto* Press = Cast<UImage>(FindPreparationWidget(TEXT("Image_DispatchAction_Pressed"))))
         Press->SetRenderOpacity(FMath::InterpEaseInOut(0.f, 1.f, DispatchPressProgress, 2.f));
     if (auto* Return = Cast<UButton>(GetWidgetFromName(TEXT("Button_ReturnToSelection"))))
     {
-        const bool bActive = DeskState == EDeskState::Dossier && !bReturnRequested && !bPreviewDispatchConfirmed;
+        const bool bActive = DeskState == EDeskState::Dossier && !bReturnRequested
+            && (PageMode != ECommissionDispatchPageMode::Preparation || !bPreviewDispatchConfirmed);
         ReturnHoverProgress = FMath::FInterpConstantTo(ReturnHoverProgress,
             bActive && Return->IsHovered() ? 1.f : 0.f, DeltaTime, 5.f);
         ReturnPressProgress = FMath::FInterpConstantTo(ReturnPressProgress,
@@ -210,7 +263,7 @@ FReply UCommissionDispatchUIBase::NativeOnPreviewKeyDown(const FGeometry& Geomet
 
 bool UCommissionDispatchUIBase::ChoosePreviewPreparation(const int32 PreparationIndex)
 {
-	if (bPreviewDispatchConfirmed
+	if (PageMode != ECommissionDispatchPageMode::Preparation || bReturnRequested || bPreviewDispatchConfirmed
 		|| SelectedPreparationSlotIndex == INDEX_NONE
 		|| !PreviewDraftSlots.IsValidIndex(SelectedPreparationSlotIndex)
 		|| !AvailablePreviewPreparations.IsValidIndex(PreparationIndex))
@@ -252,6 +305,20 @@ void UCommissionDispatchUIBase::RefreshPreparationSlotDisplay()
     }
 }
 
+bool UCommissionDispatchUIBase::ClearPreviewPreparation(int32 SlotIndex)
+{
+    if (PageMode != ECommissionDispatchPageMode::Preparation || DeskState != EDeskState::Dossier || bReturnRequested || bPreviewDispatchConfirmed
+        || !PreviewDraftSlots.IsValidIndex(SlotIndex) || !PreviewDraftSlots[SlotIndex].IsValid()) return false;
+    PreviewDraftSlots[SlotIndex] = FCommissionPreparationRef();
+    RefreshPreparationSlotDisplay();
+    return true;
+}
+
+void UCommissionDispatchUIBase::HandlePreparationRemoveRequested(int32 SlotIndex)
+{
+    ClearPreviewPreparation(SlotIndex);
+}
+
 void UCommissionDispatchUIBase::HandlePreparationCommitRequested(int32 PreparationIndex)
 {
     if (ChoosePreviewPreparation(PreparationIndex)) ClosePreparationPage();
@@ -261,7 +328,7 @@ void UCommissionDispatchUIBase::HandlePreparationCommitRequested(int32 Preparati
 
 bool UCommissionDispatchUIBase::RequestPreviewDispatch()
 {
-	if (DeskState != EDeskState::Dossier || bReturnRequested || bPreviewDispatchConfirmed || DraftCommissionID.IsNone() || DraftNPCID.IsNone())
+	if (PageMode != ECommissionDispatchPageMode::Preparation || DeskState != EDeskState::Dossier || bReturnRequested || bPreviewDispatchConfirmed || DraftCommissionID.IsNone() || DraftNPCID.IsNone())
 	{
 		return false;
 	}
@@ -278,7 +345,8 @@ bool UCommissionDispatchUIBase::RequestPreviewDispatch()
 
 void UCommissionDispatchUIBase::RequestReturn()
 {
-	if (DeskState != EDeskState::Dossier || bPreviewDispatchConfirmed || bReturnRequested)
+	if (DeskState != EDeskState::Dossier || bReturnRequested
+        || (PageMode == ECommissionDispatchPageMode::Preparation && bPreviewDispatchConfirmed))
 	{
 		return;
 	}
@@ -291,10 +359,10 @@ void UCommissionDispatchUIBase::NativePreConstruct()
 	Super::NativePreConstruct();
     // The preparation frame overlaps the wax seal's top edge. Both canvases
     // cover the same desk coordinates, so only this ornament needs to move.
-    if (auto* ActionCanvas = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("Canvas_ActionArtwork"))))
+    if (auto* ActionCanvas = Cast<UCanvasPanel>(FindPreparationWidget(TEXT("Canvas_ActionArtwork"))))
     {
-        auto* Frame = Cast<UImage>(GetWidgetFromName(TEXT("Image_DecorPreparationFrame")));
-        auto* Artwork = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchActionArtwork")));
+        auto* Frame = Cast<UImage>(FindPreparationWidget(TEXT("Image_DecorPreparationFrame")));
+        auto* Artwork = Cast<UImage>(FindPreparationWidget(TEXT("Image_DispatchActionArtwork")));
         auto* FrameSlot = Frame ? Cast<UCanvasPanelSlot>(Frame->Slot) : nullptr;
         auto* ArtworkSlot = Artwork ? Cast<UCanvasPanelSlot>(Artwork->Slot) : nullptr;
         if (FrameSlot && ArtworkSlot)
@@ -318,14 +386,20 @@ void UCommissionDispatchUIBase::NativePreConstruct()
         DeskViewport->SetClipping(IsDesignTime() ? EWidgetClipping::Inherit : EWidgetClipping::ClipToBoundsAlways);
     }
 	RefreshPresentation();
+    RefreshPageMode();
 }
 
 void UCommissionDispatchUIBase::NativeConstruct()
 {
     Super::NativeConstruct();
     ResetDeskNavigation();
+    RefreshPageMode();
+    // A standalone authored UI preview has no formal draft, but its three visible
+    // slots must still navigate to the resident delivery sheet. No IDs or data
+    // are fabricated: RequestPreviewDispatch continues to reject this preview.
+    if (PreviewDraftSlots.IsEmpty()) PreviewDraftSlots.SetNum(3);
     EnsurePreparationSlotButtons();
-    if (auto* Artwork = Cast<UImage>(GetWidgetFromName(TEXT("Image_DispatchActionArtwork"))))
+    if (auto* Artwork = Cast<UImage>(FindPreparationWidget(TEXT("Image_DispatchActionArtwork"))))
     {
         auto* Canvas = Cast<UCanvasPanel>(Artwork->GetParent());
         auto* ArtworkSlot = Cast<UCanvasPanelSlot>(Artwork->Slot);
@@ -337,10 +411,10 @@ void UCommissionDispatchUIBase::NativeConstruct()
             TEXT("/Game/UI/Commission/Dispatch/T_DispatchWaxButton_Pressed_v2.T_DispatchWaxButton_Pressed_v2"));
         if (Canvas && ArtworkSlot && NormalTexture && HoverTexture && PressTexture)
         {
-            auto* Button = Cast<UButton>(GetWidgetFromName(TEXT("Button_DispatchAction")));
+            auto* Button = Cast<UButton>(FindPreparationWidget(TEXT("Button_DispatchAction")));
             if (!Button)
             {
-                Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Button_DispatchAction"));
+                Button = Page_Preparation->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Button_DispatchAction"));
                 Canvas->AddChildToCanvas(Button);
             }
             auto* ButtonSlot = CastChecked<UCanvasPanelSlot>(Button->Slot);
@@ -372,10 +446,10 @@ void UCommissionDispatchUIBase::NativeConstruct()
             Button->SetStyle(Style);
             const auto AddFadeLayer = [&](const FName Name, const FSlateBrush& Brush, const int32 ZOffset)
             {
-                auto* Layer = Cast<UImage>(GetWidgetFromName(Name));
+                auto* Layer = Cast<UImage>(FindPreparationWidget(Name));
                 if (!Layer)
                 {
-                    Layer = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), Name);
+                    Layer = Page_Preparation->WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), Name);
                     Canvas->AddChildToCanvas(Layer);
                 }
                 auto* LayerSlot = CastChecked<UCanvasPanelSlot>(Layer->Slot);
@@ -434,7 +508,11 @@ void UCommissionDispatchUIBase::HandleDispatchActionReleased() { bDispatchPressT
 void UCommissionDispatchUIBase::UnbindPreparationSlots()
 {
     for (const auto& PreparationSlot : BoundPreparationSlots)
-        if (PreparationSlot) PreparationSlot->OnSlotClickedNative.RemoveAll(this);
+        if (PreparationSlot)
+        {
+            PreparationSlot->OnSlotClickedNative.RemoveAll(this);
+            PreparationSlot->OnSlotRemoveRequestedNative.RemoveAll(this);
+        }
     BoundPreparationSlots.Reset();
 }
 void UCommissionDispatchUIBase::NativeDestruct()
@@ -451,7 +529,7 @@ void UCommissionDispatchUIBase::NativeDestruct()
 void UCommissionDispatchUIBase::EnsurePreparationSlotButtons()
 {
     UnbindPreparationSlots();
-    auto* Row = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("Box_PreparationSlots")));
+    auto* Row = Cast<UHorizontalBox>(FindPreparationWidget(TEXT("Box_PreparationSlots")));
     if (!Row || Row->GetChildrenCount() != 3) return;
     for (int32 I = 0; I < 3; ++I)
     {
@@ -459,6 +537,7 @@ void UCommissionDispatchUIBase::EnsurePreparationSlotButtons()
         if (!PreparationSlot) { UnbindPreparationSlots(); return; }
         PreparationSlot->SetSlotIndex(I);
         PreparationSlot->OnSlotClickedNative.AddUObject(this, &ThisClass::HandlePreparationSlotClicked);
+        PreparationSlot->OnSlotRemoveRequestedNative.AddUObject(this, &ThisClass::HandlePreparationRemoveRequested);
         BoundPreparationSlots.Add(PreparationSlot);
     }
     RefreshPreparationSlotDisplay();
@@ -469,13 +548,22 @@ void UCommissionDispatchUIBase::RefreshPresentation()
 {
 	// Keep the artist's preview content until a caller explicitly supplies data.
 	if (!bHasPresentation) return;
-	if (Text_CommissionTitle) Text_CommissionTitle->SetText(Presentation.CommissionTitle);
-	if (Text_CommissionDescription) Text_CommissionDescription->SetText(Presentation.CommissionDescription);
-	if (Text_SpecialRequirements) Text_SpecialRequirements->SetText(Presentation.SpecialRequirements);
-	if (Text_NPCName) Text_NPCName->SetText(Presentation.NPCName);
-	if (Text_NPCDescription) Text_NPCDescription->SetText(Presentation.NPCDescription);
-	if (Text_NPCStatus) Text_NPCStatus->SetText(Presentation.NPCStatus);
-	if (Text_NPCReaction) Text_NPCReaction->SetText(Presentation.NPCReaction);
-	if (Image_Commission) Image_Commission->SetBrushFromTexture(Presentation.CommissionImage, false);
-	if (Image_NPCPortrait) Image_NPCPortrait->SetBrushFromTexture(Presentation.NPCPortrait, false);
+	if (Text_CommissionTitle)
+    {
+        Text_CommissionTitle->SetText(Presentation.CommissionTitle);
+        Text_CommissionTitle->SetJustification(ETextJustify::Center);
+    }
+	if (Text_CommissionDescription) Text_CommissionDescription->SetText(IndentNotebookParagraphs(Presentation.CommissionDescription));
+	FitNotebookPageText(Text_CommissionDescription,20,true);
+	if (Text_SpecialRequirements) Text_SpecialRequirements->SetText(Presentation.SpecialRequirements.IsEmpty() ? NSLOCTEXT("Notebook", "NoSpecialRequirements", "暂无要求") : Presentation.SpecialRequirements);
+    FitNotebookPageText(Text_SpecialRequirements,16);
+	if (Image_Commission)
+    {
+        Image_Commission->SetBrushFromTexture(Presentation.CommissionImage, false);
+        FitCommissionIllustration(Image_Commission);
+        Image_Commission->SetVisibility(Presentation.CommissionImage
+            ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+    }
+    for (auto* Page : {Page_Preparation.Get(), Page_InProgress.Get(), Page_Completed.Get()})
+        if (Page) Page->ApplyPresentation(Presentation);
 }

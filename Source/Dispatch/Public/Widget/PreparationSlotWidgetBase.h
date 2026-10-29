@@ -22,12 +22,14 @@ public:
     void FocusSlotButton();
     void SetPreviewPreparation(const FCommissionPreparationViewData* Data);
     FOnPreparationSlotClickedNative OnSlotClickedNative;
+    FOnPreparationSlotClickedNative OnSlotRemoveRequestedNative;
     virtual void NativeConstruct() override;
     virtual void NativeDestruct() override;
     virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 protected:
     UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_PreparationSlot;
+    UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UButton> Button_ClearPreparation;
     UPROPERTY(meta=(BindWidget)) TObjectPtr<UImage> Image_HoverFrame;
     UPROPERTY(meta=(BindWidget)) TObjectPtr<UBorder> Border_Interior;
     UPROPERTY(meta=(BindWidget)) TObjectPtr<UTextBlock> Text_EmptyLabel;
@@ -50,6 +52,7 @@ protected:
 
 private:
     UFUNCTION() void HandleClicked();
+    UFUNCTION() void HandleRemoveClicked();
     int32 SlotIndex = INDEX_NONE;
     UFUNCTION() void HandleHovered();
     UFUNCTION() void HandleUnhovered();

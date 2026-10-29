@@ -94,6 +94,7 @@ protected:
 	TObjectPtr<UImage> Image_CardPaper;
 
 private:
+	int32 AuthoredTitleFontSize = 0;
 	void BindSelectionButton();
 	void RefreshBoundWidgets();
 

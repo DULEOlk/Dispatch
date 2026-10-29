@@ -1,6 +1,7 @@
-#include "Widget/QuestListItemWidget.h"
+﻿#include "Widget/QuestListItemWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "CommissionIllustrationLayout.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -145,6 +146,7 @@ void UQuestListItemWidget::HandleQuestButtonPressed() { bButtonPressed = true; P
 void UQuestListItemWidget::HandleQuestButtonReleased() { bButtonPressed = false; }
 
 bool UQuestListItemWidget::IsStatusTagActive() const { return QuestData.NotebookStage == EQuestNotebookStage::Active; }
+bool UQuestListItemWidget::IsAwaitingReport() const { return IsStatusTagActive() && QuestData.bAwaitingReport; }
 bool UQuestListItemWidget::IsStatusTagClickable() const
 {
 	return IsStatusTagActive() || QuestData.NotebookStage == EQuestNotebookStage::Completed;
@@ -196,6 +198,10 @@ void UQuestListItemWidget::ConfigureStatusTagAppearance()
 	{
 		TextSlot->SetSize(DefaultStatusTextSize);
 		TextSlot->SetPosition(DefaultStatusTextPosition);
+        if(IsAwaitingReport())
+            if(const auto* PaperSlot=Image_2?Cast<UCanvasPanelSlot>(Image_2->Slot):nullptr)
+                // Optical baseline correction: the font's visible strokes sit above its layout-box center.
+                TextSlot->SetPosition(FVector2D(DefaultStatusTextPosition.X,PaperSlot->GetPosition().Y+(PaperSlot->GetSize().Y-DefaultStatusTextSize.Y)*.5f+4.f));
 	}
 	if (Image_StatusClasp)
 	{
@@ -308,14 +314,74 @@ void UQuestListItemWidget::ConfigureQuestItem(const FQuestInfo& InQuestData)
 	if (Text_Title)
 	{
 		Text_Title->SetText(QuestData.QuestTitle);
+        Text_Title->SetToolTipText(QuestData.QuestTitle);
+        Text_Title->SetAutoWrapText(false);
+        Text_Title->SetWrapTextAt(0.f);
+        Text_Title->SetClipping(EWidgetClipping::ClipToBounds);
+        Text_Title->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+        if(const auto* TitleSlot=Cast<UCanvasPanelSlot>(Text_Title->Slot))
+        {
+            auto Font=Text_Title->GetFont();
+            if(AuthoredCardTitleFontSize<=0)AuthoredCardTitleFontSize=Font.Size;
+            const float Width=TitleSlot->GetSize().X;
+            if(Width>0)
+                for(int32 Size=FMath::RoundToInt(AuthoredCardTitleFontSize);Size>=10;--Size)
+                {
+                    Font.Size=Size;Text_Title->SetFont(Font);
+                    Text_Title->TakeWidget()->SlatePrepass(1.f);
+                    if(Text_Title->GetDesiredSize().X<=Width)break;
+                }
+        }
 	}
 	if (Text_Summary)
 	{
 		Text_Summary->SetText(QuestData.QuestSummary);
+		Text_Summary->SetAutoWrapText(true);
+		Text_Summary->SetClipping(EWidgetClipping::ClipToBounds);
+		Text_Summary->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+		if (const auto* SummarySlot=Cast<UCanvasPanelSlot>(Text_Summary->Slot))
+		{
+			auto Font=Text_Summary->GetFont();
+			if (AuthoredSummaryFontSize<=0) AuthoredSummaryFontSize=Font.Size;
+			const FVector2D Bounds=SummarySlot->GetSize();
+			if (Bounds.X>0 && Bounds.Y>0)
+				for (int32 Size=FMath::RoundToInt(AuthoredSummaryFontSize); Size>=10; --Size)
+				{
+					Font.Size=Size;Text_Summary->SetFont(Font);
+					Text_Summary->TakeWidget()->SlatePrepass(1.f);
+					if (Text_Summary->GetDesiredSize().Y<=Bounds.Y+1.f) break;
+				}
+		}
 	}
 	if (Text_Location)
 	{
 		Text_Location->SetText(QuestData.QuestLocation);
+        Text_Location->SetToolTipText(QuestData.QuestLocation);
+        Text_Location->SetAutoWrapText(false);
+        Text_Location->SetClipping(EWidgetClipping::ClipToBounds);
+        Text_Location->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+        if(auto* LocationSlot=Cast<UCanvasPanelSlot>(Text_Location->Slot))
+        {
+            auto Font=Text_Location->GetFont();
+            if(AuthoredLocationFontSize<=0)AuthoredLocationFontSize=Font.Size;
+            const float Width=LocationSlot->GetSize().X;
+            if(Width>0)
+            {
+                for(int32 Size=FMath::RoundToInt(AuthoredLocationFontSize);Size>=11;--Size)
+                {
+                    Font.Size=Size;Text_Location->SetFont(Font);
+                    Text_Location->TakeWidget()->SlatePrepass(1.f);
+                    if(Text_Location->GetDesiredSize().X<=Width)break;
+                }
+                FString Short=QuestData.QuestLocation.ToString();
+                while(Text_Location->GetDesiredSize().X>Width && Short.Len()>2)
+                {
+                    Short.LeftChopInline(1);
+                    Text_Location->SetText(FText::FromString(Short+TEXT("…")));
+                    Text_Location->TakeWidget()->SlatePrepass(1.f);
+                }
+            }
+        }
 	}
 	if (Text_Status)
 	{
@@ -328,12 +394,12 @@ void UQuestListItemWidget::ConfigureQuestItem(const FQuestInfo& InQuestData)
 		switch (Stage)
 		{
 		case EQuestNotebookStage::Pending: Status = LOCTEXT("NotebookPendingDispatch", "待派遣"); break;
-		case EQuestNotebookStage::Active: Status = LOCTEXT("NotebookDispatchActive", "派遣中"); break;
+		case EQuestNotebookStage::Active: Status = IsAwaitingReport()?LOCTEXT("NotebookAwaitingReport", "待听报告"):LOCTEXT("NotebookDispatchActive", "派遣中"); break;
 		case EQuestNotebookStage::Completed: Status = LOCTEXT("NotebookDispatchCompleted", "已完成"); break;
 		default: break;
 		}
 		Text_Status->SetText(Status);
-		Text_Status->SetColorAndOpacity(Stage == EQuestNotebookStage::Pending
+		Text_Status->SetColorAndOpacity(IsAwaitingReport()?FSlateColor(FLinearColor::FromSRGBColor(FColor(138,103,44))):Stage == EQuestNotebookStage::Pending
 			? FSlateColor(FLinearColor::FromSRGBColor(FColor(113, 87, 62)))
 			: Stage == EQuestNotebookStage::Active
 				? FSlateColor(FLinearColor::FromSRGBColor(FColor(119, 75, 61)))
@@ -358,6 +424,12 @@ void UQuestListItemWidget::ConfigureStatusStamp()
 	{
 	case EQuestNotebookStage::Pending: Brush = &PendingStampBrush; break;
 	case EQuestNotebookStage::Active:
+        if(IsAwaitingReport())
+        {
+            Brush=&AwaitingReportStampBrush;
+            Ink=FLinearColor::FromSRGBColor(FColor(138,103,44));
+            break;
+        }
 		Brush = &ActiveStampBrush;
 		Ink = FLinearColor::FromSRGBColor(FColor(117, 46, 29));
 		Date = QuestData.DispatchDay > 0
@@ -385,7 +457,7 @@ void UQuestListItemWidget::ConfigureStatusStamp()
 			StampImageSlot->SetSize(FVector2D(Width, Height));
 			const UCanvasPanelSlot* StampGroupSlot = Image_StatusStamp->GetParent() ? Cast<UCanvasPanelSlot>(Image_StatusStamp->GetParent()->Slot) : nullptr;
 			const float GroupHeight = StampGroupSlot ? StampGroupSlot->GetSize().Y : Height;
-			StampImageSlot->SetPosition(FVector2D(0.f, Stage == EQuestNotebookStage::Pending ? (GroupHeight - Height) * .5f : 0.f));
+			StampImageSlot->SetPosition(FVector2D(0.f, Stage == EQuestNotebookStage::Pending || IsAwaitingReport() ? (GroupHeight - Height) * .5f : 0.f));
 		}
 	}
 	if (Text_StampDate)
@@ -458,6 +530,7 @@ void UQuestListItemWidget::ApplyQuestTexture(
 	}
 
 	TargetImage->SetBrushFromTexture(LoadedTexture);
+    FitCommissionIllustration(TargetImage);
 	TargetImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 

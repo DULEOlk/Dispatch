@@ -20,6 +20,64 @@
 #include "UObject/SavePackage.h"
 
 // Explicit one-time authoring entry: no runtime asset mutation.
+int32 ImprovePreparationColumnDividers()
+{
+    auto* BP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_PreparationSlot.WBP_PreparationSlot"));
+    auto* Divider = BP && BP->WidgetTree ? Cast<UBorder>(BP->WidgetTree->FindWidget(TEXT("Border_ColumnDivider"))) : nullptr;
+    auto* Slot = Divider ? Cast<UCanvasPanelSlot>(Divider->Slot) : nullptr;
+    auto* PrepBP = LoadObject<UWidgetBlueprint>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/DispatchPages/WBP_DispatchPage_Preparation.WBP_DispatchPage_Preparation"));
+    auto* Row = PrepBP && PrepBP->WidgetTree ? Cast<UHorizontalBox>(PrepBP->WidgetTree->FindWidget(TEXT("Box_PreparationSlots"))) : nullptr;
+    auto* RowSlot = Row ? Cast<UCanvasPanelSlot>(Row->Slot) : nullptr;
+    auto* Canvas = Row ? Cast<UCanvasPanel>(Row->GetParent()) : nullptr;
+    if (!Slot || !RowSlot || !Canvas || Row->GetChildrenCount() != 3) return 1;
+    const FString File = FPackageName::LongPackageNameToFilename(BP->GetOutermost()->GetName(), TEXT(".uasset"));
+    const FString PrepFile = FPackageName::LongPackageNameToFilename(PrepBP->GetOutermost()->GetName(), TEXT(".uasset"));
+    const FString Backup = FPaths::ProjectSavedDir() / TEXT("CodexBackups") /
+        (TEXT("PreparationDivider_") + FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+    IFileManager::Get().MakeDirectory(*Backup, true);
+    if (IFileManager::Get().Copy(*(Backup / TEXT("WBP_PreparationSlot.uasset")), *File, false) != COPY_OK
+        || IFileManager::Get().Copy(*(Backup / TEXT("WBP_DispatchPage_Preparation.uasset")), *PrepFile, false) != COPY_OK) return 1;
+    BP->Modify();
+    PrepBP->Modify();
+    // Keep the original ink/UV and endpoints; give the fine source stroke enough screen pixels.
+    const FMargin Old = Slot->GetOffsets();
+    const float Center = Old.Left + Old.Right * .5f;
+    Slot->SetOffsets(FMargin(Center - 2.f, Old.Top, 4.f, Old.Bottom));
+    Divider->SetBrushColor(FLinearColor(1.f,1.f,1.f,.9f));
+    // Right rules belong to the three slots; one left outside rule belongs to the row.
+    auto* Left = Cast<UBorder>(PrepBP->WidgetTree->FindWidget(TEXT("Border_PreparationLeftEdge")));
+    if (!Left)
+    {
+        Left = PrepBP->WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_PreparationLeftEdge"));
+        PrepBP->OnVariableAdded(Left->GetFName());
+        Canvas->AddChildToCanvas(Left);
+    }
+    if (Left->GetParent() != Canvas) return 1;
+    Left->SetBrush(Divider->Background);
+    Left->SetBrushColor(Divider->GetBrushColor());
+    Left->SetPadding(FMargin(0.f));
+    Left->SetVisibility(ESlateVisibility::HitTestInvisible);
+    auto* LeftSlot = CastChecked<UCanvasPanelSlot>(Left->Slot);
+    const float RowHeight = RowSlot->GetSize().Y;
+    const float Top = RowSlot->GetPosition().Y + RowHeight * Slot->GetAnchors().Minimum.Y + Old.Top;
+    const float Bottom = RowSlot->GetPosition().Y + RowHeight * Slot->GetAnchors().Maximum.Y - Old.Bottom;
+    LeftSlot->SetPosition(FVector2D(RowSlot->GetPosition().X + Center - 2.f, Top));
+    LeftSlot->SetSize(FVector2D(4.f, Bottom - Top));
+    LeftSlot->SetZOrder(RowSlot->GetZOrder() + 1);
+    FBlueprintEditorUtils::MarkBlueprintAsModified(BP);
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(PrepBP);
+    FKismetEditorUtilities::CompileBlueprint(BP);
+    FKismetEditorUtilities::CompileBlueprint(PrepBP);
+    if (BP->Status == BS_Error || PrepBP->Status == BS_Error) return 1;
+    FSavePackageArgs Args; Args.TopLevelFlags = RF_Public | RF_Standalone;
+    if (!UPackage::SavePackage(BP->GetOutermost(), BP, *File, Args)
+        || !UPackage::SavePackage(PrepBP->GetOutermost(), PrepBP, *PrepFile, Args)) return 1;
+    UE_LOG(LogTemp, Display, TEXT("PreparationDivider: SAVED four boundaries 4px/.90; original texture/endpoints retained; backup=%s"), *Backup);
+    return 0;
+}
+
 int32 AuthorPreparationPrintedCard()
 {
     auto* BP = LoadObject<UWidgetBlueprint>(nullptr,

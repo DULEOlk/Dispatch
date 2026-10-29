@@ -41,6 +41,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Initial State")
 	ENPCCurrentState InitialCurrentState = ENPCCurrentState::Idle;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Initial State", meta = (DisplayName = "初始状态"))
+	ENPCMoodState InitialMoodState = ENPCMoodState::Calm;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Initial State")
 	ENPCTrustLevel InitialTrustLevel = ENPCTrustLevel::Stranger;
 

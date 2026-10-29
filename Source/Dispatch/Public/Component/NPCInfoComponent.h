@@ -27,6 +27,25 @@ enum class ENPCCurrentState : uint8
 };
 
 UENUM(BlueprintType)
+enum class ENPCMoodState : uint8
+{
+	Calm UMETA(DisplayName = "平静"),
+	Alert UMETA(DisplayName = "警惕"),
+	Uplifted UMETA(DisplayName = "振奋"),
+	Uneasy UMETA(DisplayName = "不安"),
+	Downcast UMETA(DisplayName = "低落"),
+	Unstable UMETA(DisplayName = "失控")
+};
+
+UENUM(BlueprintType)
+enum class ENPCCommissionAssessment : uint8
+{
+	Capable UMETA(DisplayName = "足以胜任"),
+	Strained UMETA(DisplayName = "恐怕吃力"),
+	Unsuitable UMETA(DisplayName = "难以胜任")
+};
+
+UENUM(BlueprintType)
 enum class ENPCTrustLevel : uint8
 {
 	Stranger UMETA(DisplayName = "陌生"),
@@ -52,6 +71,9 @@ struct DISPATCH_API FNPCInfo
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Info")
 	ENPCCurrentState CurrentState = ENPCCurrentState::Idle;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Info", meta = (DisplayName = "状态"))
+	ENPCMoodState MoodState = ENPCMoodState::Calm;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Info")
 	ENPCTrustLevel TrustLevel = ENPCTrustLevel::Stranger;
@@ -90,6 +112,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
 	bool SetCurrentState(ENPCCurrentState NewState);
+
+	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
+	bool SetMoodState(ENPCMoodState NewState);
 
 	UFUNCTION(BlueprintCallable, Category = "NPC|Info")
 	bool SetTrustLevel(ENPCTrustLevel NewLevel);

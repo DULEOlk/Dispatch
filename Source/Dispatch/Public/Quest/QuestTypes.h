@@ -115,11 +115,24 @@ struct DISPATCH_API FQuestInfo
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
 	FText QuestLocation;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FText QuestRequester;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest")
+	FText QuestReward;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
+	FText QuestSpecialRequirements;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
 	EQuestRuntimeState QuestState = EQuestRuntimeState::None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook")
 	EQuestNotebookStage NotebookStage = EQuestNotebookStage::Unspecified;
+
+    /** Display-only substate of Active; opening it never starts or settles a report. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Quest|Notebook", meta=(DisplayName="待听报告（进行中提示）"))
+    bool bAwaitingReport = false;
 
 	/** Display dates supplied by the caller; zero means not recorded. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Quest|Notebook", meta=(ClampMin="0"))

@@ -15,6 +15,16 @@ class UNPCDefinition;
 class UCanvasPanel;
 class UPreparationSelectionWidgetBase;
 class UPreparationSlotWidgetBase;
+class UCommissionDispatchPageBase;
+class UWidgetSwitcher;
+
+UENUM(BlueprintType)
+enum class ECommissionDispatchPageMode : uint8
+{
+    Preparation,
+    InProgress,
+    Completed
+};
 
 DECLARE_MULTICAST_DELEGATE(FOnCommissionDispatchReturnRequestedNative);
 DECLARE_MULTICAST_DELEGATE_OneParam(
@@ -31,7 +41,20 @@ struct DISPATCH_API FCommissionDispatchPreviewResult
 	UPROPERTY(BlueprintReadOnly) TArray<FCommissionPreparationRef> Preparations;
 };
 
+/** Known information supplied by a caller; this widget never discovers or collects it. */
+USTRUCT(BlueprintType)
+struct DISPATCH_API FCommissionObservationPresentation
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) FText SourceLine;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(MultiLine=true)) FText BodyText;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TObjectPtr<UTexture2D> Illustration = nullptr;
+};
+
 /** Display data only. Data assets and preview/runtime adapters supply this later. */
+UENUM(BlueprintType)
+enum class ECommissionCarriedItemResult : uint8 { None, Used, Lost, Returned };
+
 USTRUCT(BlueprintType)
 struct DISPATCH_API FCommissionDispatchPresentation
 {
@@ -45,6 +68,20 @@ struct DISPATCH_API FCommissionDispatchPresentation
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(MultiLine=true)) FText NPCDescription;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(MultiLine=true)) FText NPCStatus;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(MultiLine=true)) FText NPCReaction;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<FCommissionObservationPresentation> RelatedObservations;
+    /** Up to three display slots; an all-empty entry leaves that slot vacant. AvailableCount is not a carried quantity. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<FCommissionPreparationViewData> CarriedItems;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) FText NPCHealth;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) FText NPCBody;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) FText NPCState;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) FText NPCTrust;
+    /** Per slot, independent display results; never infers inventory transactions. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<ECommissionCarriedItemResult> CarriedItemResults;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(MultiLine=true)) FText ReportText;
+    /** Calendar days supplied by the active session/instance; zero means not available. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) int32 CurrentDay = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) int32 ReturnedDay = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) int32 ExpectedDurationDays = 0;
 };
 
 /** Dossier presentation and isolated preview draft; no inventory, runtime dispatch or save side effects. */
@@ -54,6 +91,13 @@ class DISPATCH_API UCommissionDispatchUIBase : public UUserWidget
 	GENERATED_BODY()
 public:
 	UCommissionDispatchUIBase(const FObjectInitializer& ObjectInitializer);
+
+    UFUNCTION(BlueprintCallable, Category="Commission|Page")
+    void SetPageMode(ECommissionDispatchPageMode Mode);
+    UFUNCTION(BlueprintPure, Category="Commission|Page")
+    ECommissionDispatchPageMode GetPageMode() const { return PageMode; }
+    UFUNCTION(BlueprintPure, Category="Commission|Page")
+    UCommissionDispatchPageBase* GetPage(ECommissionDispatchPageMode Mode) const;
 
 	UFUNCTION(BlueprintCallable, Category="Commission|Presentation")
 	void ApplyPresentation(const FCommissionDispatchPresentation& InPresentation);
@@ -90,6 +134,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Commission|Draft")
 	bool ChoosePreviewPreparation(int32 PreparationIndex);
 
+    /** Clear one UI draft slot; never consumes inventory or opens the delivery sheet. */
+    UFUNCTION(BlueprintCallable, Category="Commission|Draft")
+    bool ClearPreviewPreparation(int32 SlotIndex);
+
 	/** Confirms the draft and broadcasts exactly one preview result. Idempotent; never touches UCommissionSubsystem. */
 	UFUNCTION(BlueprintCallable, Category="Commission|Draft")
 	bool RequestPreviewDispatch();
@@ -125,23 +173,27 @@ protected:
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCanvasPanel> Canvas_DeskContent;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCanvasPanel> Canvas_Root;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UPreparationSelectionWidgetBase> PreparationSelection;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Commission|Page", meta=(AllowPrivateAccess=true))
+    ECommissionDispatchPageMode PageMode = ECommissionDispatchPageMode::Preparation;
+    UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidgetSwitcher> Switcher_DispatchPages;
+    UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCommissionDispatchPageBase> Page_Preparation;
+    UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCommissionDispatchPageBase> Page_InProgress;
+    UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UCommissionDispatchPageBase> Page_Completed;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_CommissionTitle;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UImage> Image_Commission;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_CommissionDescription;
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_SpecialRequirements;
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_NPCName;
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UImage> Image_NPCPortrait;
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_NPCDescription;
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_NPCStatus;
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidget), Category="Commission|Widgets") TObjectPtr<UTextBlock> Text_NPCReaction;
 
 private:
+    UWidget* FindPreparationWidget(FName Name) const;
+    void RefreshPageMode();
 	void RefreshPresentation();
 	void EnsurePreparationSlotButtons();
 	void ResetDeskNavigation();
 	void RefreshDeskNavigation();
 	void UnbindPreparationSlots();
 	void HandlePreparationSlotClicked(int32 SlotIndex);
+    void HandlePreparationRemoveRequested(int32 SlotIndex);
 	void HandlePreparationCommitRequested(int32 PreparationIndex);
 	void RefreshPreparationSlotDisplay();
 	UFUNCTION() void HandleDispatchActionHovered();

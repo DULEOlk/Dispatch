@@ -405,6 +405,7 @@ bool FStoryUIPreviewCoordinator::StartNotebookPreviewInPIE(UGameInstance* GameIn
 			PendingNotebookRequest->NotebookWidgetClass.LoadSynchronous());
 		if (!Notebook) { FailActivePreview(FText::FromString(TEXT("无法创建玩家记录本预览。"))); return false; }
 		Notebook->bEnableSimpleClueTestOnConstruct = false;
+		Notebook->bUseRuntimeCommissionRecords = false;
 		Notebook->SetIsFocusable(true);
 		Notebook->AddToViewport();
 		ActiveNotebook = Notebook;
@@ -413,7 +414,10 @@ bool FStoryUIPreviewCoordinator::StartNotebookPreviewInPIE(UGameInstance* GameIn
 	UPlayerNotebookWidget* Notebook = ActiveNotebook.Get();
 	if (!Notebook) return false;
 	Notebook->SetIsFocusable(true);
-	Notebook->BuildQuestList(Quests);
+    TArray<FNotebookCommissionRecord> Records;
+    Notebook->bUseRuntimeCommissionRecords=false;
+    if(!PendingNotebookRequest->BuildAssociatedRecords(Records,Errors) || !Notebook->BuildAssociatedQuestRecords(Records))
+    {FailActivePreview(FText::FromString(TEXT("无法读取记录本关联资料，请检查委托与NPC引用。")));return false;}
 	Notebook->BuildInventoryGrid(Items);
 	PlayerController->bShowMouseCursor = true;
 	FInputModeUIOnly InputMode;
@@ -505,6 +509,7 @@ bool FStoryUIPreviewCoordinator::StartCluePreviewInPIE(
 	// User-authored widgets may still have the deprecated debug checkbox enabled.
 	// Change this instance only, before Construct can inject the legacy A/B/D fixture.
 	Notebook->bEnableSimpleClueTestOnConstruct = false;
+	Notebook->bUseRuntimeCommissionRecords = false;
 	Notebook->SetIsFocusable(true);
 	Notebook->AddToViewport();
 	ActiveNotebook = Notebook;

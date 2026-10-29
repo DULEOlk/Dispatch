@@ -5,6 +5,18 @@
 #include "Widget/CommissionSelectionUIBase.h"
 #include "Engine/Texture2D.h"
 
+namespace
+{
+void ApplyPreviewAssessment(const FStoryCommissionPreviewSnapshot& Snapshot,UCommissionDispatchUIBase* Widget)
+{
+    if(!Snapshot.bPreviewAssessmentEnabled)return;
+    auto Data=Widget->Presentation;
+    Data.NPCBody=StaticEnum<ENPCCommissionAssessment>()->GetDisplayNameTextByValue(static_cast<int64>(Snapshot.PreviewAssessment));
+    Data.NPCStatus=FText::Format(NSLOCTEXT("CommissionPreview","SampleFourFields","健康：{0}\n身体：{1}\n状态：{2}\n信任：{3}"),Data.NPCHealth,Data.NPCBody,Data.NPCState,Data.NPCTrust);
+    Widget->ApplyPresentation(Data);
+}
+}
+
 bool UStoryCommissionPreviewSession::ValidateAssets(const TArray<FStoryCommissionPreviewAssetEntry>& Entries, TArray<FText>& Errors)
 {
 	Errors.Reset();
@@ -32,6 +44,8 @@ bool UStoryCommissionPreviewSession::ValidateAssets(const TArray<FStoryCommissio
 			if (NPC->NPCID.IsNone()) Error(TEXT("NPC DA 的 NPC ID 不能为空。"));
 			if (!NPC->Portrait.IsNull() && !NPC->Portrait.LoadSynchronous()) Error(TEXT("NPC 头像引用失效。"));
 		}
+		if(Entries[I].bPreviewAssessmentEnabled && !StaticEnum<ENPCCommissionAssessment>()->IsValidEnumValue(static_cast<int64>(Entries[I].PreviewAssessment)))
+			Error(TEXT("模拟身体评估选项无效。"));
 	}
 	return Errors.IsEmpty();
 }
@@ -54,6 +68,10 @@ bool UStoryCommissionPreviewSession::Initialize(bool bUseAssets, const TArray<FS
 		Snapshot.NPC = DuplicateObject<UNPCDefinition>(Entries[I].NPC.Get(), this,
 			MakeUniqueObjectName(this, UNPCDefinition::StaticClass(), TEXT("PreviewNPC")));
 		Snapshot.PreviewPreparations = Entries[I].PreviewPreparations;
+		Snapshot.bPreviewAssessmentEnabled = Entries[I].bPreviewAssessmentEnabled;
+		Snapshot.PreviewAssessment = Entries[I].PreviewAssessment;
+		if(!Entries[I].PreviewReactionText.IsEmpty())
+			Snapshot.Commission->DefaultPreviewReactionText=Entries[I].PreviewReactionText;
 		Snapshot.Commission->ClearFlags(RF_Public | RF_Standalone);
 		Snapshot.Commission->SetFlags(RF_Transient);
 		Snapshot.NPC->ClearFlags(RF_Public | RF_Standalone);
@@ -72,7 +90,11 @@ bool UStoryCommissionPreviewSession::Present(UCommissionDefinition* Selected, UC
 {
 	if (!IsValid(Selected) || !IsValid(Widget)) return false;
 	for (const auto& Snapshot : Snapshots)
-		if (Snapshot.Commission == Selected) return Widget->InitializeFromDefinitions(Snapshot.Commission, Snapshot.NPC);
+		if (Snapshot.Commission == Selected)
+		{
+			if(!Widget->InitializeFromDefinitions(Snapshot.Commission, Snapshot.NPC))return false;
+			ApplyPreviewAssessment(Snapshot,Widget);return true;
+		}
 	return false;
 }
 
@@ -81,7 +103,10 @@ bool UStoryCommissionPreviewSession::InitializeDraft(UCommissionDefinition* Sele
 	if (!IsValid(Selected) || !IsValid(Widget)) return false;
 	for (const auto& Snapshot : Snapshots)
 		if (Snapshot.Commission == Selected)
-			return Widget->InitializePreviewDraft(Snapshot.Commission, Snapshot.NPC, Snapshot.PreviewPreparations);
+		{
+			if(!Widget->InitializePreviewDraft(Snapshot.Commission, Snapshot.NPC, Snapshot.PreviewPreparations))return false;
+			ApplyPreviewAssessment(Snapshot,Widget);return true;
+		}
 	return false;
 }
 

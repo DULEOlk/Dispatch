@@ -8,6 +8,7 @@ FNPCInfo UNPCDefinition::MakeInitialInfo() const
 	Info.Description = Description;
 	Info.BodyState = InitialBodyState;
 	Info.CurrentState = InitialCurrentState;
+	Info.MoodState = InitialMoodState;
 	Info.TrustLevel = InitialTrustLevel;
 	return Info;
 }

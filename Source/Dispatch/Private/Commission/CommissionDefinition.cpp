@@ -15,6 +15,8 @@ bool FCommissionPresentation::HasAuthoredContent() const
 		|| !Description.IsEmpty()
 		|| !Meta.IsEmpty()
 		|| !Location.IsEmpty()
+		|| !Requester.IsEmpty()
+		|| !Reward.IsEmpty()
 		|| !ListIcon.IsNull()
 		|| !DetailImage.IsNull()
 		|| !MapImage.IsNull();
@@ -64,6 +66,8 @@ FCommissionPresentation UCommissionDefinition::GetResolvedPresentation() const
 	LegacyPresentation.Description = Display.QuestDescription;
 	LegacyPresentation.Meta = Display.QuestMeta;
 	LegacyPresentation.Location = Display.QuestLocation;
+	LegacyPresentation.Requester = Display.QuestRequester;
+	LegacyPresentation.Reward = Display.QuestReward;
 	LegacyPresentation.ListIcon = Display.QuestListIcon;
 	LegacyPresentation.DetailImage = Display.QuestDetailImage;
 	LegacyPresentation.MapImage = Display.QuestMapImage;

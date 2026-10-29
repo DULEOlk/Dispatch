@@ -5,6 +5,7 @@
 #include "StoryWorkspace/StoryCommissionPreviewSession.h"
 #include "StoryWorkspace/StoryNotebookPreviewData.h"
 #include "Items/Item.h"
+#include "Widget/NotebookCommissionData.h"
 
 class UClueDefinition;
 class UCommissionCardWidgetBase;
@@ -34,6 +35,7 @@ struct DISPATCHEDITOR_API FStoryNotebookPreviewRequest : FStoryCluePreviewReques
 {
 	TArray<FStoryNotebookQuestPreviewEntry> Quests;
 	TArray<FStoryNotebookItemPreviewEntry> Items;
+	bool BuildAssociatedRecords(TArray<FNotebookCommissionRecord>& OutRecords, TArray<FText>& OutErrors) const;
 	bool Validate(TArray<FText>& OutErrors) const;
 	bool BuildContents(TArray<FQuestInfo>& OutQuests, TArray<FDispatchItemInfo>& OutItems, TArray<FText>& OutErrors) const;
 };

@@ -17,6 +17,10 @@ bool FStoryNotebookPreviewEntryTest::RunTest(const FString& Parameters)
 	TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = MakeShared<FStoryUIPreviewCoordinator>();
 	TSharedRef<SStoryValidationPreview> Panel = SNew(SStoryValidationPreview)
 		.Campaign(Campaign).PreviewCoordinator(Coordinator);
+	TestEqual(TEXT("Quick preview defaults to the unified player notebook"),
+		Panel->GetPreviewTypeForTesting(), EStoryWorkspacePreviewType::PlayerNotebook);
+	TestFalse(TEXT("Standalone clue notebook is no longer a selectable preview"),
+		Panel->SetPreviewTypeForTesting(EStoryWorkspacePreviewType::ClueNotebook));
 	TestTrue(TEXT("The whole J notebook has a preview entry"),
 		Panel->SetPreviewTypeForTesting(static_cast<EStoryWorkspacePreviewType>(2)));
 	TestTrue(TEXT("An empty notebook can preview without a Day, two clues or a dispatch NPC"), Panel->CanStartPreviewForTesting());
@@ -39,6 +43,7 @@ bool FStoryNotebookPreviewDataTest::RunTest(const FString& Parameters)
 	DA->Presentation.Summary = FText::FromString(TEXT("Authored summary"));
 	FStoryNotebookQuestPreviewEntry Quest; Quest.Commission = DA; Quest.Stage = EQuestNotebookStage::Active;
 	Quest.DispatchDay = 2; Quest.CompletedDay = 4;
+    Quest.bAwaitingReport=true;
 	Request.Quests.Add(Quest);
 	FStoryNotebookItemPreviewEntry Item;
 	Item.ItemClass = TSoftClassPtr<AItem>(FSoftObjectPath(TEXT("/Game/BluePrints/Items/Pickup/BP_Item_Apple.BP_Item_Apple_C")));
@@ -51,6 +56,7 @@ bool FStoryNotebookPreviewDataTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(TEXT("Commission title comes from its DA"), Quests[0].QuestTitle.ToString(), DA->Presentation.Title.ToString());
 		TestEqual(TEXT("Only the preview display stage changes"), Quests[0].NotebookStage, EQuestNotebookStage::Active);
+        TestTrue(TEXT("Report-ready remains an Active preview substate"),Quests[0].bAwaitingReport);
 		TestEqual(TEXT("Dispatch day is copied as display data"), Quests[0].DispatchDay, 2);
 		TestEqual(TEXT("Completion day is copied as display data"), Quests[0].CompletedDay, 4);
 		TestEqual(TEXT("Inventory reads the selected item class"), Items[0].ItemName.ToString(), Source->ItemInfo.ItemName.ToString());

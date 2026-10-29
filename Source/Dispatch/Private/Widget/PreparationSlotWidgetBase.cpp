@@ -17,6 +17,8 @@ void UPreparationSlotWidgetBase::SetSlotSelected(bool bInSelected)
 void UPreparationSlotWidgetBase::SetPreviewPreparation(const FCommissionPreparationViewData* Data)
 {
     bHasItem = Data != nullptr;
+    if (Button_ClearPreparation)
+        Button_ClearPreparation->SetVisibility(bHasItem ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     if (auto* Empty = GetWidgetFromName(TEXT("Vertical_Empty")))
         Empty->SetVisibility(bHasItem ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
     for (UWidget* Part : {static_cast<UWidget*>(Image_ItemCard.Get()), static_cast<UWidget*>(Image_CardShadow.Get()),
@@ -39,12 +41,22 @@ void UPreparationSlotWidgetBase::SetSlotIndex(int32 InSlotIndex)
     if (auto* Label = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_SlotNumber"))))
         Label->SetText(SlotIndex != INDEX_NONE ? FText::FromString(SlotIndex == 0 ? TEXT("I") : SlotIndex == 1 ? TEXT("II") : TEXT("III")) : FText::GetEmpty());
     if (Border_ColumnDivider)
-        Border_ColumnDivider->SetVisibility(SlotIndex == 0 || SlotIndex == 1
+        Border_ColumnDivider->SetVisibility(SlotIndex >= 0 && SlotIndex < 3
             ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 }
 void UPreparationSlotWidgetBase::HandleClicked()
 {
     if (SlotIndex != INDEX_NONE) OnSlotClickedNative.Broadcast(SlotIndex);
+}
+void UPreparationSlotWidgetBase::HandleRemoveClicked()
+{
+    if (bHasItem && SlotIndex != INDEX_NONE && GetIsEnabled())
+    {
+        const bool bRestoreFocus = GetOwningPlayer() && Button_ClearPreparation
+            && Button_ClearPreparation->HasUserFocus(GetOwningPlayer());
+        OnSlotRemoveRequestedNative.Broadcast(SlotIndex);
+        if (bRestoreFocus) FocusSlotButton();
+    }
 }
 void UPreparationSlotWidgetBase::FocusSlotButton()
 {
@@ -54,6 +66,11 @@ void UPreparationSlotWidgetBase::FocusSlotButton()
 void UPreparationSlotWidgetBase::NativeConstruct()
 {
     Super::NativeConstruct();
+    if (Button_ClearPreparation)
+    {
+        Button_ClearPreparation->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleRemoveClicked);
+        Button_ClearPreparation->SetVisibility(bHasItem ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    }
     if (Button_PreparationSlot) Button_PreparationSlot->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleClicked);
     if (!Button_PreparationSlot || !Image_HoverFrame || !Border_Interior || !Text_EmptyLabel) return;
     if (!bCapturedColors)
@@ -76,6 +93,7 @@ void UPreparationSlotWidgetBase::NativeConstruct()
 
 void UPreparationSlotWidgetBase::NativeDestruct()
 {
+    if (Button_ClearPreparation) Button_ClearPreparation->OnClicked.RemoveDynamic(this, &ThisClass::HandleRemoveClicked);
     if (Button_PreparationSlot)
     {
         Button_PreparationSlot->OnClicked.RemoveDynamic(this, &ThisClass::HandleClicked);
@@ -94,11 +112,13 @@ void UPreparationSlotWidgetBase::NativeTick(const FGeometry& MyGeometry, float I
 {
     Super::NativeTick(MyGeometry, InDeltaTime);
     if (IsDesignTime() || !bCapturedColors) return;
+    if (Button_ClearPreparation)
+        Button_ClearPreparation->SetRenderScale(FVector2D(Button_ClearPreparation->IsPressed() ? .92f : 1.f));
     // Keep the current progress on reversal; never restart from an endpoint.
     const float HoverTarget = bHovered && GetIsEnabled() ? 1.f : 0.f;
     const float PressTarget = bPressed && bHovered && GetIsEnabled() ? 1.f : 0.f;
     const float NextHover = FMath::FInterpConstantTo(HoverAmount, HoverTarget, InDeltaTime,
-        1.f / (HoverTarget > 0.f ? .20f : .15f));
+        1.f / (HoverTarget > 0.f ? .30f : .25f));
     const float NextPress = FMath::FInterpConstantTo(PressAmount, PressTarget, InDeltaTime,
         1.f / (PressTarget > 0.f ? .07f : .10f));
     if (NextHover != HoverAmount || NextPress != PressAmount)
@@ -154,6 +174,7 @@ void UPreparationSlotWidgetBase::ApplyAppearance()
         Number->SetColorAndOpacity(Ink);
     // Printed empty marks never lift or sink. Only a physical filled card responds in depth.
     const FVector2D CardOffset(0.f, bHasItem ? -2.f * H + 3.f * P : 0.f);
+    if (Button_ClearPreparation) Button_ClearPreparation->SetRenderTranslation(CardOffset);
     // Move the ScaleToFit container, not its child icon: child-local translation is scaled with the image.
     if (Image_Item) Image_Item->SetRenderTranslation(FVector2D::ZeroVector);
     for (UWidget* Part : {static_cast<UWidget*>(Image_ItemCard.Get()), GetWidgetFromName(TEXT("Scale_ItemFit")),

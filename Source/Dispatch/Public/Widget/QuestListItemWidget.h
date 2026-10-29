@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
@@ -54,6 +54,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Quest|Notebook|Stamp") FSlateBrush PendingStampBrush;
 	UPROPERTY(EditDefaultsOnly, Category="Quest|Notebook|Stamp") FSlateBrush ActiveStampBrush;
 	UPROPERTY(EditDefaultsOnly, Category="Quest|Notebook|Stamp") FSlateBrush CompletedStampBrush;
+    UPROPERTY(EditDefaultsOnly, Category="Quest|Notebook|Stamp") FSlateBrush AwaitingReportStampBrush;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -109,6 +110,7 @@ private:
 	UFUNCTION() void HandleStatusTagReleased();
 	UFUNCTION() void HandleStatusTagClicked();
 	bool IsStatusTagActive() const;
+    bool IsAwaitingReport() const;
 	bool IsStatusTagClickable() const;
 	bool IsStatusTagLocked() const;
 	void ConfigureStatusTagAppearance();
@@ -157,4 +159,7 @@ private:
 
 	UPROPERTY(Transient)
 	bool bQuestSelected = false;
+    float AuthoredLocationFontSize = 0.f;
+    float AuthoredCardTitleFontSize = 0.f;
+    float AuthoredSummaryFontSize = 0.f;
 };

@@ -56,9 +56,9 @@ bool FNotebookQuestListPresentationTest::RunTest(const FString& Parameters)
 	const TCHAR* Summaries[] = {TEXT("清除林区魔物，保障周边\n居民安全。"),
 		TEXT("护送商队前往城镇，\n确保货物安全。"), TEXT("前往村庄调查失踪原因。")};
 	const TCHAR* Icons[] = {
-		TEXT("/Game/UI/Quest_Notice/Quest/ChatGPT_Image_2026年7月28日_02_42_12.ChatGPT_Image_2026年7月28日_02_42_12"),
-		TEXT("/Game/UI/Quest_Notice/Quest/T_QuestInk_Tonal_Transparent_v01.T_QuestInk_Tonal_Transparent_v01"),
-		TEXT("/Game/UI/Quest_Notice/Quest/T_QuestInk_Tonal_Transparent_v01.T_QuestInk_Tonal_Transparent_v01")};
+		TEXT("/Game/UI/Notebook/CommissionCards/T_CommissionCards_03_HeartlessDeer.T_CommissionCards_03_HeartlessDeer"),
+		TEXT("/Game/UI/Notebook/CommissionCards/T_CommissionCards_04_VanishedCaravan.T_CommissionCards_04_VanishedCaravan"),
+		TEXT("/Game/UI/Notebook/CommissionCards/T_CommissionCards_04_VanishedCaravan.T_CommissionCards_04_VanishedCaravan")};
 	TArray<FQuestInfo> Records;
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
@@ -66,6 +66,8 @@ bool FNotebookQuestListPresentationTest::RunTest(const FString& Parameters)
 		Quest.QuestID = FName(*FString::Printf(TEXT("Preview.List.%d"), Index));
 		Quest.QuestTitle = FText::FromString(Titles[Index]);
 		Quest.QuestLocation = FText::FromString(Locations[Index]);
+		Quest.QuestRequester = FText::FromString(TEXT("林地巡守队"));
+		Quest.QuestReward = FText::FromString(TEXT("120金币"));
 		Quest.QuestSummary = FText::FromString(Summaries[Index]);
 		Quest.QuestState = EQuestRuntimeState::Accepted;
 		Quest.NotebookStage = EQuestNotebookStage::Pending;
@@ -399,6 +401,9 @@ bool FNotebookQuestListPresentationTest::RunTest(const FString& Parameters)
 				EditableClaspSlot->GetPosition().Equals(OriginalClaspLayout.Offsets.GetTopLeft()));
 			RouteTagPointer(false);
 			float MaxPull = 0.f, MinPull = 0.f;
+            TestNotNull(TEXT("Real active tag pointer opens dossier"),Notebook->GetWidgetFromName(TEXT("NotebookCommissionPage")));
+            Draw(); Capture(TEXT("NotebookTag_OpenInProgress.bmp"));
+            Notebook->CloseQuestDispatchPage();
 			for (int32 I = 0; I < 60; ++I)
 			{
 				Advance(1);
@@ -412,6 +417,7 @@ bool FNotebookQuestListPresentationTest::RunTest(const FString& Parameters)
 			RouteTagPointer(true);
 			RouteTagPointer(false); Advance(60);
 			TestTrue(TEXT("Clicking the selected commission's tag keeps it selected"), Notebook->GetSelectedQuestItem() == Second && Second->IsQuestSelected());
+            Notebook->CloseQuestDispatchPage();
 			SlateTag->OnMouseLeave(Pointer); Advance(90);
 			TestTrue(TEXT("Leaving returns the status label smoothly to its authored position"), TagGroup->GetRenderTransform().Translation.IsNearlyZero(0.02f));
 			UButton* PaperButton = CastChecked<UButton>(Second->WidgetTree->FindWidget(TEXT("Button_Quest")));
@@ -441,6 +447,9 @@ bool FNotebookQuestListPresentationTest::RunTest(const FString& Parameters)
 			RouteTagPointer(true); Advance(4);
 			RouteTagPointer(false); Advance(60);
 			TestTrue(TEXT("Completed tag clicks switch selection to their owning commission"), Notebook->GetSelectedQuestItem() == Second && !PreviouslySelected->IsQuestSelected());
+            TestNotNull(TEXT("Real completed tag pointer opens dossier"),Notebook->GetWidgetFromName(TEXT("NotebookCommissionPage")));
+            Draw(); Capture(TEXT("NotebookTag_OpenCompleted.bmp"));
+            Notebook->CloseQuestDispatchPage();
 			TestTrue(TEXT("Completed click feedback settles back to the hover pose"), FMath::Abs(TagGroup->GetRenderTransform().Translation.X - CompletedHover) < 0.1f);
 			Draw(); Capture(TEXT("StatusTag_CompletedSelected.bmp"));
 			SlateTag->OnMouseLeave(Pointer); Advance(90);

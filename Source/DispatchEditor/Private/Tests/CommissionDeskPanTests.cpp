@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Widget/CommissionDispatchUIBase.h"
+#include "Widget/CommissionDispatchPageBase.h"
 #include "Widget/CommissionSelectionUIBase.h"
 #include "Widget/CommissionCardWidgetBase.h"
 #include "Blueprint/WidgetTree.h"
@@ -407,7 +408,7 @@ bool FCommissionSelectionLayeredRenderTest::RunTest(const FString&)
         Definition->Presentation.Title = FText::FromString(Titles[Index]);
         Definition->Presentation.Summary = FText::FromString(Summaries[Index]);
         Definition->Presentation.DetailImage = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(
-            TEXT("/Game/UI/Quest_Notice/Quest/Quest01/ChatGPT_Image_2026年9月5日_16_52_54.ChatGPT_Image_2026年9月5日_16_52_54")));
+            TEXT("/Game/UI/Notebook/CommissionMain/T_CommissionMain_04_VanishedCaravan.T_CommissionMain_04_VanishedCaravan")));
         Definitions.Add(Definition);
     }
     if (!Selection->InitializeCommissionSelection(Definitions)) return false;
@@ -566,7 +567,7 @@ bool FCommissionDeskLayoutTest::RunTest(const FString&)
         TestNotNull(TEXT("Return button authored"), Cast<UButton>(Page->GetWidgetFromName(TEXT("Button_ReturnToDossier"))));
         TestFalse(TEXT("Child sheet is not a second viewport"), Page->IsInViewport());
     }
-    auto* Row = Cast<UHorizontalBox>(Desk->GetWidgetFromName(TEXT("Box_PreparationSlots")));
+    auto* Row = Cast<UHorizontalBox>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Box_PreparationSlots")));
     if (TestNotNull(TEXT("Existing row preserved"), Row)) TestEqual(TEXT("Existing three slots preserved"), Row->GetChildrenCount(), 3);
     return true;
 }
@@ -708,7 +709,7 @@ bool FCommissionPreparationCommitFlowTest::RunTest(const FString&)
     TestFalse(TEXT("Highlight alone does not write draft"), Desk->GetPreviewDraftSlots()[0].IsValid());
     Confirm->OnClicked.Broadcast();
     TestTrue(TEXT("Confirm fills first slot"), Desk->GetPreviewDraftSlots()[0] == Entries[0].Preparation);
-    auto* SlotRow = Cast<UHorizontalBox>(Desk->GetWidgetFromName(TEXT("Box_PreparationSlots")));
+    auto* SlotRow = Cast<UHorizontalBox>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Box_PreparationSlots")));
     auto* Slot0 = SlotRow ? Cast<UPreparationSlotWidgetBase>(SlotRow->GetChildAt(0)) : nullptr;
     auto* Label0 = Slot0 ? Cast<UTextBlock>(Slot0->GetWidgetFromName(TEXT("Text_EmptyLabel"))) : nullptr;
     if (TestNotNull(TEXT("First slot label"), Label0))
@@ -958,7 +959,7 @@ bool FCommissionDeskPanTest::RunTest(const FString&)
     TestTrue(TEXT("Initialize UI-only draft"), Desk->InitializePreviewDraft(Commission, NPC, {}));
     const auto Slate = Desk->TakeWidget();
     auto* Content = Desk->GetWidgetFromName(TEXT("Canvas_DeskContent"));
-    auto* Row = Cast<UHorizontalBox>(Desk->GetWidgetFromName(TEXT("Box_PreparationSlots")));
+    auto* Row = Cast<UHorizontalBox>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Box_PreparationSlots")));
     if (!TestNotNull(TEXT("Movable desk exists"), Content) || !Row) return false;
     auto* Resident = Desk->GetPreparationPage();
     TestNotNull(TEXT("Page exists before click"), Resident);
@@ -1013,11 +1014,11 @@ bool FCommissionDispatchWaxButtonStatesTest::RunTest(const FString&)
     NPC->NPCID = TEXT("WaxButton.NPC");
     TestTrue(TEXT("Valid preview draft"), Desk->InitializePreviewDraft(Commission, NPC, {}));
     const auto Slate = Desk->TakeWidget();
-    auto* Artwork = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchActionArtwork")));
-    auto* Button = Cast<UButton>(Desk->GetWidgetFromName(TEXT("Button_DispatchAction")));
-    TestNull(TEXT("The old shared preparation frame is removed"), Desk->GetWidgetFromName(TEXT("Image_DecorPreparationFrame")));
-    auto* PreparationTop = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_PreparationDividerTop")));
-    auto* PreparationBottom = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_PreparationDividerBottom")));
+    auto* Artwork = Cast<UImage>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Image_DispatchActionArtwork")));
+    auto* Button = Cast<UButton>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Button_DispatchAction")));
+    TestNull(TEXT("The old shared preparation frame is removed"), Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Image_DecorPreparationFrame")));
+    auto* PreparationTop = Cast<UImage>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Image_PreparationDividerTop")));
+    auto* PreparationBottom = Cast<UImage>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Image_PreparationDividerBottom")));
     if (!TestNotNull(TEXT("Authored dispatch artwork"), Artwork)
         || !TestNotNull(TEXT("Dispatch action has a real hit target"), Button)
         || !TestNotNull(TEXT("Shared preparation top divider"), PreparationTop)
@@ -1026,9 +1027,9 @@ bool FCommissionDispatchWaxButtonStatesTest::RunTest(const FString&)
     auto* ButtonSlot = Cast<UCanvasPanelSlot>(Button->Slot);
     if (!TestNotNull(TEXT("Artwork canvas slot"), ArtworkSlot)
         || !TestNotNull(TEXT("Button canvas slot"), ButtonSlot)) return false;
-    const auto* RowSlot = CastChecked<UCanvasPanelSlot>(Desk->GetWidgetFromName(TEXT("Box_PreparationSlots"))->Slot);
+    const auto* RowSlot = CastChecked<UCanvasPanelSlot>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Box_PreparationSlots"))->Slot);
     TestTrue(TEXT("The three existing selection positions retain their layout"),
-        RowSlot->GetPosition().Equals(FVector2D(881.530f, 623.183f), .05f)
+        (RowSlot->GetPosition() + FVector2D(852.f,80.f)).Equals(FVector2D(881.530f, 623.183f), .05f)
         && RowSlot->GetSize().Equals(FVector2D(651.f, 216.637f), .05f));
     for (UImage* Divider : {PreparationTop, PreparationBottom})
     {
@@ -1056,8 +1057,8 @@ bool FCommissionDispatchWaxButtonStatesTest::RunTest(const FString&)
     TestTrue(TEXT("Native button states do not switch the image instantly"),
         FBox2f(Style.Normal.GetUVRegion()) == FBox2f(Style.Hovered.GetUVRegion())
         && FBox2f(Style.Normal.GetUVRegion()) == FBox2f(Style.Pressed.GetUVRegion()));
-    auto* Hover = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchAction_Hover")));
-    auto* Press = Cast<UImage>(Desk->GetWidgetFromName(TEXT("Image_DispatchAction_Pressed")));
+    auto* Hover = Cast<UImage>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Image_DispatchAction_Hover")));
+    auto* Press = Cast<UImage>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("Image_DispatchAction_Pressed")));
     if (!TestNotNull(TEXT("Hover crossfade layer"), Hover)
         || !TestNotNull(TEXT("Pressed crossfade layer"), Press)) return false;
     auto* HoverTexture = Cast<UTexture2D>(Hover->GetBrush().GetResourceObject());
@@ -1205,8 +1206,8 @@ bool FCommissionDeskGeometryTest::RunTest(const FString&)
                 const FString Path = FPaths::ProjectSavedDir() / TEXT("Automation/CommissionDeskPan") / (FString(Name) + TEXT(".png"));
                 TestTrue(TEXT("Native preparation region captured"), FFileHelper::SaveArrayToFile(PNG, *Path));
             };
-            auto* First = Cast<UPreparationSlotWidgetBase>(Desk->GetWidgetFromName(TEXT("PreparationSlot_1")));
-            auto* Second = Cast<UPreparationSlotWidgetBase>(Desk->GetWidgetFromName(TEXT("PreparationSlot_2")));
+            auto* First = Cast<UPreparationSlotWidgetBase>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("PreparationSlot_1")));
+            auto* Second = Cast<UPreparationSlotWidgetBase>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("PreparationSlot_2")));
             if (First && Second)
             {
                 CaptureSlots(TEXT("PrintedCard_Empty"));
@@ -1245,7 +1246,7 @@ bool FCommissionDeskGeometryTest::RunTest(const FString&)
         TestTrue(TEXT("Only 70 logical pixels of sheet visible at origin"), FMath::IsNearlyEqual((Max.X-SheetStart.X)/View.Scale, 70.f, 1.f));
         for (int32 I=0; I<3; ++I)
         {
-            auto* Child = Cast<UUserWidget>(Desk->GetWidgetFromName(FName(*FString::Printf(TEXT("PreparationSlot_%d"), I+1))));
+            auto* Child = Cast<UUserWidget>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(FName(*FString::Printf(TEXT("PreparationSlot_%d"), I+1))));
             auto* Button = Child ? Cast<UButton>(Child->GetWidgetFromName(TEXT("Button_PreparationSlot"))) : nullptr;
             if (!Button) return false;
             const auto Geometry = Button->GetCachedGeometry();
@@ -1296,7 +1297,7 @@ bool FCommissionDeskGeometryTest::RunTest(const FString&)
             }
             for (int32 J=1; J<=3; ++J)
             {
-                auto* Slot = Desk->GetWidgetFromName(FName(*FString::Printf(TEXT("PreparationSlot_%d"),J)));
+                auto* Slot = Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(FName(*FString::Printf(TEXT("PreparationSlot_%d"),J)));
                 const auto G = Slot->GetCachedGeometry();
                 const auto A = G.LocalToAbsolute(FVector2D::ZeroVector), B = G.LocalToAbsolute(G.GetLocalSize());
                 TestTrue(TEXT("All three slots retained inside clipped view"), A.X >= Min.X-1 && B.X <= Max.X+1 && A.Y >= Min.Y-1 && B.Y <= Max.Y+1);
@@ -1354,6 +1355,57 @@ bool FCommissionDeskDesignerTest::RunTest(const FString&)
     if (!RuntimeSize) return false;
     TestEqual(TEXT("Runtime remains fixed width"), RuntimeSize->GetWidthOverride(), 1920.f);
     TestTrue(TEXT("Runtime always clips"), RuntimeSize->GetClipping() == EWidgetClipping::ClipToBoundsAlways);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPreparationRemoveInkTest,
+    "Dispatch.Widget.CommissionDispatch.RemovePreparation", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPreparationRemoveInkTest::RunTest(const FString&)
+{
+    auto* Desk = MakeDesk();
+    if (!Desk) return false;
+    auto* Commission = NewObject<UCommissionDefinition>(); Commission->CommissionID = TEXT("Remove.Commission"); Commission->MaxPreparationSlots = 3;
+    auto* NPC = NewObject<UNPCDefinition>(); NPC->NPCID = TEXT("Remove.NPC");
+    FCommissionPreparationViewData A, B;
+    A.Preparation.Type = B.Preparation.Type = ECommissionPreparationType::Item;
+    A.Preparation.ContentID = TEXT("Remove.A"); B.Preparation.ContentID = TEXT("Remove.B");
+    A.DisplayName = FText::FromString(TEXT("绷带")); B.DisplayName = FText::FromString(TEXT("口粮"));
+    Desk->InitializePreviewDraft(Commission, NPC, {A, B});
+    const auto Slate = Desk->TakeWidget();
+    auto* Slot = Cast<UPreparationSlotWidgetBase>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("PreparationSlot_1")));
+    auto* Remove = Slot ? Cast<UButton>(Slot->GetWidgetFromName(TEXT("Button_ClearPreparation"))) : nullptr;
+    if (!TestNotNull(TEXT("Filled card provides a remove button"), Remove)) return false;
+    TestTrue(TEXT("Empty card hides remove"), Remove->GetVisibility() == ESlateVisibility::Collapsed);
+    Desk->SelectPreparationSlot(0); Desk->ChoosePreviewPreparation(0);
+    Desk->SelectPreparationSlot(1); Desk->ChoosePreviewPreparation(1);
+    TestTrue(TEXT("Only filled card shows remove"), Remove->GetVisibility() == ESlateVisibility::Visible);
+    auto Window = SNew(SVirtualWindow).Size(FVector2D(1920,1080)); Window->SetContent(Slate);
+    FHittestGrid Grid; FWidgetRenderer Renderer(true);
+    auto* Target = FWidgetRenderer::CreateTargetFor(FVector2D(1920,1080), TF_Bilinear, true);
+    Renderer.DrawWindow(Target, Grid, Window, 1.f, FVector2D(1920,1080), 0.f); FlushRenderingCommands();
+    const auto Geometry = Remove->GetCachedGeometry(); const auto Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize()*.5f);
+    auto Bubble = Grid.GetBubblePath(Center, 0.f, false); FWidgetPath Path(Bubble);
+    bool Hit = false; for (const auto& Entry : Bubble) Hit |= Entry.Widget == Remove->GetCachedWidget();
+    if (!TestTrue(TEXT("Cross is independently clickable above card"), Hit)) return false;
+    TArray<FColor> Pixels; Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels);
+    const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/CommissionDeskPan/RemovePreparation_1920x1080.bmp");
+    FFileHelper::CreateBitmap(*File, 1920, 1080, Pixels.GetData());
+    const FPointerEvent Move(0,Center,Center,TSet<FKey>(),EKeys::Invalid,0.f,FModifierKeysState());
+    Remove->GetCachedWidget()->OnMouseEnter(Geometry, Move);
+    TSet<FKey> Keys; Keys.Add(EKeys::LeftMouseButton);
+    FSlateApplication::Get().RoutePointerDownEvent(Path, FPointerEvent(0,Center,Center,Keys,EKeys::LeftMouseButton,0.f,FModifierKeysState()));
+    FSlateApplication::Get().RoutePointerUpEvent(Path, FPointerEvent(0,Center,Center,TSet<FKey>(),EKeys::LeftMouseButton,0.f,FModifierKeysState()));
+    TestFalse(TEXT("Cross clears only its slot"), Desk->GetPreviewDraftSlots()[0].IsValid());
+    TestTrue(TEXT("Other item preserved"), Desk->GetPreviewDraftSlots()[1] == B.Preparation);
+    TestEqual(TEXT("Other selected slot preserved"), Desk->GetSelectedPreparationSlotIndex(), 1);
+    TestFalse(TEXT("Remove never opens delivery sheet"), Desk->IsPreparationPageOpen());
+    TestTrue(TEXT("Cross disappears when empty"), Remove->GetVisibility() == ESlateVisibility::Collapsed);
+    Desk->SelectPreparationSlot(2);
+    TestTrue(TEXT("Removed item is available for another slot"), Desk->ChoosePreviewPreparation(0));
+    TestTrue(TEXT("Confirm remains valid"), Desk->RequestPreviewDispatch());
+    auto* Last = Cast<UPreparationSlotWidgetBase>(Desk->GetPage(ECommissionDispatchPageMode::Preparation)->FindPageWidget(TEXT("PreparationSlot_3")));
+    auto* LastRemove = Cast<UButton>(Last->GetWidgetFromName(TEXT("Button_ClearPreparation")));
+    LastRemove->OnClicked.Broadcast();
+    TestTrue(TEXT("Confirmed draft cannot be edited by remove"), Desk->GetPreviewDraftSlots()[2] == A.Preparation);
     return true;
 }
 #endif

@@ -52,6 +52,20 @@ bool UNPCInfoComponent::SetCurrentState(const ENPCCurrentState NewState)
 	return true;
 }
 
+bool UNPCInfoComponent::SetMoodState(const ENPCMoodState NewState)
+{
+	if (NPCInfo.MoodState == NewState)
+	{
+		return false;
+	}
+
+	const FNPCInfo Previous = NPCInfo;
+	NPCInfo.MoodState = NewState;
+	OnNPCInfoChanged.Broadcast(Previous, NPCInfo);
+	OnNPCInfoChangedNative.Broadcast(Previous, NPCInfo);
+	return true;
+}
+
 bool UNPCInfoComponent::SetTrustLevel(const ENPCTrustLevel NewLevel)
 {
 	if (NPCInfo.TrustLevel == NewLevel)

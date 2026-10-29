@@ -245,6 +245,13 @@ FQuestInfo ANoticeBoard::MakeQuestInfoFromNoticeQuest(const FNoticeQuest& Quest)
 	QuestInfo.QuestDescription = Quest.Description;
 	QuestInfo.QuestMeta = Quest.QuestMeta;
 	QuestInfo.QuestLocation = Quest.QuestLocation;
+	if (Quest.Commission)
+	{
+		const FCommissionPresentation Presentation = Quest.Commission->GetResolvedPresentation();
+		QuestInfo.QuestRequester = Presentation.Requester;
+		QuestInfo.QuestReward = Presentation.Reward;
+		QuestInfo.QuestSpecialRequirements = Quest.Commission->SpecialRequirements;
+	}
 	QuestInfo.QuestListIcon = Quest.QuestListIcon;
 	QuestInfo.QuestDetailImage = Quest.QuestDetailImage;
 	QuestInfo.QuestMapImage = Quest.QuestMapImage;

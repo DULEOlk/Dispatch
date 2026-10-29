@@ -1,4 +1,4 @@
-#include "CommissionCardEffectsCommandlet.h"
+﻿#include "CommissionCardEffectsCommandlet.h"
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Image.h"
@@ -523,6 +523,45 @@ int32 RepairPreparationSlotVisual()
 }
 
 int32 OrganizeCommissionDispatchBlueprint();
+int32 SplitCommissionDispatchPages();
+int32 ImprovePreparationColumnDividers();
+int32 ArrangeDispatchInProgressLayout(bool bInspectOnly);
+int32 SquareDispatchCarriedItemSlots();
+int32 AddCarriedEmptyPatterns();
+int32 OrganizeInProgressBindings();
+int32 ArrangeCompletedPage();
+int32 AlignCompletedPage();
+int32 ReplaceDispatchStamps();
+int32 AddProgressStampEstimate();
+int32 AddObservationEmptyDecoration();
+int32 AuditDecoratedDispatchPages();
+int32 TunePreparationBannerInk();
+int32 AddAwaitingReportStamp();
+int32 AuditNotebookMetaLayout();
+int32 RestoreNotebookCornerImage();
+int32 AuditNotebookReadingSpace();
+int32 MigrateLegacyQuestArt(bool bApply);
+int32 AuthorNotebookNPCAssociations();
+int32 ScaleNPCPortraits();
+int32 MoveVerticalInkBehindPageText();
+int32 ApplyNotebookReadingSpace();
+int32 SplitNotebookMetaFields();
+int32 TuneDispatchDescriptionLayout();
+int32 AddNotebookOrnaments();
+int32 AuditNotebookOrnamentLayout();
+int32 OrganizeDecoratedDispatchPages();
+int32 CleanupDispatchDataWidgets();
+int32 AuditExistingDispatchData();
+int32 ImportDispatchReferenceAssets();
+int32 ScaleCarriedEmptyPatterns(float PatternScale);
+int32 AuthorRelatedObservationRow();
+int32 TuneRelatedObservationRow();
+int32 CompactRelatedObservationRow();
+int32 ArrangeReferenceObservationRows();
+int32 ShortenObservationDividers();
+int32 InstallObservationScrollbar();
+int32 PreviewRelatedObservationRow();
+int32 InstallPreparationRemoveButton();
 int32 AuthorPreparationPrintedCard();
 int32 TunePreparationPrintedCard();
 int32 EnhancePreparationSlotCorners();
@@ -541,6 +580,52 @@ int32 InstallUserClipPreparationCard();
 
 int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
 {
+    if (FParse::Param(*Params, TEXT("MoveVerticalInkBehindPageText"))) return MoveVerticalInkBehindPageText();
+    if (FParse::Param(*Params, TEXT("AuthorNotebookNPCAssociations"))) return AuthorNotebookNPCAssociations();
+    if (FParse::Param(*Params, TEXT("ScaleNPCPortraits"))) return ScaleNPCPortraits();
+    if (FParse::Param(*Params, TEXT("AuditLegacyQuestArt"))) return MigrateLegacyQuestArt(false);
+    if (FParse::Param(*Params, TEXT("MigrateLegacyQuestArt"))) return MigrateLegacyQuestArt(true);
+    if (FParse::Param(*Params, TEXT("AuthorObservationRow"))) return AuthorRelatedObservationRow();
+    if (FParse::Param(*Params, TEXT("TuneObservationRow"))) return TuneRelatedObservationRow();
+    if (FParse::Param(*Params, TEXT("CompactObservationRows"))) return CompactRelatedObservationRow();
+    if (FParse::Param(*Params, TEXT("ArrangeReferenceObservationRows"))) return ArrangeReferenceObservationRows();
+    if (FParse::Param(*Params, TEXT("ShortenObservationDividers"))) return ShortenObservationDividers();
+    if (FParse::Param(*Params, TEXT("InstallObservationScrollbar"))) return InstallObservationScrollbar();
+    if (FParse::Param(*Params, TEXT("PreviewObservationRow"))) return PreviewRelatedObservationRow();
+    if (FParse::Param(*Params, TEXT("SquareCarriedItemSlots"))) return SquareDispatchCarriedItemSlots();
+    if (FParse::Param(*Params, TEXT("AddCarriedEmptyPatterns"))) return AddCarriedEmptyPatterns();
+    if (FParse::Param(*Params, TEXT("OrganizeInProgressBindings"))) return OrganizeInProgressBindings();
+    if (FParse::Param(*Params, TEXT("ArrangeCompletedPage"))) return ArrangeCompletedPage();
+    if (FParse::Param(*Params, TEXT("AlignCompletedPage"))) return AlignCompletedPage();
+    if (FParse::Param(*Params, TEXT("ReplaceDispatchStamps"))) return ReplaceDispatchStamps();
+    if (FParse::Param(*Params, TEXT("AddProgressStampEstimate"))) return AddProgressStampEstimate();
+    if (FParse::Param(*Params, TEXT("AddObservationEmptyDecoration"))) return AddObservationEmptyDecoration();
+    if (FParse::Param(*Params, TEXT("AuditDecoratedPages"))) return AuditDecoratedDispatchPages();
+    if (FParse::Param(*Params, TEXT("TunePreparationBannerInk"))) return TunePreparationBannerInk();
+    if (FParse::Param(*Params, TEXT("AddAwaitingReportStamp"))) return AddAwaitingReportStamp();
+    if (FParse::Param(*Params, TEXT("AuditNotebookMetaLayout"))) return AuditNotebookMetaLayout();
+    if (FParse::Param(*Params, TEXT("RestoreNotebookCornerImage"))) return RestoreNotebookCornerImage();
+    if (FParse::Param(*Params, TEXT("AuditNotebookReadingSpace"))) return AuditNotebookReadingSpace();
+    if (FParse::Param(*Params, TEXT("ApplyNotebookReadingSpace"))) return ApplyNotebookReadingSpace();
+    if (FParse::Param(*Params, TEXT("SplitNotebookMetaFields"))) return SplitNotebookMetaFields();
+    if (FParse::Param(*Params, TEXT("TuneDispatchDescriptionLayout"))) return TuneDispatchDescriptionLayout();
+    if (FParse::Param(*Params, TEXT("AddNotebookOrnaments"))) return AddNotebookOrnaments();
+    if (FParse::Param(*Params, TEXT("AuditNotebookOrnamentLayout"))) return AuditNotebookOrnamentLayout();
+    if (FParse::Param(*Params, TEXT("OrganizeDecoratedPages"))) return OrganizeDecoratedDispatchPages();
+    if (FParse::Param(*Params, TEXT("CleanupDispatchDataWidgets"))) return CleanupDispatchDataWidgets();
+    if (FParse::Param(*Params, TEXT("AuditExistingDispatchData"))) return AuditExistingDispatchData();
+    if (FParse::Param(*Params, TEXT("ImportDispatchReferenceAssets"))) return ImportDispatchReferenceAssets();
+    if (FParse::Param(*Params, TEXT("ScaleCarriedEmptyPatterns")))
+    {
+        float PatternScale=1.5f;
+        FParse::Value(*Params,TEXT("PatternScale="),PatternScale);
+        return ScaleCarriedEmptyPatterns(PatternScale);
+    }
+    if (FParse::Param(*Params, TEXT("InspectInProgressLayout"))) return ArrangeDispatchInProgressLayout(true);
+    if (FParse::Param(*Params, TEXT("ArrangeInProgressLayout"))) return ArrangeDispatchInProgressLayout(false);
+    if (FParse::Param(*Params, TEXT("ImprovePreparationColumnDividers"))) return ImprovePreparationColumnDividers();
+    if (FParse::Param(*Params, TEXT("SplitDispatchPages"))) return SplitCommissionDispatchPages();
+    if (FParse::Param(*Params, TEXT("InstallPreparationRemoveButton"))) return InstallPreparationRemoveButton();
     if (FParse::Param(*Params, TEXT("UseSharedPreparationDividers"))) return UseSharedPreparationDividers();
     if (FParse::Param(*Params, TEXT("InstallUserClipPreparationCard"))) return InstallUserClipPreparationCard();
     if (FParse::Param(*Params, TEXT("InstallWeatheredPreparationCard"))) return InstallWeatheredPreparationCard();
@@ -564,9 +649,11 @@ int32 UCommissionCardEffectsCommandlet::Main(const FString& Params)
     if (FParse::Param(*Params, TEXT("RepairPreparationSlotHitTarget"))) return RepairPreparationSlotHitTarget();
     if (FParse::Param(*Params, TEXT("AddPreparationSlotTransition"))) return AddPreparationSlotTransition();
     if (FParse::Param(*Params, TEXT("OrganizeDispatch"))) return OrganizeCommissionDispatchBlueprint();
-    if (FParse::Param(*Params, TEXT("InspectDispatch")))
+    if (FParse::Param(*Params, TEXT("InspectDispatch")) || FParse::Param(*Params, TEXT("InspectCompletedLayout")))
     {
-        auto* DispatchBP = LoadObject<UWidgetBlueprint>(nullptr, TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
+        auto* DispatchBP = LoadObject<UWidgetBlueprint>(nullptr, FParse::Param(*Params, TEXT("InspectCompletedLayout"))
+            ? TEXT("/Game/BluePrints/Widget/Menu/Quest/DispatchPages/WBP_DispatchPage_Completed")
+            : TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch"));
         if (!DispatchBP || !DispatchBP->WidgetTree) return 1;
         UE_LOG(LogTemp, Display, TEXT("DispatchInspect Parent=%s Animations=%d"), *GetPathNameSafe(DispatchBP->ParentClass), DispatchBP->Animations.Num());
         DispatchBP->WidgetTree->ForEachWidget([](UWidget* W)

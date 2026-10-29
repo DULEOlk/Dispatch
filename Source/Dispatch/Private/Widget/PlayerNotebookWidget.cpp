@@ -1,4 +1,7 @@
-#include "Widget/PlayerNotebookWidget.h"
+﻿#include "Widget/PlayerNotebookWidget.h"
+#include "NotebookPageTextLayout.h"
+#include "CommissionIllustrationLayout.h"
+#include "NotebookHeadingLayout.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Characters/PlayerCharacter.h"
@@ -46,6 +49,11 @@ const FName SimpleClueTestD(TEXT("Clue.NotebookTest.D"));
 constexpr float NotebookTabDrawoutSourceWidth = 268.0f;
 constexpr float NotebookTabOriginalSourceWidth = 256.0f;
 constexpr float NotebookTabFixedRootInsetPixels = 12.0f;
+void UpdateDetailWatermark(UPlayerNotebookWidget* Notebook,bool bHasContent)
+{
+    if(auto* Image=Cast<UImage>(Notebook->GetWidgetFromName(TEXT("Image_DecorPageRosetteRight"))))
+        Image->SetRenderOpacity(bHasContent?.25f:1.f);
+}
 }
 
 float UPlayerNotebookWidget::ResolveQuestTabBodyOffset(
@@ -734,11 +742,15 @@ void UPlayerNotebookWidget::NativeConstruct()
 		BuildCluePage(Writing->GetCurrentDay());
 	}
 	ActivateModalPresentation(Cast<ADispatchPlayerController>(GetOwningPlayer()));
+	BindCommissionRecordSources();
+	RefreshCommissionRecords();
 }
 
 void UPlayerNotebookWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+    UpdateDetailWatermark(this,Panel_QuestDetailContent && Panel_QuestDetailContent->GetVisibility()!=ESlateVisibility::Collapsed
+        && Panel_QuestDetailContent->GetVisibility()!=ESlateVisibility::Hidden);
 
 	InitializeCommissionFilterInteraction();
 	ResolveNotebookTabBindings();
@@ -748,6 +760,8 @@ void UPlayerNotebookWidget::NativePreConstruct()
 
 void UPlayerNotebookWidget::NativeDestruct()
 {
+    UnbindCommissionRecordSources();
+    CloseQuestDispatchPage();
 	UnbindCommissionFilterButtons();
 	UnbindNotebookTabInteraction();
 	ClearClueInferenceTimer();
@@ -766,6 +780,8 @@ void UPlayerNotebookWidget::NativeDestruct()
 void UPlayerNotebookWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+    if(!OpenDispatchPage && Panel_QuestDetailContent && Panel_QuestDetailContent->IsVisible())
+        AlignNotebookHeading(WidgetTree,Text_Title);
 
 	auto TickTabBody = [InDeltaTime](
 		UImage* BodyImage,
@@ -1645,8 +1661,12 @@ void UPlayerNotebookWidget::EnsureModalBackground()
 
 void UPlayerNotebookWidget::BuildQuestList(const TArray<FQuestInfo>& QuestArray)
 {
-	QuestRecords = QuestArray;
-	RebuildFilteredQuestList();
+    CloseQuestDispatchPage();
+	for (auto It=QuestDispatchPresentations.CreateIterator();It;++It)
+        if (!QuestArray.ContainsByPredicate([&](const FQuestInfo& Row){return Row.QuestID==It.Key();})) It.RemoveCurrent();
+	BaseQuestRecords = QuestArray;
+    AssociatedCommissionRecords.Reset();
+    RefreshCommissionRecords();
 }
 
 void UPlayerNotebookWidget::RebuildFilteredQuestList()
@@ -1658,7 +1678,7 @@ void UPlayerNotebookWidget::RebuildFilteredQuestList()
 		if (QuestItem)
 		{
 			QuestItem->OnQuestItemClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
-			QuestItem->OnQuestStatusTagClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
+			QuestItem->OnQuestStatusTagClicked.RemoveDynamic(this, &ThisClass::HandleQuestStatusTagClicked);
 		}
 	}
 	RegisteredQuestItems.Reset();
@@ -1679,7 +1699,15 @@ void UPlayerNotebookWidget::RebuildFilteredQuestList()
 
 	UCanvasPanelSlot* QuestViewportSlot = Cast<UCanvasPanelSlot>(ScrollBox_QuestList->Slot);
 	float RequiredQuestViewportWidth = QuestViewportSlot ? QuestViewportSlot->GetSize().X : 0.f;
-	for (const FQuestInfo& QuestData : QuestRecords)
+    TArray<FQuestInfo> DisplayRecords=QuestRecords;
+    if(SelectedCommissionFilterIndex==1)
+        DisplayRecords.StableSort([](const FQuestInfo& A,const FQuestInfo& B)
+        {
+            const bool ReadyA=A.NotebookStage==EQuestNotebookStage::Active && A.bAwaitingReport;
+            const bool ReadyB=B.NotebookStage==EQuestNotebookStage::Active && B.bAwaitingReport;
+            return ReadyA && !ReadyB;
+        });
+	for (const FQuestInfo& QuestData : DisplayRecords)
 	{
 		EQuestNotebookStage Stage = QuestData.NotebookStage;
 		if (Stage == EQuestNotebookStage::Unspecified)
@@ -1919,8 +1947,8 @@ bool UPlayerNotebookWidget::RegisterQuestItem(UQuestListItemWidget* QuestItem)
 	RegisteredQuestItems.Add(QuestItem);
 	QuestItem->OnQuestItemClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
 	QuestItem->OnQuestItemClicked.AddDynamic(this, &ThisClass::HandleQuestItemClicked);
-	QuestItem->OnQuestStatusTagClicked.RemoveDynamic(this, &ThisClass::HandleQuestItemClicked);
-	QuestItem->OnQuestStatusTagClicked.AddDynamic(this, &ThisClass::HandleQuestItemClicked);
+	QuestItem->OnQuestStatusTagClicked.RemoveDynamic(this, &ThisClass::HandleQuestStatusTagClicked);
+	QuestItem->OnQuestStatusTagClicked.AddDynamic(this, &ThisClass::HandleQuestStatusTagClicked);
 	return true;
 }
 
@@ -1967,6 +1995,11 @@ void UPlayerNotebookWidget::ClearQuestSelection()
 	{
 		Text_Meta->SetText(FText::GetEmpty());
 	}
+    if(Text_QuestSpecialRequirements)Text_QuestSpecialRequirements->SetText(FText::GetEmpty());
+	for (UTextBlock* Value : {Text_QuestRequester.Get(), Text_QuestLocation.Get(), Text_QuestReward.Get()})
+	{
+		if (Value) { Value->SetText(FText::GetEmpty()); Value->SetToolTipText(FText::GetEmpty()); }
+	}
 	if (QuestDetailImage)
 	{
 		QuestDetailImage->SetVisibility(ESlateVisibility::Collapsed);
@@ -1979,6 +2012,7 @@ void UPlayerNotebookWidget::ClearQuestSelection()
 	{
 		Panel_QuestDetailContent->SetVisibility(ESlateVisibility::Collapsed);
 	}
+    UpdateDetailWatermark(this,false);
 }
 
 #undef LOCTEXT_NAMESPACE
@@ -1988,20 +2022,131 @@ void UPlayerNotebookWidget::HandleQuestItemClicked(UQuestListItemWidget* QuestIt
 	SelectQuestItem(QuestItem);
 }
 
+void UPlayerNotebookWidget::HandleQuestStatusTagClicked(UQuestListItemWidget* QuestItem)
+{
+    OpenQuestDispatchPage(QuestItem);
+}
+
+void UPlayerNotebookWidget::SetQuestDispatchPresentation(FName QuestID, const FCommissionDispatchPresentation& Data)
+{
+    if (!QuestID.IsNone()) QuestDispatchPresentations.Add(QuestID,Data);
+}
+
+bool UPlayerNotebookWidget::OpenQuestDispatchPage(UQuestListItemWidget* QuestItem)
+{
+    if (!IsValid(QuestItem) || !RegisteredQuestItems.Contains(QuestItem)) return false;
+    const FQuestInfo Row=QuestItem->GetQuestData();
+    if (Row.NotebookStage!=EQuestNotebookStage::Active && Row.NotebookStage!=EQuestNotebookStage::Completed) return false;
+    if (OpenDispatchPage) return SelectedQuestItem==QuestItem;
+    auto* Root=WidgetTree?Cast<UCanvasPanel>(WidgetTree->RootWidget):nullptr;
+    if (!Root) return false;
+    auto* PageClass=LoadClass<UCommissionDispatchUIBase>(nullptr,
+        TEXT("/Game/BluePrints/Widget/Menu/Quest/WBP_CommissionDispatch.WBP_CommissionDispatch_C"));
+    if (!PageClass) return false;
+    auto* Page=CreateWidget<UCommissionDispatchUIBase>(this,PageClass,TEXT("NotebookCommissionPage"));
+    if (!Page) return false;
+    FCommissionDispatchPresentation Data;
+    ReadQuestDispatchPresentation(Row.QuestID,Data);
+    // Row content is sufficient to open older records without inventing an NPC or a result.
+    if(Data.CommissionTitle.IsEmpty())Data.CommissionTitle=Row.QuestTitle;
+    if (Data.CommissionDescription.IsEmpty()) Data.CommissionDescription=Row.QuestDescription;
+    if (!Data.CommissionImage) Data.CommissionImage=Row.QuestDetailImage.LoadSynchronous();
+    if (Data.ReturnedDay<=0) Data.ReturnedDay=Row.CompletedDay;
+    if (Data.CurrentDay<=0)
+        if (const auto* Calendar=ResolveDailyWritingSubsystem()) Data.CurrentDay=Calendar->GetCurrentDay();
+    if (Data.NPCName.IsEmpty()) Data.NPCName=FText::FromString(TEXT("执行人信息未记录"));
+    if (Data.NPCHealth.IsEmpty()) Data.NPCHealth=FText::FromString(TEXT("—"));
+    if (Data.NPCBody.IsEmpty()) Data.NPCBody=FText::FromString(TEXT("—"));
+    if (Data.NPCState.IsEmpty()) Data.NPCState=FText::FromString(TEXT("—"));
+    if (Data.NPCTrust.IsEmpty()) Data.NPCTrust=FText::FromString(TEXT("—"));
+    Page->ApplyPresentation(Data);
+    OpenDispatchQuestID=Row.QuestID;
+    PinOpenDispatchSource(Row.QuestID);
+    Page->SetPageMode(Row.NotebookStage==EQuestNotebookStage::Active
+        ? ECommissionDispatchPageMode::InProgress:ECommissionDispatchPageMode::Completed);
+    SelectQuestItem(QuestItem);
+    DispatchHiddenWidgets.Reset();
+    for (auto* Child:Root->GetAllChildren())
+    {
+        DispatchHiddenWidgets.Add(Child,Child->GetVisibility());
+        Child->SetVisibility(ESlateVisibility::Collapsed);
+    }
+    auto* PageSlot=Root->AddChildToCanvas(Page);
+    PageSlot->SetAnchors(FAnchors(0,0,1,1));
+    PageSlot->SetOffsets(FMargin(0));
+    PageSlot->SetZOrder(1000);
+    OpenDispatchPage=Page;
+    Page->OnCommissionDispatchReturnRequestedNative.AddUObject(this,&ThisClass::CloseQuestDispatchPage);
+    if (GetOwningPlayer()) Page->SetUserFocus(GetOwningPlayer());
+    return true;
+}
+
+void UPlayerNotebookWidget::CloseQuestDispatchPage()
+{
+    OpenDispatchQuestID=NAME_None;
+    bHasOpenDispatchSource=false;
+    OpenDispatchSourceRecord=FNotebookCommissionRecord();
+    if (!OpenDispatchPage) return;
+    auto* Page=OpenDispatchPage.Get();
+    Page->OnCommissionDispatchReturnRequestedNative.RemoveAll(this);
+    Page->RemoveFromParent();
+    Page->Rename(nullptr,GetTransientPackage(),REN_DontCreateRedirectors|REN_NonTransactional);
+    OpenDispatchPage=nullptr;
+    for (const auto& Pair:DispatchHiddenWidgets) if (IsValid(Pair.Key)) Pair.Key->SetVisibility(Pair.Value);
+    DispatchHiddenWidgets.Reset();
+    if (GetOwningPlayer())
+    {
+        auto* Focus=SelectedQuestItem?SelectedQuestItem->GetWidgetFromName(TEXT("Button_StatusTag")):nullptr;
+        if (Focus) Focus->SetUserFocus(GetOwningPlayer());
+        else SetUserFocus(GetOwningPlayer());
+    }
+}
+
+FReply UPlayerNotebookWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry,const FKeyEvent& Event)
+{
+    if (OpenDispatchPage && Event.GetKey()==EKeys::Escape)
+    {
+        CloseQuestDispatchPage();
+        return FReply::Handled();
+    }
+    return Super::NativeOnPreviewKeyDown(Geometry,Event);
+}
+
 void UPlayerNotebookWidget::PopulateQuestDetails(const FQuestInfo& QuestData)
 {
+    UpdateDetailWatermark(this,true);
 	if (Text_Title)
 	{
 		Text_Title->SetText(QuestData.QuestTitle);
+        Text_Title->SetJustification(ETextJustify::Center);
 	}
 	if (Text_Description)
 	{
-		Text_Description->SetText(QuestData.QuestDescription);
+		Text_Description->SetText(IndentNotebookParagraphs(QuestData.QuestDescription));
+		FitNotebookPageText(Text_Description,20,true);
 	}
 	if (Text_Meta)
 	{
 		Text_Meta->SetText(QuestData.QuestMeta);
 	}
+	auto SetDetailValue = [](UTextBlock* Widget, const FText& Value)
+	{
+		if (!Widget) return;
+		Widget->SetText(Value.IsEmpty() ? FText::FromString(TEXT("—")) : Value);
+		Widget->SetToolTipText(Value);
+	};
+	SetDetailValue(Text_QuestRequester, QuestData.QuestRequester);
+	SetDetailValue(Text_QuestLocation, QuestData.QuestLocation);
+	SetDetailValue(Text_QuestReward, QuestData.QuestReward);
+    // Bind by widget identity, never by editable placeholder copy.
+    if(!Text_QuestSpecialRequirements && WidgetTree)
+        Text_QuestSpecialRequirements=Cast<UTextBlock>(WidgetTree->FindWidget(TEXT("TextBlock_2")));
+    if(Text_QuestSpecialRequirements)
+    {
+        Text_QuestSpecialRequirements->SetText(QuestData.QuestSpecialRequirements.IsEmpty()
+            ? NSLOCTEXT("Notebook", "NoSpecialRequirements", "暂无要求") : QuestData.QuestSpecialRequirements);
+        FitNotebookPageText(Text_QuestSpecialRequirements,16);
+    }
 
 	ApplyQuestTexture(
 		QuestDetailImage,
@@ -2062,5 +2207,6 @@ void UPlayerNotebookWidget::ApplyQuestTexture(
 	}
 
 	TargetImage->SetBrushFromTexture(LoadedTexture);
+	if(FCString::Strcmp(FieldName,TEXT("QuestDetailImage"))==0 || FCString::Strcmp(FieldName,TEXT("QuestMapImage"))==0)FitCommissionIllustration(TargetImage);
 	TargetImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 }

@@ -20,6 +20,7 @@ class SListView;
 
 enum class EStoryWorkspacePreviewType : uint8
 {
+	// Legacy internal value, no longer offered by the preview selector.
 	ClueNotebook,
 	CommissionDispatch,
 	PlayerNotebook
@@ -120,7 +121,7 @@ private:
 	FDelegateHandle PreviewStateChangedHandle;
 	EStoryUIPreviewState PreviewState = EStoryUIPreviewState::Stopped;
 	EStoryWorkspacePreviewType SelectedPreviewType =
-		EStoryWorkspacePreviewType::ClueNotebook;
+		EStoryWorkspacePreviewType::PlayerNotebook;
 
 	TArray<TSharedPtr<FStoryContentValidationMessage>> ValidationMessages;
 	TArray<FPathItem> DayChoices;

@@ -649,21 +649,21 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		Widget->SelectDayForTesting(Fixture.ForeignDay.Get()));
 	TestFalse(TEXT("A Clue outside the Catalog cannot be checked"),
 		Widget->SetClueCheckedForTesting(Fixture.ForeignClue.Get(), true));
-	TestFalse(TEXT("No Day and no Clues cannot start"),
+	TestTrue(TEXT("Unified notebook can start empty without Day or Clues"),
 		Widget->CanStartPreviewForTesting());
-	TestTrue(TEXT("Null Catalog Day entries produce an actionable error"),
+	TestFalse(TEXT("Unused standalone clue constraints do not block notebook: Null Catalog Day entries produce an actionable error"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
 			TEXT("Catalog Day entry")));
-	TestTrue(TEXT("Null Catalog Clue entries produce an actionable error"),
+	TestFalse(TEXT("Unused standalone clue constraints do not block notebook: Null Catalog Clue entries produce an actionable error"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
 			TEXT("Catalog Clue entry")));
-	TestTrue(TEXT("Null Catalog Inference entries produce an actionable error"),
+	TestFalse(TEXT("Unused standalone clue constraints do not block notebook: Null Catalog Inference entries produce an actionable error"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
 			TEXT("Catalog Inference entry")));
-	TestTrue(TEXT("Incomplete selection reports the missing Day"),
+	TestFalse(TEXT("Unused standalone clue constraints do not block notebook: Incomplete selection reports the missing Day"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
 			TEXT("Day <None> is required")));
-	TestTrue(TEXT("Incomplete selection reports the minimum Clue count"),
+	TestFalse(TEXT("Unused standalone clue constraints do not block notebook: Incomplete selection reports the minimum Clue count"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
 			TEXT("at least two clues")));
 	MutableSettings->PreviewMap.Reset();
@@ -673,10 +673,10 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		MutableSettings, InvalidIncompleteSettingsChange);
 	TestTrue(TEXT("Incomplete selection still exposes the authoritative Widget error"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
-			TEXT("Notebook Widget class <None> is required")));
+			TEXT("请选择有效的玩家记录本Widget类。")));
 	TestTrue(TEXT("Incomplete selection still exposes the authoritative map error"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
-			TEXT("Preview map <None> is required")));
+			TEXT("预览地图无法加载")));
 	MutableSettings->PreviewMap = DefaultPreviewMap;
 	MutableSettings->NotebookWidgetClass =
 		TSoftClassPtr<UPlayerNotebookWidget>(DefaultNotebookClassPath);
@@ -702,7 +702,7 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		Widget->SelectDayForTesting(Fixture.Day.Get()));
 	TestTrue(TEXT("The first registered Clue can be checked"),
 		Widget->SetClueCheckedForTesting(Fixture.ClueA.Get(), true));
-	TestFalse(TEXT("Fewer than two Clues disables Start"),
+	TestTrue(TEXT("Unified notebook accepts a single registered Clue"),
 		Widget->CanStartPreviewForTesting());
 	TestTrue(TEXT("The second registered Clue can be checked"),
 		Widget->SetClueCheckedForTesting(Fixture.ClueB.Get(), true));
@@ -723,7 +723,7 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 	FPropertyChangedEvent RestoredSettingsChange(nullptr);
 	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(
 		MutableSettings, RestoredSettingsChange);
-	TestTrue(TEXT("An unused invalid Catalog entry remains visible"),
+	TestFalse(TEXT("Unused standalone inference constraint does not become a notebook launch error"),
 		Widget->HasPreviewValidationErrorContainingForTesting(
 			TEXT("Catalog Inference entry")));
 	TestTrue(TEXT("A complete valid Catalog request enables Start"),
@@ -812,7 +812,7 @@ bool FStoryValidationPreviewTest::RunTest(const FString& Parameters)
 		Widget->GetClueChoiceCountForTesting(), 2);
 	TestFalse(TEXT("Catalog refresh prunes an unregistered checked Clue"),
 		Widget->IsClueCheckedForTesting(Fixture.ClueB.Get()));
-	TestFalse(TEXT("Pruned selection disables Start"),
+	TestTrue(TEXT("Remaining registered clue still permits whole-notebook preview"),
 		Widget->CanStartPreviewForTesting());
 	TestEqual(TEXT("Pruned selection hides the no-longer-satisfied Inference"),
 		Widget->GetMatchedInferenceCountForTesting(), 0);
@@ -889,9 +889,9 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 		.Campaign(Fixture.Campaign.Get())
 		.PreviewCoordinator(Coordinator);
 
-	TestEqual(TEXT("Validation page defaults to the existing clue preview"),
+	TestEqual(TEXT("Validation page defaults to the unified notebook"),
 		Widget->GetPreviewTypeForTesting(),
-		EStoryWorkspacePreviewType::ClueNotebook);
+		EStoryWorkspacePreviewType::PlayerNotebook);
 	TestTrue(TEXT("Commission dispatch can be selected as a second preview type"),
 		Widget->SetPreviewTypeForTesting(
 			EStoryWorkspacePreviewType::CommissionDispatch));

@@ -25,6 +25,7 @@ void UPreparationSelectionWidgetBase::NativeConstruct()
     if (Button_PreparationScrollUp) Button_PreparationScrollUp->OnClicked.AddUniqueDynamic(this, &ThisClass::HandlePreparationScrollUp);
     if (Button_PreparationScrollDown) Button_PreparationScrollDown->OnClicked.AddUniqueDynamic(this, &ThisClass::HandlePreparationScrollDown);
     RefreshDetail();
+    UpdateScrollThumb();
 }
 void UPreparationSelectionWidgetBase::NativeDestruct()
 {
@@ -43,6 +44,14 @@ void UPreparationSelectionWidgetBase::NativeTick(const FGeometry& MyGeometry, fl
 void UPreparationSelectionWidgetBase::UpdateScrollThumb()
 {
     if (!Scroll_Preparations || !Image_PreparationScrollTrack || !Image_PreparationScrollThumb) return;
+    const float End = Scroll_Preparations->GetScrollOffsetOfEnd();
+    const bool bCanScroll = End > .5f;
+    const auto ArtVisibility = bCanScroll ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden;
+    Image_PreparationScrollTrack->SetVisibility(ArtVisibility);
+    Image_PreparationScrollThumb->SetVisibility(ArtVisibility);
+    const auto ArrowVisibility = bCanScroll ? ESlateVisibility::Visible : ESlateVisibility::Hidden;
+    if (Button_PreparationScrollUp) Button_PreparationScrollUp->SetVisibility(ArrowVisibility);
+    if (Button_PreparationScrollDown) Button_PreparationScrollDown->SetVisibility(ArrowVisibility);
     const auto* TrackSlot = Cast<UCanvasPanelSlot>(Image_PreparationScrollTrack->Slot);
     auto* ThumbSlot = Cast<UCanvasPanelSlot>(Image_PreparationScrollThumb->Slot);
     if (!TrackSlot || !ThumbSlot) return;
@@ -52,7 +61,6 @@ void UPreparationSelectionWidgetBase::UpdateScrollThumb()
     const FVector2D ThumbSize(ThumbSlot->GetSize().X, ThumbHeight);
     if (!ThumbSlot->GetSize().Equals(ThumbSize, .25f)) ThumbSlot->SetSize(ThumbSize);
     const float Travel = FMath::Max(0.f, TrackHeight - ThumbHeight);
-    const float End = Scroll_Preparations->GetScrollOffsetOfEnd();
     const float Fraction = End > KINDA_SMALL_NUMBER
         ? FMath::Clamp(Scroll_Preparations->GetScrollOffset() / End, 0.f, 1.f) : 0.f;
     const FVector2D Position(ThumbSlot->GetPosition().X, TrackSlot->GetPosition().Y + Travel * Fraction);
@@ -74,7 +82,9 @@ void UPreparationSelectionWidgetBase::DragScrollThumb(const FVector2D& ScreenPos
 FReply UPreparationSelectionWidgetBase::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
     if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton
+        && Scroll_Preparations && Scroll_Preparations->GetScrollOffsetOfEnd() > .5f
         && Image_PreparationScrollTrack && Image_PreparationScrollThumb
+        && Image_PreparationScrollTrack->IsVisible()
         && Image_PreparationScrollTrack->GetCachedGeometry().IsUnderLocation(InMouseEvent.GetScreenSpacePosition()))
     {
         const float LocalY = Image_PreparationScrollTrack->GetCachedGeometry()

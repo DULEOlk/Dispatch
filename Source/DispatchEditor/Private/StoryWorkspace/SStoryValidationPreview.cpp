@@ -134,11 +134,9 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 		RefreshRequestValidation();
 	});
 	PreviewTypeChoices = {
+		MakeShared<EStoryWorkspacePreviewType>(EStoryWorkspacePreviewType::PlayerNotebook),
 		MakeShared<EStoryWorkspacePreviewType>(
-			EStoryWorkspacePreviewType::ClueNotebook),
-		MakeShared<EStoryWorkspacePreviewType>(
-			EStoryWorkspacePreviewType::CommissionDispatch),
-		MakeShared<EStoryWorkspacePreviewType>(EStoryWorkspacePreviewType::PlayerNotebook)};
+			EStoryWorkspacePreviewType::CommissionDispatch)};
 	if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = PreviewCoordinator.Pin())
 	{
 		PreviewState = Coordinator->GetState();

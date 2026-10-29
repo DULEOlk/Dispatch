@@ -27,6 +27,13 @@ struct DISPATCH_API FCommissionPresentation
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
 	FText Location;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation", meta = (DisplayName = "委托人"))
+	FText Requester;
+
+	/** Promised reward text for display; does not determine settlement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation", meta = (DisplayName = "报酬"))
+	FText Reward;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Commission|Presentation")
 	TSoftObjectPtr<UTexture2D> ListIcon;
 
