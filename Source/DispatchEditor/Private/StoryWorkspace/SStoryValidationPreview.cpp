@@ -1,5 +1,16 @@
-#include "StoryWorkspace/SStoryValidationPreview.h"
+﻿#include "StoryWorkspace/SStoryValidationPreview.h"
 
+#include "Blueprint/UserWidget.h"
+#include "Components/Button.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/NativeWidgetHost.h"
+#include "Components/TextBlock.h"
+#include "StoryWorkspace/SArchiveBellPreview.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Misc/MessageDialog.h"
+#include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/SWindow.h"
 #include "Quest/ClueDefinition.h"
 #include "Quest/InferenceDefinition.h"
 #include "Story/Content/StoryContentCatalog.h"
@@ -27,6 +38,35 @@
 
 namespace
 {
+class SArchiveDeskSurface : public SCompoundWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SArchiveDeskSurface) {}
+		SLATE_DEFAULT_SLOT(FArguments, Content)
+		SLATE_ARGUMENT(TSharedPtr<SArchiveBellPreview>, Workspace)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& Args)
+	{
+		Workspace = Args._Workspace;
+		ChildSlot[Args._Content.Widget];
+	}
+
+	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Cull,
+		FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const override
+	{
+		Layer = SCompoundWidget::OnPaint(Args, Geometry, Cull, Out, Layer, Style, Enabled);
+		if (const auto Board = Workspace.Pin())
+			return Board->PaintDragOverlay(Args, Geometry, Cull, Out, Layer, Enabled);
+
+		return Layer;
+	}
+
+private:
+	TWeakPtr<SArchiveBellPreview> Workspace;
+};
+
+
 FText GetSeverityText(const EStoryContentValidationSeverity Severity)
 {
 	switch (Severity)
@@ -136,7 +176,8 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 	PreviewTypeChoices = {
 		MakeShared<EStoryWorkspacePreviewType>(EStoryWorkspacePreviewType::PlayerNotebook),
 		MakeShared<EStoryWorkspacePreviewType>(
-			EStoryWorkspacePreviewType::CommissionDispatch)};
+			EStoryWorkspacePreviewType::CommissionDispatch),
+		MakeShared<EStoryWorkspacePreviewType>(EStoryWorkspacePreviewType::ArchiveDesk)};
 	if (const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator = PreviewCoordinator.Pin())
 	{
 		PreviewState = Coordinator->GetState();
@@ -202,6 +243,7 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 					[
 						SAssignNew(PreviewTypeComboBox, SComboBox<FPreviewTypeItem>)
 						.OptionsSource(&PreviewTypeChoices)
+						.IsEnabled_Lambda([this]() { return !ArchiveDeskPreviewWindow.IsValid(); })
 						.OnGenerateWidget(
 							this,
 							&SStoryValidationPreview::GeneratePreviewTypeComboItem)
@@ -369,6 +411,10 @@ void SStoryValidationPreview::Construct(const FArguments& InArgs)
 
 SStoryValidationPreview::~SStoryValidationPreview()
 {
+	if (const TSharedPtr<SWindow> Window = ArchiveDeskPreviewWindow.Pin())
+	{
+		Window->RequestDestroyWindow();
+	}
 	const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator =
 		PreviewCoordinator.Pin();
 	if (PropertyChangedHandle.IsValid())
@@ -508,6 +554,8 @@ TSharedRef<SWidget> SStoryValidationPreview::GeneratePreviewTypeComboItem(
 	const EStoryWorkspacePreviewType Type = Item.IsValid()
 		? *Item
 		: EStoryWorkspacePreviewType::ClueNotebook;
+	if (Type == EStoryWorkspacePreviewType::ArchiveDesk)
+		return SNew(STextBlock).Text(LOCTEXT("ArchiveDeskPreviewOption", "档案整理桌面"));
 	if (Type == EStoryWorkspacePreviewType::PlayerNotebook)
 		return SNew(STextBlock).Text(LOCTEXT("NotebookPreviewOption", "玩家记录本（J 页面）"));
 	return SNew(STextBlock).Text(
@@ -601,12 +649,12 @@ void SStoryValidationPreview::RefreshRequestValidation()
 {
 	PreviewValidationErrors.Reset();
 	TArray<FText> RequestErrors;
-	bCurrentRequestValid = SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook
+	bCurrentRequestValid = SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk || (SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook
 		? BuildNotebookRequest().Validate(RequestErrors)
 		: SelectedPreviewType
 		== EStoryWorkspacePreviewType::CommissionDispatch
 		? BuildCommissionRequest().Validate(RequestErrors)
-		: BuildRequest().Validate(RequestErrors);
+		: BuildRequest().Validate(RequestErrors));
 	if (SelectedPreviewType == EStoryWorkspacePreviewType::ClueNotebook)
 	{
 		for (const FText& CatalogError : CatalogPreviewErrors)
@@ -837,8 +885,88 @@ bool SStoryValidationPreview::SetPreviewType(
 	return true;
 }
 
+void SStoryValidationPreview::ToggleArchiveDeskPreview()
+{
+	if (const TSharedPtr<SWindow> Existing = ArchiveDeskPreviewWindow.Pin())
+	{
+		Existing->RequestDestroyWindow();
+		return;
+	}
+
+	UClass* DeskClass = LoadClass<UUserWidget>(nullptr,
+		TEXT("/Game/BluePrints/Widget/ArchiveCompilation/WBP_ArchiveDesk.WBP_ArchiveDesk_C"));
+	UUserWidget* Desk = DeskClass ? NewObject<UUserWidget>(GetTransientPackage(), DeskClass) : nullptr;
+	if (!Desk || !Desk->Initialize())
+	{
+		FMessageDialog::Open(EAppMsgType::Ok,
+			LOCTEXT("ArchiveDeskLoadFailed", "无法载入 WBP_ArchiveDesk，请检查桌面蓝图能否编译。"));
+		return;
+	}
+
+	auto* Canvas = Cast<UCanvasPanel>(Desk->GetWidgetFromName(TEXT("Canvas_WorkspaceContent")));
+	auto* Card = Cast<UUserWidget>(Desk->GetWidgetFromName(TEXT("EventCard_1")));
+	auto* EventButton = Card ? Cast<UButton>(Card->GetWidgetFromName(TEXT("Button_Event"))) : nullptr;
+	auto* Empty = Desk->GetWidgetFromName(TEXT("Workspace_Empty"));
+	if (!Canvas || !EventButton || !Empty)
+	{
+		FMessageDialog::Open(EAppMsgType::Ok, LOCTEXT("ArchivePreviewLayout", "预览缺少事件按钮或整理区，请检查桌面控件层级。"));
+		return;
+	}
+	for (int32 I = 2; I <= 4; ++I)
+	{
+		if (auto* Other = Desk->GetWidgetFromName(*FString::Printf(TEXT("EventCard_%d"), I)))
+			Other->SetVisibility(ESlateVisibility::Hidden);
+	}
+	if (auto* Title = Cast<UTextBlock>(Card->GetWidgetFromName(TEXT("Text_EventTitle"))))
+		Title->SetText(FText::FromString(TEXT("北境来的钟")));
+	auto* Host = NewObject<UNativeWidgetHost>(Desk);
+	const TSharedRef<SArchiveBellPreview> Bell = SNew(SArchiveBellPreview);
+	Bell->UpdateDeskLabels = [Desk, Card](int32 Days, bool bDone){
+		if (auto* Date = Cast<UTextBlock>(Desk->GetWidgetFromName(TEXT("TextBlock_1"))))
+			Date->SetText(FText::FromString(Days == 1 ? TEXT("第三日 · 撰写记录") : TEXT("第五日 · 撰写记录")));
+		if (auto* Count = Cast<UTextBlock>(Desk->GetWidgetFromName(TEXT("TextBlock_2"))))
+			Count->SetText(FText::FromString(bDone ? TEXT("待记录：0") : TEXT("待记录：1")));
+		if (auto* Status = Cast<UTextBlock>(Card->GetWidgetFromName(TEXT("Text_EventStatus"))))
+			Status->SetText(FText::FromString(bDone ? TEXT("已封存") : TEXT("待记录")));
+	};
+	Bell->UpdateDeskLabels(1, false);
+	Host->SetContent(Bell);
+	auto* HostSlot = Canvas->AddChildToCanvas(Host);
+	HostSlot->SetAnchors(FAnchors(0, 0, 1, 1));
+	HostSlot->SetOffsets(FMargin(0));
+	Host->SetVisibility(ESlateVisibility::Collapsed);
+	const TSharedRef<SWidget> DeskSurface = Desk->TakeWidget();
+	StaticCastSharedRef<SButton>(EventButton->TakeWidget()).Get().SetOnClicked(
+		FOnClicked::CreateLambda([Bell, Host, Empty]{
+			Empty->SetVisibility(ESlateVisibility::Collapsed);
+			Host->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+			return Bell->OpenEvent();
+		}));
+	const TSharedRef<SWindow> Window = SNew(SWindow)
+		.Title(LOCTEXT("ArchiveDeskWindowTitle", "档案整理桌面"))
+		.ClientSize(FVector2D(1120, 630))
+		[
+			SNew(SArchiveDeskSurface).Workspace(Bell)
+			[
+				SNew(SScaleBox)
+				.Stretch(EStretch::ScaleToFit)
+				[
+					SNew(SBox)
+					.WidthOverride(1920.f)
+					.HeightOverride(1080.f)
+					.Clipping(EWidgetClipping::ClipToBounds)
+					[DeskSurface]
+				]
+			]
+		];
+	ArchiveDeskPreviewWindow = Window;
+	FSlateApplication::Get().AddWindow(Window);
+}
+
 bool SStoryValidationPreview::CanStartPreview() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk)
+		return FSlateApplication::IsInitialized() && !IsActivePreviewState(PreviewState);
 	return PreviewCoordinator.IsValid()
 		&& (PreviewState == EStoryUIPreviewState::Stopped
 			|| PreviewState == EStoryUIPreviewState::Failed)
@@ -854,6 +982,11 @@ bool SStoryValidationPreview::CanUsePreviewButton() const
 
 FReply SStoryValidationPreview::HandlePreviewButtonClicked()
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk && !IsActivePreviewState(PreviewState))
+	{
+		ToggleArchiveDeskPreview();
+		return FReply::Handled();
+	}
 	const TSharedPtr<FStoryUIPreviewCoordinator> Coordinator =
 		PreviewCoordinator.Pin();
 	if (!Coordinator.IsValid())
@@ -890,6 +1023,8 @@ FReply SStoryValidationPreview::HandlePreviewButtonClicked()
 
 FText SStoryValidationPreview::GetPreviewButtonLabel() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk && !IsActivePreviewState(PreviewState))
+		return ArchiveDeskPreviewWindow.IsValid() ? LOCTEXT("CloseArchiveDesk", "关闭预览") : LOCTEXT("OpenArchiveDesk", "打开预览");
 	return IsActivePreviewState(PreviewState)
 		? LOCTEXT("StopPreview", "停止预览")
 		: LOCTEXT("StartPreview", "启动隔离预览");
@@ -897,6 +1032,8 @@ FText SStoryValidationPreview::GetPreviewButtonLabel() const
 
 FText SStoryValidationPreview::GetPreviewStatusText() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk && !IsActivePreviewState(PreviewState))
+		return ArchiveDeskPreviewWindow.IsValid() ? LOCTEXT("ArchiveDeskOpen", "预览已打开") : FText::GetEmpty();
 	switch (PreviewState)
 	{
 	case EStoryUIPreviewState::Starting:
@@ -931,6 +1068,8 @@ FText SStoryValidationPreview::GetSelectedDayText() const
 
 FText SStoryValidationPreview::GetSelectedPreviewTypeText() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk)
+		return LOCTEXT("ArchiveDeskSelected", "档案整理桌面");
 	if (SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook)
 		return LOCTEXT("NotebookPreviewSelected", "玩家记录本（J 页面）");
 	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
@@ -940,6 +1079,8 @@ FText SStoryValidationPreview::GetSelectedPreviewTypeText() const
 
 FText SStoryValidationPreview::GetPreviewRequirementsText() const
 {
+	if (SelectedPreviewType == EStoryWorkspacePreviewType::ArchiveDesk)
+		return LOCTEXT("ArchiveDeskRequirements", "直接查看桌面界面，无需填写预览数据。");
 	if (SelectedPreviewType == EStoryWorkspacePreviewType::PlayerNotebook)
 		return LOCTEXT("NotebookPreviewRequirements", "打开完整记录本，可切换委托、物品、线索页和查看详情。添加委托DA并选择列表分类，物品选择现有物品蓝图类并填写数量；可全部留空检查空状态。选择线索时需选择Catalog Day，单条线索也可预览。停止后重启读取最新内容；这是界面预览，不执行派遣或开局流程。");
 	return SelectedPreviewType == EStoryWorkspacePreviewType::CommissionDispatch
@@ -953,7 +1094,8 @@ FText SStoryValidationPreview::GetPreviewRequirementsText() const
 
 EVisibility SStoryValidationPreview::GetClueConfigurationVisibility() const
 {
-	return SelectedPreviewType != EStoryWorkspacePreviewType::CommissionDispatch
+	return SelectedPreviewType != EStoryWorkspacePreviewType::ArchiveDesk
+		&& SelectedPreviewType != EStoryWorkspacePreviewType::CommissionDispatch
 		? EVisibility::Visible
 		: EVisibility::Collapsed;
 }

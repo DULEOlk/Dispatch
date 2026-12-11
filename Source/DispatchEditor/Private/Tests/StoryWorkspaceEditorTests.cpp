@@ -10,6 +10,7 @@
 #include "Editor.h"
 #include "Engine/DataAsset.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Input/DragAndDrop.h"
 #include "Framework/Docking/TabManager.h"
 #include "IAssetTools.h"
 #include "Modules/ModuleManager.h"
@@ -24,6 +25,17 @@
 #include "Story/Rules/StoryRuleTypes.h"
 #include "Story/StoryDirector.h"
 #include "StoryWorkspace/SStoryContentLibrary.h"
+#include "StoryWorkspace/SArchiveBellPreview.h"
+#include "Widgets/SWindow.h"
+#include "Slate/SObjectWidget.h"
+#include "Components/Button.h"
+#include "Components/ScrollBox.h"
+#include "Components/VerticalBox.h"
+#include "Misc/FileHelper.h"
+#include "AssetCompilingManager.h"
+#include "ContentStreaming.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
 #include "StoryWorkspace/SStoryValidationPreview.h"
 #include "StoryWorkspace/SStoryWorkspaceSummary.h"
 #include "StoryWorkspace/StoryContentCatalogEditorService.h"
@@ -951,4 +963,693 @@ bool FStoryCommissionPreviewModeTest::RunTest(const FString& Parameters)
 	MutableSettings->CommissionPreviewAssets = OriginalAssets;
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStoryBellDraftTest, "Dispatch.Editor.StoryWorkspace.Editor.ArchiveDeskPreviewBellDraft",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryBellDraftTest::RunTest(const FString& Parameters)
+{
+	const TSharedRef<SArchiveBellPreview> Bell = SNew(SArchiveBellPreview);
+	Bell->OpenEvent();
+	auto FindAction = [](const TSharedRef<SWidget>& Root, const FString& Prefix, auto&& Self) -> TSharedPtr<SButton>
+	{
+		if ((Root->GetType() == FName("SButton") || Root->GetType() == FName("SBellSocket")))
+		{
+			auto Button = StaticCastSharedRef<SButton>(Root);
+			if (Root->GetTag().ToString()==Prefix) return Button;
+			auto Label = Button->GetContent();
+			if (Label->GetType() == FName("STextBlock") && StaticCastSharedRef<STextBlock>(Label)->GetText().ToString().StartsWith(Prefix))
+				return Button;
+		}
+		auto* Children = Root->GetChildren();
+		for (int32 I = 0; I < Children->Num(); ++I)
+			if (auto Match = Self(Children->GetChildAt(I), Prefix, Self)) return Match;
+		return nullptr;
+	};
+	TestFalse(TEXT("Board has no legacy link picker"), FindAction(Bell, TEXT("由什么引起"), FindAction).IsValid());
+	TestEqual(TEXT("The original material rail has eight rows"), Bell->MaterialRows.Num(), 8);
+	const FVector2D Center = Bell->MainlineRects[ArchiveBoardLayout::Middle].GetCenter();
+	TestFalse(TEXT("The event cannot land before the add button is clicked"), Bell->PlaceMaterial(3, Center));
+	const auto AddEvent = FindAction(Bell, TEXT("BellOpenEventSlot"), FindAction);
+	if (!TestTrue(TEXT("The add button is available before the slot is opened"), AddEvent.IsValid())) return false;
+	TestTrue(TEXT("The add button uses the supplied normal image"),
+		Bell->AddEventStyle.Normal.GetResourceName().ToString().EndsWith(TEXT("BoardAddEventNormal.png")));
+	TestTrue(TEXT("Hover and press use their own supplied images"),
+		Bell->AddEventStyle.Hovered.GetResourceName().ToString().EndsWith(TEXT("BoardAddEventHovered.png"))
+		&& Bell->AddEventStyle.Pressed.GetResourceName().ToString().EndsWith(TEXT("BoardAddEventPressed.png")));
+	using ESlot = SArchiveBellPreview::EOpenSlot;
+	Bell->SelectedCard = ArchiveBoardLayout::Start;
+	const auto UpperPlus = FindAction(Bell, TEXT("BellStartBranchQuestion"), FindAction);
+	const auto LowerPlus = FindAction(Bell, TEXT("BellStartBranchAlert"), FindAction);
+	const auto* UpperCandidate = Bell->BranchCandidates.Find(ESlot::StartQuestion);
+	const auto* LowerCandidate = Bell->BranchCandidates.Find(ESlot::StartAlert);
+	if (!TestTrue(TEXT("The start has both branch candidates"), UpperPlus && LowerPlus && UpperCandidate && LowerCandidate)) return false;
+	TestTrue(TEXT("Both directions show when clear"), UpperPlus->GetVisibility().IsVisible() && LowerPlus->GetVisibility().IsVisible());
+	const FBox2D BlockingCard = (*UpperCandidate)();
+	const FBox2D Parent = Bell->OccupiedCardRects[0]();
+	const FBox2D Down = (*LowerCandidate)();
+	Bell->OccupiedCardRects.Add([BlockingCard]{ return BlockingCard; });
+	TestFalse(TEXT("An occupied upper landing area blocks the upper plus"), Bell->CanOpenBranch(Parent, BlockingCard,
+		FVector2D(Parent.GetCenter().X, Parent.Min.Y), FVector2D(BlockingCard.Min.X, BlockingCard.GetCenter().Y), false));
+	TestTrue(TEXT("The same card does not block a clear lower direction"), Bell->CanOpenBranch(Parent, Down,
+		FVector2D(Parent.GetCenter().X, Parent.Max.Y), FVector2D(Down.Min.X, Down.GetCenter().Y), false));
+	Bell->OccupiedCardRects.Pop();
+	Bell->SelectedCard = INDEX_NONE;
+	Bell->SetOpenSlot(ESlot::StartQuestion);
+	TestTrue(TEXT("The branch starts its zoom at the current scale"), FMath::IsNearlyEqual(Bell->BoardScale(), 1.));
+	Bell->ExtraSlotLayout.JumpToEnd();
+	TestTrue(TEXT("The opening-stage branch zooms out far enough to fit above the first card"), Bell->BoardScale() < .9);
+	Bell->SetOpenSlot(ESlot::None);
+	Bell->ExtraSlotLayout.JumpToEnd();
+	TestTrue(TEXT("Closing the branch restores the opening scale"), FMath::IsNearlyEqual(Bell->BoardScale(), 1.));
+	FindAction(Bell, TEXT("BellOpenEventSlot"), FindAction)->SimulateClick();
+	TestTrue(TEXT("Opening begins a transition instead of immediately changing scale"), Bell->BoardScale() > .90);
+	Bell->SlotOpening.JumpToEnd();
+	const FBox2D OpenedSlot = Bell->MainlineRect(ArchiveBoardLayout::Middle);
+	TestTrue(TEXT("Opening the slot scales the whole board"), FMath::IsNearlyEqual(Bell->BoardScale(), .90));
+	TestTrue(TEXT("The original middle slot size is preserved in board coordinates"),
+		OpenedSlot.GetSize().Equals(Bell->MainlineRects[ArchiveBoardLayout::Middle].GetSize(), .1));
+	TestTrue(TEXT("A fact can fill the middle"), Bell->PlaceMaterial(0, OpenedSlot.GetCenter()));
+	TestTrue(TEXT("An event can be dropped directly into the preset slot"), Bell->PlaceMaterial(3, OpenedSlot.GetCenter()));
+	Bell->Expansion.JumpToEnd();
+	const double PlacedScale = Bell->BoardScale();
+	const double PlacedMiddleX = Bell->MainlineRect(ArchiveBoardLayout::Middle).Min.X;
+	Bell->SetOpenSlot(ESlot::BeforeEvent);
+	Bell->ExtraSlotLayout.JumpToEnd();
+	TestTrue(TEXT("An inline slot scales the board and makes room between adjacent cards"),
+		Bell->BoardScale() < PlacedScale && Bell->MainlineRect(ArchiveBoardLayout::Middle).Min.X > PlacedMiddleX);
+	Bell->SetOpenSlot(ESlot::None);
+	Bell->ExtraSlotLayout.JumpToEnd();
+	TestTrue(TEXT("Closing the inline slot restores the placed layout"), FMath::IsNearlyEqual(Bell->BoardScale(), PlacedScale)
+		&& FMath::IsNearlyEqual(Bell->MainlineRect(ArchiveBoardLayout::Middle).Min.X, PlacedMiddleX));
+	const FVector2D MovedCenter = Bell->MainlineRect(ArchiveBoardLayout::Middle).GetCenter();
+	TestTrue(TEXT("The placed event can be replaced"), Bell->PlaceMaterial(1, MovedCenter));
+	TestEqual(TEXT("Only the replacement remains"), Bell->Entries[0].MiddleMaterial, 1);
+	TestFalse(TEXT("The witness question is hidden in the current preview"),
+		FindAction(Bell, TEXT("BellWitnessQuestion"), FindAction).IsValid());
+	// Keep exercising witness data handling while its entry point is hidden.
+	Bell->OpenSlot = SArchiveBellPreview::EOpenSlot::LegacyWitness;
+	const FVector2D WitnessCenter = Bell->WitnessSlot().GetCenter();
+	TestFalse(TEXT("An unrelated fact cannot fill the witness slot"), Bell->PlaceMaterial(6, WitnessCenter));
+	TestTrue(TEXT("The merchant testimony fills the witness slot"), Bell->PlaceMaterial(0, WitnessCenter));
+	TestTrue(TEXT("The witness is retained in the draft"), Bell->Entries[0].bHasWitness);
+	TestFalse(TEXT("An already recorded witness cannot be added again"), Bell->PlaceMaterial(0, WitnessCenter));
+	for (const TCHAR* Prefix : {TEXT("撰写记录"), TEXT("昨夜"), TEXT("听见钟声的人"), TEXT("撤回上一笔"),
+		TEXT("这番解释"), TEXT("封存当日"), TEXT("预览第五日"), TEXT("第五日 ·"), TEXT("撰写记录"),
+		TEXT("我先记下"), TEXT("返回日期总览"), TEXT("第三日 ·") })
+	{
+		auto Action = FindAction(Bell, Prefix, FindAction);
+		if (!TestTrue(Prefix, Action.IsValid())) return false;
+		Action->SimulateClick();
+	}
+	TestEqual(TEXT("Earlier event carries over"), Bell->Entries[1].MiddleMaterial, 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FStoryArchiveDeskPreviewTest,
+	"Dispatch.Editor.StoryWorkspace.Editor.ArchiveDeskPreview",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FStoryArchiveDeskPreviewTest::RunTest(const FString& Parameters)
+{
+	const TSharedRef<SStoryValidationPreview> Widget = SNew(SStoryValidationPreview);
+	TestTrue(TEXT("Archive desk can be selected in the preview panel"),
+		Widget->SetPreviewTypeForTesting(EStoryWorkspacePreviewType::ArchiveDesk));
+	if (!TestTrue(TEXT("Archive desk can open with no campaign or preview coordinator"),
+		Widget->CanStartPreviewForTesting()))
+	{
+		return false;
+	}
+
+	Widget->ClickPreviewButtonForTesting();
+	TestTrue(TEXT("Click opens the archive desk window"), Widget->IsArchiveDeskWindowOpenForTesting());
+	if (Widget->IsArchiveDeskWindowOpenForTesting())
+	{
+		auto Window = Widget->GetArchiveDeskWindowForTesting().ToSharedRef();
+		auto FindView = [](TSharedRef<SWidget> Item, FName Marker, auto&& Self) -> UUserWidget* {
+			if (Item->GetType() == FName("SObjectWidget"))
+			{
+				auto* Object = StaticCastSharedRef<SObjectWidget>(Item)->GetWidgetObject();
+				if (Object && Object->GetWidgetFromName(Marker)) return Object;
+			}
+			auto* Children = Item->GetChildren();
+			for (int32 I=0; I<Children->Num(); ++I)
+				if (auto* Match = Self(Children->GetChildAt(I), Marker, Self)) return Match;
+			return nullptr;
+		};
+		auto* Desk = FindView(Window->GetContent(),TEXT("EventCard_1"),FindView);
+		if (TestNotNull(TEXT("Desk widget"),Desk))
+		{
+			auto* Card = CastChecked<UUserWidget>(Desk->GetWidgetFromName(TEXT("EventCard_1")));
+			auto* Button = CastChecked<UButton>(Card->GetWidgetFromName(TEXT("Button_Event")));
+			StaticCastSharedRef<SButton>(Button->TakeWidget())->SimulateClick();
+			TestEqual(TEXT("Card opens workspace"),Desk->GetWidgetFromName(TEXT("Workspace_Empty"))->GetVisibility(),ESlateVisibility::Collapsed);
+            if (FParse::Param(FCommandLine::Get(),TEXT("CheckBellEndpoints")))
+            {
+                auto& App = FSlateApplication::Get();
+                FAssetCompilingManager::Get().FinishAllCompilation();
+                IStreamingManager::Get().StreamAllResources(0.f);
+                FlushRenderingCommands();
+                App.Tick();
+                TArray<FColor> Pixels;
+                FIntVector Size;
+                if(App.TakeScreenshot(Window->GetContent(),Pixels,Size))
+                    FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/TEXT("BellEndpointPins.bmp")),Size.X,Size.Y,Pixels.GetData());
+            }
+			if (FParse::Param(FCommandLine::Get(),TEXT("CaptureArchiveBell")))
+			{
+				auto& App = FSlateApplication::Get();
+				App.Tick();
+				auto FindTag = [](const TSharedRef<SWidget>& Item, FName Tag, auto&& Self) -> TSharedPtr<SWidget>
+				{
+					if (Item->GetTag() == Tag) return Item;
+					auto* Children = Item->GetChildren();
+					for (int32 Index = 0; Index < Children->Num(); ++Index)
+						if (auto Found = Self(Children->GetChildAt(Index), Tag, Self)) return Found;
+					return nullptr;
+				};
+				auto* MaterialView = FindView(Window->GetContent(), TEXT("Button_MaterialGoToTower"), FindView);
+				const auto Board = FindTag(Window->GetContent(), TEXT("BellBoardViewport"), FindTag);
+				if (!TestTrue(TEXT("Material rail and board available"), MaterialView && Board)) return false;
+				TestFalse(TEXT("The drop slot is hidden on first open"),
+					FindTag(Window->GetContent(), TEXT("BellInitialMiddleGuide"), FindTag).IsValid());
+				const auto AddEvent = FindTag(Window->GetContent(), TEXT("BellOpenEventSlot"), FindTag);
+				if (!TestTrue(TEXT("The initial timeline has a clickable add button"), AddEvent.IsValid())) return false;
+				const FGeometry& AddGeometry = AddEvent->GetCachedGeometry();
+				const FVector2D AtAdd = AddGeometry.LocalToAbsolute(AddGeometry.GetLocalSize() * .5);
+				const TSet<FKey> LeftPressed{EKeys::LeftMouseButton};
+				App.ProcessMouseMoveEvent(FPointerEvent(0, AtAdd, App.GetCursorPos(), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+				App.ProcessMouseButtonDownEvent(Window->GetNativeWindow(),
+					FPointerEvent(0, AtAdd, AtAdd, LeftPressed, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+				App.ProcessMouseButtonUpEvent(
+					FPointerEvent(0, AtAdd, AtAdd, {}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				const auto FooterText = [&](const TCHAR* Tag) {
+					const auto Label = FindTag(Window->GetContent(), Tag, FindTag);
+					return Label ? StaticCastSharedPtr<STextBlock>(Label)->GetText().ToString() : FString();
+				};
+				TestEqual(TEXT("An empty mainline counts both red endpoint marks"), FooterText(TEXT("BellFooterStatus")), FString(TEXT("待处理事件：2")));
+				const auto InitialGuide = FindTag(Window->GetContent(), TEXT("BellInitialMiddleGuide"), FindTag);
+				if (!TestTrue(TEXT("Clicking the add button reveals the first-stage slot"), InitialGuide.IsValid())) return false;
+				FPlatformProcess::Sleep(.30f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				if (FParse::Param(FCommandLine::Get(), TEXT("CheckBellEndpoints")))
+				{
+					TArray<FColor> OpenedPixels;
+					FIntVector OpenedSize;
+					if (TestTrue(TEXT("Capture the opened middle slot"), App.TakeScreenshot(Window->GetContent(), OpenedPixels, OpenedSize)))
+									FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellOpenedBoardScale.bmp")), OpenedSize.X, OpenedSize.Y, OpenedPixels.GetData());
+				}
+				const auto CloseEvent = FindTag(Window->GetContent(), TEXT("BellCloseEventSlot"), FindTag);
+				if (!TestTrue(TEXT("The opened slot has a close control"), CloseEvent.IsValid())) return false;
+				auto ClickAt = [&](const FVector2D& Position) {
+					App.ProcessMouseMoveEvent(FPointerEvent(0, Position, App.GetCursorPos(), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+					App.ProcessMouseButtonDownEvent(Window->GetNativeWindow(),
+						FPointerEvent(0, Position, Position, LeftPressed, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+					App.ProcessMouseButtonUpEvent(FPointerEvent(0, Position, Position, {}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+					App.Tick(ESlateTickType::TimeAndWidgets);
+				};
+				const FGeometry& CloseGeometry = CloseEvent->GetCachedGeometry();
+				ClickAt(CloseGeometry.LocalToAbsolute(CloseGeometry.GetLocalSize() * .5f));
+				auto ReopenedAdd = FindTag(Window->GetContent(), TEXT("BellOpenEventSlot"), FindTag);
+				if (!TestTrue(TEXT("Clicking close restores the add button"), ReopenedAdd.IsValid())) return false;
+				TestFalse(TEXT("Clicking close hides the empty slot"),
+					FindTag(Window->GetContent(), TEXT("BellInitialMiddleGuide"), FindTag).IsValid());
+				FPlatformProcess::Sleep(.30f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				const auto ClickOpeningWidget = [&](const TCHAR* WidgetTag) {
+					const auto Target = FindTag(Window->GetContent(), WidgetTag, FindTag);
+					if (!TestTrue(WidgetTag, Target.IsValid())) return;
+					const auto Geometry = Target->GetCachedGeometry();
+					ClickAt(Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f));
+					FPlatformProcess::Sleep(.30f);
+					App.Tick(ESlateTickType::TimeAndWidgets);
+				};
+				ClickOpeningWidget(TEXT("BellCardStart"));
+				ClickOpeningWidget(TEXT("BellStartBranchQuestion"));
+				const auto OpeningBranch = FindTag(Window->GetContent(), TEXT("BellBranchSlotGuide"), FindTag);
+				if (!TestTrue(TEXT("The opening question reveals its slot"), OpeningBranch.IsValid())) return false;
+				const auto& BranchGeometry = OpeningBranch->GetCachedGeometry();
+				const auto& ViewportGeometry = Board->GetCachedGeometry();
+				TestTrue(TEXT("The whole upper branch slot fits inside the board"),
+					ViewportGeometry.IsUnderLocation(BranchGeometry.LocalToAbsolute(FVector2D::ZeroVector))
+					&& ViewportGeometry.IsUnderLocation(BranchGeometry.LocalToAbsolute(BranchGeometry.GetLocalSize())));
+				TArray<FColor> BranchPixels;
+				FIntVector BranchSize;
+				if (App.TakeScreenshot(Window->GetContent(), BranchPixels, BranchSize))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellOpeningBranchFit.bmp")),
+						BranchSize.X, BranchSize.Y, BranchPixels.GetData());
+				ClickOpeningWidget(TEXT("BellCloseBranchSlot"));
+				ReopenedAdd = FindTag(Window->GetContent(), TEXT("BellOpenEventSlot"), FindTag);
+				if (!TestTrue(TEXT("The initial plus is still available"), ReopenedAdd.IsValid())) return false;
+				const FGeometry& ReopenedGeometry = ReopenedAdd->GetCachedGeometry();
+				ClickAt(ReopenedGeometry.LocalToAbsolute(ReopenedGeometry.GetLocalSize() * .5f));
+				if (!TestTrue(TEXT("The add button can reopen the slot"),
+					FindTag(Window->GetContent(), TEXT("BellInitialMiddleGuide"), FindTag).IsValid())) return false;
+				FPlatformProcess::Sleep(.30f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				if (FParse::Param(FCommandLine::Get(), TEXT("CheckMaterialHover")))
+				{
+					const TCHAR* Names[] = {TEXT("Button_MaterialGoToTower"), TEXT("Button_MaterialBellWitness")};
+					const TCHAR* Captures[] = {TEXT("ArchiveHoverSingle.bmp"), TEXT("ArchiveHoverDouble.bmp")};
+					const FName HoverBrush = CastChecked<UButton>(MaterialView->GetWidgetFromName(Names[0]))->GetStyle().Hovered.GetResourceName();
+					TestTrue(TEXT("Hover brush uses the supplied gold paper"), HoverBrush.ToString().EndsWith(TEXT("material-hover-box.png")));
+					for (int32 Index = 0; Index < UE_ARRAY_COUNT(Names); ++Index)
+					{
+						auto* Row = CastChecked<UButton>(MaterialView->GetWidgetFromName(Names[Index]));
+						const auto& Geometry = Row->GetCachedGeometry();
+						const FVector2D Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5);
+						App.ProcessMouseMoveEvent(FPointerEvent(0, Center, App.GetCursorPos(), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+						TestTrue(Names[Index], Row->IsHovered());
+						TestEqual(TEXT("Both rows use the same hover image"), Row->GetStyle().Hovered.GetResourceName(), HoverBrush);
+						TestTrue(TEXT("Hover preserves the edge thickness"), Row->GetStyle().Hovered.DrawAs == ESlateBrushDrawType::Box
+							&& Row->GetStyle().Hovered.GetMargin().Top > 0.f);
+						App.Tick();
+						TArray<FColor> Pixels;
+						FIntVector Size;
+						if (TestTrue(TEXT("Capture material hover"), App.TakeScreenshot(Window->GetContent(), Pixels, Size)))
+							TestTrue(TEXT("Save material hover"), FFileHelper::CreateBitmap(
+								*(FPaths::ProjectLogDir() / Captures[Index]), Size.X, Size.Y, Pixels.GetData()));
+					}
+				}
+				auto Drag = [&](const TCHAR* Name, FVector2D To, bool bExpectPreview = false)
+				{
+					const auto Row = MaterialView->GetWidgetFromName(FName(Name))->TakeWidget();
+					const auto& Geometry = Row->GetCachedGeometry();
+					const FVector2D From = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5);
+					const FVector2D Between = From + FVector2D(Geometry.GetAbsoluteSize().X * .30, 0);
+					const TSet<FKey> Left{EKeys::LeftMouseButton};
+					auto Event = [&](FVector2D Position, FVector2D Last, const TSet<FKey>& Buttons, FKey Key)
+					{
+						return FPointerEvent(0, Position, Last, Buttons, Key, 0.f, FModifierKeysState());
+					};
+					App.ProcessMouseMoveEvent(Event(From, From, {}, EKeys::Invalid));
+					App.ProcessMouseButtonDownEvent(Window->GetNativeWindow(), Event(From, From, Left, EKeys::LeftMouseButton));
+					App.ProcessMouseMoveEvent(Event(Between, From, Left, EKeys::Invalid));
+					const auto Lifting = App.GetDragDroppingContent();
+					TestTrue(TEXT("Tethered row reserves its slot while painted above the rail"), Lifting && !Lifting->GetDefaultDecorator()
+						&& Row->GetRenderOpacity() == 1.f && Row->GetVisibility() == EVisibility::Hidden);
+					if (FParse::Param(FCommandLine::Get(), TEXT("CaptureMaterialPull")))
+					{
+						App.Tick();
+						TArray<FColor> Pixels;
+						FIntVector Size;
+						if (TestTrue(TEXT("Capture lifted row"), App.TakeScreenshot(Window->GetContent(), Pixels, Size)))
+							FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/FString::Printf(TEXT("Pull_%s.bmp"), Name)), Size.X, Size.Y, Pixels.GetData());
+					}
+					App.ProcessMouseMoveEvent(Event(To, Between, Left, EKeys::Invalid));
+					const auto Operation = App.GetDragDroppingContent();
+					App.Tick(ESlateTickType::Widgets);
+					const auto Preview = FindTag(Window->GetContent(), TEXT("BellMiddlePreview"), FindTag);
+					TestTrue(TEXT("Dragging over the center slot shows the card preview"),
+						Preview && Preview->GetVisibility().IsVisible() == bExpectPreview);
+					TestTrue(TEXT("Detached material still paints the original strip above the board"),
+						Operation && Operation->IsWindowlessOperation() && !Operation->GetDefaultDecorator()
+						&& Row->GetVisibility() == EVisibility::Hidden);
+					if (FParse::Param(FCommandLine::Get(), TEXT("CaptureMaterialPull")) && To.X > From.X)
+					{
+						FPlatformProcess::Sleep(.13f);
+						App.Tick(ESlateTickType::Time);
+						App.ProcessMouseMoveEvent(Event(To, Between, Left, EKeys::Invalid));
+						TArray<FColor> Pixels;
+						FIntVector Size;
+						if (TestTrue(TEXT("Capture level strip"), App.TakeScreenshot(Window->GetContent(), Pixels, Size)))
+							FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/FString::Printf(TEXT("Detached_%s.bmp"), Name)), Size.X, Size.Y, Pixels.GetData());
+						const auto& StripGeometry = Row->GetCachedGeometry();
+						const FVector2D StripCenter = StripGeometry.LocalToAbsolute(StripGeometry.GetLocalSize() * .5);
+						TestTrue(FString::Printf(TEXT("Level strip grab point %s matches cursor %s"), *StripCenter.ToString(), *To.ToString()),
+							StripCenter.Equals(To, 1.0));
+						TestTrue(TEXT("Detached strip returns to horizontal"),
+							FMath::IsNearlyEqual(StripGeometry.LocalToAbsolute(FVector2D::ZeroVector).Y,
+								StripGeometry.LocalToAbsolute(FVector2D(StripGeometry.GetLocalSize().X, 0)).Y, 1.0));
+					}
+					if (bExpectPreview && Preview)
+					{
+						FPlatformProcess::Sleep(.40f);
+						App.Tick(ESlateTickType::TimeAndWidgets);
+						const FVector2D Outside = Board->GetCachedGeometry().LocalToAbsolute(FVector2D(500, 100));
+						App.ProcessMouseMoveEvent(Event(Outside, To, Left, EKeys::Invalid));
+						App.Tick(ESlateTickType::Widgets);
+						TestTrue(TEXT("Leaving the slot preserves the start of the fade"), Preview->GetVisibility().IsVisible());
+						FPlatformProcess::Sleep(.14f);
+						App.Tick(ESlateTickType::TimeAndWidgets);
+						TestTrue(TEXT("The preview remains visible during its fade"), Preview->GetVisibility().IsVisible());
+						if (FParse::Param(FCommandLine::Get(), TEXT("CaptureMaterialPull")))
+						{
+							TArray<FColor> Pixels;
+							FIntVector Size;
+							if (TestTrue(TEXT("Capture preview fading out"), App.TakeScreenshot(Window->GetContent(), Pixels, Size)))
+								FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/TEXT("ArchiveMiddleFadeOut.bmp")), Size.X, Size.Y, Pixels.GetData());
+						}
+						FPlatformProcess::Sleep(.40f);
+						App.Tick(ESlateTickType::TimeAndWidgets);
+						TestTrue(TEXT("Card preview clears after fading out"), !Preview->GetVisibility().IsVisible());
+						App.ProcessMouseMoveEvent(Event(To, Outside, Left, EKeys::Invalid));
+					}
+					App.ProcessMouseButtonUpEvent(Event(To, To, {}, EKeys::LeftMouseButton));
+					if (bExpectPreview && FParse::Param(FCommandLine::Get(), TEXT("CaptureMaterialPull")))
+					{
+						auto CaptureLanding = [&](const TCHAR* File)
+						{
+							TArray<FColor> Pixels;
+							FIntVector Size;
+							if (TestTrue(TEXT("Capture card landing"), App.TakeScreenshot(Window->GetContent(), Pixels, Size)))
+								FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/File), Size.X, Size.Y, Pixels.GetData());
+						};
+						CaptureLanding(TEXT("ArchiveLandingStart.bmp"));
+						FPlatformProcess::Sleep(.19f);
+						App.Tick(ESlateTickType::Time);
+						CaptureLanding(TEXT("ArchiveLandingEnd.bmp"));
+						FPlatformProcess::Sleep(.32f);
+						App.Tick(ESlateTickType::TimeAndWidgets);
+						CaptureLanding(TEXT("ArchivePresetSlotsAfterEvent.bmp"));
+					}
+					App.Tick();
+					const auto IdlePreview = FindTag(Window->GetContent(), TEXT("BellMiddlePreview"), FindTag);
+					if (bExpectPreview && IdlePreview && IdlePreview->GetVisibility().IsVisible())
+					{
+						FPlatformProcess::Sleep(.30f);
+						App.Tick(ESlateTickType::TimeAndWidgets);
+					}
+					TestTrue(TEXT("Card preview clears when the drag ends"), IdlePreview && !IdlePreview->GetVisibility().IsVisible());
+					const auto Button = StaticCastSharedRef<SButton>(Row);
+					TestFalse(TEXT("Released material clears its hover state"), Button->IsHovered());
+					const auto* MaterialButton = CastChecked<UButton>(MaterialView->GetWidgetFromName(FName(Name)));
+					TestEqual(TEXT("Released material restores its normal paper"),
+						Button->GetBorderImage()->GetResourceName(), MaterialButton->GetStyle().Normal.GetResourceName());
+					App.ProcessMouseMoveEvent(Event(From, To, {}, EKeys::Invalid));
+					TestTrue(TEXT("Returning the pointer to the row re-enables hover"), Button->IsHovered());
+					App.ProcessMouseMoveEvent(Event(To, From, {}, EKeys::Invalid));
+				};
+				const auto& BoardGeometry = Board->GetCachedGeometry();
+				Drag(TEXT("Button_MaterialGoToTower"), BoardGeometry.LocalToAbsolute(FVector2D(500, 300)), true);
+				TestTrue(TEXT("Pointer drag from rail places the card"), FindTag(Window->GetContent(), TEXT("BellMaterial_3"), FindTag).IsValid());
+				FPlatformProcess::Sleep(.52f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				Drag(TEXT("Button_MaterialPullRope"), BoardGeometry.LocalToAbsolute(FVector2D(500, 100)));
+				TestFalse(TEXT("Pointer drop in empty canvas cancels"), FindTag(Window->GetContent(), TEXT("BellMaterial_1"), FindTag).IsValid());
+				Drag(TEXT("Button_MaterialPullRope"), BoardGeometry.LocalToAbsolute(FVector2D(-25, 290)));
+				TestFalse(TEXT("Pointer drop outside the canvas cancels"), FindTag(Window->GetContent(), TEXT("BellMaterial_1"), FindTag).IsValid());
+				TestTrue(TEXT("Rejected pointer drops preserve the placed event"), FindTag(Window->GetContent(), TEXT("BellMaterial_3"), FindTag).IsValid());
+				for (const TCHAR* HintTag : {TEXT("BellInsertBeforeHint"), TEXT("BellInsertAfterHint"), TEXT("BellObjectBranchHint"), TEXT("BellFactBranchHint")})
+					TestFalse(TEXT("The three-card mainline has no preset branch slots"),
+						FindTag(Window->GetContent(), HintTag, FindTag).IsValid());
+				FAssetCompilingManager::Get().FinishAllCompilation();
+				IStreamingManager::Get().StreamAllResources(0.f);
+				FlushRenderingCommands();
+				FSlateApplication::Get().Tick();
+				TArray<FColor> Pixels;
+				FIntVector Size;
+				if (TestTrue(TEXT("Capture desk"),FSlateApplication::Get().TakeScreenshot(Window->GetContent(),Pixels,Size)))
+					TestTrue(TEXT("Save desk"),FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/TEXT("ArchiveBellScaledMainline.bmp")),Size.X,Size.Y,Pixels.GetData()));
+				const auto BeforePlus = FindTag(Window->GetContent(), TEXT("BellBeforeEventPlus"), FindTag);
+				const auto AfterPlus = FindTag(Window->GetContent(), TEXT("BellAfterEventPlus"), FindTag);
+				TestTrue(TEXT("Mainline plus buttons stay hidden before a card is selected"),
+					BeforePlus && AfterPlus && !BeforePlus->GetVisibility().IsVisible() && !AfterPlus->GetVisibility().IsVisible());
+				TestFalse(TEXT("There is no witness button below the bell"),
+					FindTag(Window->GetContent(), TEXT("BellOpenWitnessSlot"), FindTag).IsValid());
+				auto SettleCardFeedback = [&] {
+					for (int32 Frame = 0; Frame < 12; ++Frame)
+					{
+						FPlatformProcess::Sleep(.016f);
+						App.Tick(ESlateTickType::TimeAndWidgets);
+					}
+				};
+				const auto StartCard = FindTag(Window->GetContent(), TEXT("BellCardStart"), FindTag);
+				if (!TestTrue(TEXT("The start card has a selectable surface"), StartCard.IsValid())) return false;
+				const auto MiddleCard = FindTag(Window->GetContent(), TEXT("BellCardMiddle"), FindTag);
+				const auto EndCardAtRest = FindTag(Window->GetContent(), TEXT("BellCardEnd"), FindTag);
+				if (!TestTrue(TEXT("The middle and end cards are visible"), MiddleCard && EndCardAtRest)) return false;
+				const auto HorizontalGap = [](const TSharedPtr<SWidget>& Left, const TSharedPtr<SWidget>& Right) {
+					const auto& LeftGeometry = Left->GetCachedGeometry();
+					const auto& RightGeometry = Right->GetCachedGeometry();
+					return RightGeometry.LocalToAbsolute(FVector2D::ZeroVector).X
+						- LeftGeometry.LocalToAbsolute(LeftGeometry.GetLocalSize()).X;
+				};
+				const double RestingLeftGap = HorizontalGap(StartCard, MiddleCard);
+				const double RestingRightGap = HorizontalGap(MiddleCard, EndCardAtRest);
+				const auto CornersVisible = [&](const TCHAR* Tag) {
+					const auto Corners = FindTag(Window->GetContent(), Tag, FindTag);
+					return Corners && Corners->GetVisibility().IsVisible();
+				};
+				const FGeometry BeforePress = StartCard->GetCachedGeometry();
+				const FVector2D StartCenter = BeforePress.LocalToAbsolute(BeforePress.GetLocalSize() * .5f);
+				App.ProcessMouseMoveEvent(FPointerEvent(0, StartCenter, App.GetCursorPos(), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+				SettleCardFeedback();
+				TestTrue(TEXT("Hovering shows the copper corners before any click"), CornersVisible(TEXT("BellSelectedStart")));
+				App.ProcessMouseButtonDownEvent(Window->GetNativeWindow(),
+					FPointerEvent(0, StartCenter, StartCenter, LeftPressed, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+				FPlatformProcess::Sleep(.06f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				TestTrue(TEXT("The pressed card contracts"),
+					StartCard->GetCachedGeometry().GetAbsoluteSize().X < BeforePress.GetAbsoluteSize().X);
+				App.ProcessMouseButtonUpEvent(FPointerEvent(0, StartCenter, StartCenter, {}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+				SettleCardFeedback();
+				TestTrue(TEXT("The card rebounds to its resting size"),
+					FMath::IsNearlyEqual(StartCard->GetCachedGeometry().GetAbsoluteSize().X, BeforePress.GetAbsoluteSize().X, 1.f));
+				TestTrue(TEXT("Corners stay visible while still hovering"), CornersVisible(TEXT("BellSelectedStart")));
+				TestEqual(TEXT("Selecting a red card shows its conflict status"), FooterText(TEXT("BellFooterStatus")), FString(TEXT("存在疑点")));
+				const auto IsBranchVisible = [&](const TCHAR* Tag) {
+					const auto Branch = FindTag(Window->GetContent(), Tag, FindTag);
+					return Branch && Branch->GetVisibility().IsHitTestVisible();
+				};
+				TestTrue(TEXT("The start card shows its upper branch"), IsBranchVisible(TEXT("BellStartBranchQuestion")));
+				TestTrue(TEXT("The start card shows its lower branch"), IsBranchVisible(TEXT("BellStartBranchAlert")));
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellCardSelection.bmp")), Size.X, Size.Y, Pixels.GetData());
+				for (const auto& SelectionTags : {TPair<const TCHAR*, const TCHAR*>(TEXT("BellCardEnd"), TEXT("BellSelectedEnd")),
+					TPair<const TCHAR*, const TCHAR*>(TEXT("BellCardMiddle"), TEXT("BellSelectedMiddle"))})
+				{
+					const auto Surface = FindTag(Window->GetContent(), SelectionTags.Key, FindTag);
+					if (!TestTrue(SelectionTags.Key, Surface.IsValid())) return false;
+					const FGeometry& SurfaceGeometry = Surface->GetCachedGeometry();
+					ClickAt(SurfaceGeometry.LocalToAbsolute(SurfaceGeometry.GetLocalSize() * .5f));
+					SettleCardFeedback();
+					TestTrue(SelectionTags.Value, CornersVisible(SelectionTags.Value));
+					TestEqual(TEXT("Selecting a yellow card shows its evidence status"), FooterText(TEXT("BellFooterNote")),
+						FString(TEXT("这张卡尚缺少关键材料支撑")));
+					TestFalse(TEXT("Previous selection clears when another card is clicked"), CornersVisible(TEXT("BellSelectedStart")));
+					const bool bMiddle = FCString::Strcmp(SelectionTags.Key, TEXT("BellCardMiddle")) == 0;
+					TestEqual(TEXT("The middle card shows the question branch"), IsBranchVisible(TEXT("BellBranchQuestion")), bMiddle);
+					TestEqual(TEXT("The end card shows the alert branch"), IsBranchVisible(TEXT("BellEndBranchAlert")), !bMiddle);
+					TestFalse(TEXT("The start card's branches lose hit testing when deselected"),
+						IsBranchVisible(TEXT("BellStartBranchQuestion")) || IsBranchVisible(TEXT("BellStartBranchAlert")));
+				}
+				const FVector2D EmptyPoint = BoardGeometry.LocalToAbsolute(FVector2D(500, 100));
+				TestTrue(TEXT("The selected middle card can open all four directions"),
+					IsBranchVisible(TEXT("BellMiddleBranchBelow")) && IsBranchVisible(TEXT("BellBranchQuestion"))
+					&& IsBranchVisible(TEXT("BellAfterEventPlus")) && IsBranchVisible(TEXT("BellBeforeEventPlus")));
+				TestTrue(TEXT("Only showing the plus buttons opens up both surrounding gaps"),
+					HorizontalGap(StartCard, MiddleCard) > RestingLeftGap + 8.
+					&& HorizontalGap(MiddleCard, EndCardAtRest) > RestingRightGap + 8.);
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellMiddleFourWays.bmp")), Size.X, Size.Y, Pixels.GetData());
+				{
+					const auto Branch = FindTag(Window->GetContent(), TEXT("BellBranchQuestion"), FindTag);
+					if (!TestTrue(TEXT("The question branch can be pressed"), Branch.IsValid())) return false;
+					const auto Geometry = Branch->GetCachedGeometry();
+					ClickAt(Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f));
+					TestEqual(TEXT("Pressing a branch keeps the event selected"), FooterText(TEXT("BellFooterNote")),
+						FString(TEXT("这张卡尚缺少关键材料支撑")));
+				}
+				SettleCardFeedback();
+				const auto HasSlot = [&](const TCHAR* WidgetTag) {
+					return FindTag(Window->GetContent(), WidgetTag, FindTag).IsValid();
+				};
+				const auto ClickWidget = [&](const TCHAR* WidgetTag) {
+					const auto Target = FindTag(Window->GetContent(), WidgetTag, FindTag);
+					if (!TestTrue(WidgetTag, Target.IsValid())) return;
+					const auto Geometry = Target->GetCachedGeometry();
+					ClickAt(Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f));
+					SettleCardFeedback();
+				};
+				TestTrue(TEXT("The event question opens a branch slot"), HasSlot(TEXT("BellBranchSlotGuide")));
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellCurvedSlot.bmp")), Size.X, Size.Y, Pixels.GetData());
+				ClickWidget(TEXT("BellCardStart"));
+				ClickWidget(TEXT("BellStartBranchQuestion"));
+				TestFalse(TEXT("The active start question is replaced by its slot"), HasSlot(TEXT("BellStartBranchQuestion")));
+				ClickWidget(TEXT("BellStartBranchAlert"));
+				TestTrue(TEXT("Switching branches restores the first question button"), IsBranchVisible(TEXT("BellStartBranchQuestion")));
+				TestTrue(TEXT("The alert opens a branch slot"), HasSlot(TEXT("BellBranchSlotGuide")));
+				ClickWidget(TEXT("BellBeforeEventPlus"));
+				TestFalse(TEXT("Opening a plus closes the branch slot"), HasSlot(TEXT("BellBranchSlotGuide")));
+				TestTrue(TEXT("The plus opens an inline slot"), HasSlot(TEXT("BellInlineEventGuide")));
+				SettleCardFeedback();
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellInlineSlotFit.bmp")), Size.X, Size.Y, Pixels.GetData());
+				ClickWidget(TEXT("BellCardEnd"));
+				TestTrue(TEXT("Selecting the end exposes only the left, upper and lower add controls"),
+					IsBranchVisible(TEXT("BellAfterEventPlus")) && IsBranchVisible(TEXT("BellEndBranchAbove"))
+					&& IsBranchVisible(TEXT("BellEndBranchAlert")) && !IsBranchVisible(TEXT("BellBeforeEventPlus"))
+					&& !HasSlot(TEXT("BellAfterEndPlus")));
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellEndThreeWays.bmp")), Size.X, Size.Y, Pixels.GetData());
+				ClickWidget(TEXT("BellAfterEventPlus"));
+				TestTrue(TEXT("The end card's left add control opens the preceding slot"), HasSlot(TEXT("BellInlineEventGuide")));
+				TestTrue(TEXT("Opening the second plus restores the first"), HasSlot(TEXT("BellBeforeEventPlus")));
+				ClickWidget(TEXT("BellCardEnd"));
+				ClickWidget(TEXT("BellEndBranchAlert"));
+				TestFalse(TEXT("Opening a branch closes the inline slot"), HasSlot(TEXT("BellInlineEventGuide")));
+				ClickWidget(TEXT("BellCloseBranchSlot"));
+				TestTrue(TEXT("Closing the slot restores its alert button"), IsBranchVisible(TEXT("BellEndBranchAlert")));
+				ClickWidget(TEXT("BellCardMiddle"));
+				App.ProcessMouseMoveEvent(FPointerEvent(0, EmptyPoint, App.GetCursorPos(), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+				SettleCardFeedback();
+				TestFalse(TEXT("Leaving the card fades its corners without a click"), CornersVisible(TEXT("BellSelectedMiddle")));
+				ClickAt(EmptyPoint);
+				TestEqual(TEXT("Clicking blank canvas restores the count of remaining red marks"),
+					FooterText(TEXT("BellFooterStatus")), FString(TEXT("待处理事件：1")));
+
+				auto DragPlacedCard = [&](bool bReturnToSlot) {
+					const auto Placed = FindTag(Window->GetContent(), TEXT("BellMaterial_3"), FindTag);
+					if (!TestTrue(TEXT("The event card is available to drag"), Placed.IsValid())) return;
+					const auto& PlacedGeometry = Placed->GetCachedGeometry();
+					const FVector2D From = PlacedGeometry.LocalToAbsolute(PlacedGeometry.GetLocalSize() * .5f);
+					const FVector2D Away = From - FVector2D(0, 145);
+					const FVector2D End = bReturnToSlot ? From : Away;
+					App.ProcessMouseMoveEvent(FPointerEvent(0, From, App.GetCursorPos(), {}, EKeys::Invalid, 0.f, FModifierKeysState()));
+					App.ProcessMouseButtonDownEvent(Window->GetNativeWindow(),
+						FPointerEvent(0, From, From, LeftPressed, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+					App.ProcessMouseMoveEvent(FPointerEvent(0, Away, From, LeftPressed, EKeys::Invalid, 0.f, FModifierKeysState()));
+					TestTrue(TEXT("The placed card starts a pointer drag"), App.GetDragDroppingContent().IsValid());
+					FPlatformProcess::Sleep(.10f);
+					App.Tick(ESlateTickType::TimeAndWidgets);
+					const auto LiftedGuide = FindTag(Window->GetContent(), TEXT("BellLiftedMiddleGuide"), FindTag);
+					TestTrue(TEXT("The original slot is visible before the card is released"),
+						LiftedGuide && LiftedGuide->GetVisibility().IsVisible());
+					if (!bReturnToSlot && App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+						FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellLiftedSlotFade.bmp")), Size.X, Size.Y, Pixels.GetData());
+					if (bReturnToSlot)
+						App.ProcessMouseMoveEvent(FPointerEvent(0, End, Away, LeftPressed, EKeys::Invalid, 0.f, FModifierKeysState()));
+					App.ProcessMouseButtonUpEvent(FPointerEvent(0, End, End, {}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+					App.Tick(ESlateTickType::TimeAndWidgets);
+				};
+				DragPlacedCard(true);
+				TestTrue(TEXT("Dropping the card back into its slot keeps it in the draft"),
+					FindTag(Window->GetContent(), TEXT("BellMaterial_3"), FindTag).IsValid());
+				DragPlacedCard(false);
+				TestFalse(TEXT("Dragging the card away removes it from the draft"),
+					FindTag(Window->GetContent(), TEXT("BellMaterial_3"), FindTag).IsValid());
+				TestTrue(TEXT("Dragging the card away restores the empty slot"),
+					FindTag(Window->GetContent(), TEXT("BellInitialMiddleGuide"), FindTag).IsValid());
+				FPlatformProcess::Sleep(.50f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellSlotAfterRemoval.bmp")), Size.X, Size.Y, Pixels.GetData());
+				const auto DropInto = [&](const TCHAR* MaterialRow, const TCHAR* SlotTag, bool bExpectMiddlePreview = false) {
+					const auto Slot = FindTag(Window->GetContent(), SlotTag, FindTag);
+					if (!TestTrue(SlotTag, Slot.IsValid())) return;
+					const auto Geometry = Slot->GetCachedGeometry();
+					Drag(MaterialRow, Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f), bExpectMiddlePreview);
+					SettleCardFeedback();
+				};
+				DropInto(TEXT("Button_MaterialBellWitness"), TEXT("BellInitialMiddleGuide"), true);
+				TestTrue(TEXT("A fact can be dragged into the center"), HasSlot(TEXT("BellMaterial_0")));
+				FPlatformProcess::Sleep(.52f);
+				App.Tick(ESlateTickType::TimeAndWidgets);
+				ClickWidget(TEXT("BellCardStart"));
+				ClickWidget(TEXT("BellBeforeEventPlus"));
+				DropInto(TEXT("Button_MaterialNorthWind"), TEXT("BellInlineEventGuide"));
+				TestFalse(TEXT("A placed object replaces the inline guide"), HasSlot(TEXT("BellInlineEventGuide")));
+				ClickWidget(TEXT("BellCardEnd"));
+				ClickWidget(TEXT("BellEndBranchAlert"));
+				SettleCardFeedback();
+				const auto EndBranchSlot = FindTag(Window->GetContent(), TEXT("BellBranchSlotGuide"), FindTag);
+				const auto EndCard = FindTag(Window->GetContent(), TEXT("BellCardEnd"), FindTag);
+				if (!TestTrue(TEXT("The end card and its branch slot are visible"), EndBranchSlot && EndCard)) return false;
+				const FGeometry& EndSlotGeometry = EndBranchSlot->GetCachedGeometry();
+				const FGeometry& EndCardGeometry = EndCard->GetCachedGeometry();
+				TestTrue(TEXT("The end branch opens to the right and fits in the viewport"),
+					EndSlotGeometry.GetAbsolutePosition().X > EndCardGeometry.LocalToAbsolute(EndCardGeometry.GetLocalSize()).X
+					&& BoardGeometry.IsUnderLocation(EndSlotGeometry.LocalToAbsolute(EndSlotGeometry.GetLocalSize())));
+				DropInto(TEXT("Button_MaterialPullRope"), TEXT("BellBranchSlotGuide"));
+				TestFalse(TEXT("A placed event replaces the branch guide"), HasSlot(TEXT("BellBranchSlotGuide")));
+				TestTrue(TEXT("The extra cards stay on the board after later placement"),
+					HasSlot(TEXT("BellExtraMaterial_4")) && HasSlot(TEXT("BellExtraMaterial_1")));
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellFreePlacement.bmp")), Size.X, Size.Y, Pixels.GetData());
+				ClickWidget(TEXT("BellExtraMaterial_1"));
+				SettleCardFeedback();
+				TestTrue(TEXT("Selecting the lower branch card offers another lower layer and a right connection"),
+					IsBranchVisible(TEXT("BellChildPlus_9_0")) && IsBranchVisible(TEXT("BellChildPlus_9_1")));
+				TestFalse(TEXT("The route back to its parent has no plus"), HasSlot(TEXT("BellChildPlus_9_-1")));
+				ClickWidget(TEXT("BellChildPlus_9_1"));
+				DropInto(TEXT("Button_MaterialBellTower"), TEXT("BellBranchSlotGuide"));
+				TestTrue(TEXT("A third-layer card can be placed by pointer"), HasSlot(TEXT("BellExtraMaterial_5")));
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellThirdLayer.bmp")), Size.X, Size.Y, Pixels.GetData());
+				const auto ZoomCard = FindTag(Window->GetContent(), TEXT("BellCardStart"), FindTag);
+				const auto ZoomSlider = FindTag(Window->GetContent(), TEXT("BellZoomSlider"), FindTag);
+				if (!TestTrue(TEXT("The desk has a canvas zoom slider"), ZoomCard && ZoomSlider)) return false;
+				const auto CardWidth = [&]{ return ZoomCard->GetCachedGeometry().GetAbsoluteSize().X; };
+				const double FittedWidth = CardWidth();
+				ClickWidget(TEXT("BellZoomIn"));
+				TestTrue(TEXT("Zoom in enlarges the cards"), CardWidth() > FittedWidth + 1.);
+				const auto SliderGeometry = ZoomSlider->GetCachedGeometry();
+				ClickAt(SliderGeometry.LocalToAbsolute(SliderGeometry.GetLocalSize() * FVector2D(.8, .5)));
+				SettleCardFeedback();
+				TestTrue(TEXT("Clicking the axis changes the canvas zoom"), CardWidth() > FittedWidth + 10.);
+				const double ClickedLevelWidth = CardWidth();
+				ClickAt(SliderGeometry.LocalToAbsolute(SliderGeometry.GetLocalSize() * FVector2D(.78, .5)));
+				SettleCardFeedback();
+				TestTrue(TEXT("Nearby positions on the track snap to the same level"),
+					FMath::IsNearlyEqual(CardWidth(), ClickedLevelWidth, 1.));
+				ClickWidget(TEXT("BellZoomIn"));
+				TestTrue(TEXT("Zoom in advances to the next level"), CardWidth() > ClickedLevelWidth + 1.);
+				ClickWidget(TEXT("BellZoomOut"));
+				TestTrue(TEXT("Zoom out returns to the previous level"), FMath::IsNearlyEqual(CardWidth(), ClickedLevelWidth, 1.));
+				ClickWidget(TEXT("BellZoomReset"));
+				TestTrue(TEXT("Reset restores the fitted canvas scale"), FMath::IsNearlyEqual(CardWidth(), FittedWidth, 1.));
+				if (App.TakeScreenshot(Window->GetContent(), Pixels, Size))
+					FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir() / TEXT("ArchiveBellZoomFooter.bmp")), Size.X, Size.Y, Pixels.GetData());
+                if (FParse::Param(FCommandLine::Get(), TEXT("CheckMaterialScroll")))
+                {
+                    auto* View = FindView(Window->GetContent(),TEXT("Scroll_Materials"),FindView);
+                    auto* Scroll = View ? Cast<UScrollBox>(View->GetWidgetFromName(TEXT("Scroll_Materials"))) : nullptr;
+                    if (!TestNotNull(TEXT("Material list has its own viewport"), Scroll)) return false;
+                    auto* AllFilter = CastChecked<UButton>(View->GetWidgetFromName(TEXT("Button_FilterAll")));
+                    auto* EventFilter = CastChecked<UButton>(View->GetWidgetFromName(TEXT("Button_FilterEvent")));
+                    auto* Face = AllFilter->GetStyle().Normal.GetResourceObject();
+                    TestNotNull(TEXT("Default filter shows its paper insert"), Face);
+                    StaticCastSharedRef<SButton>(EventFilter->TakeWidget())->SimulateClick();
+                    const double Deadline = FPlatformTime::Seconds() + .5;
+                    while (EventFilter->GetBackgroundColor().A < .99f && FPlatformTime::Seconds() < Deadline)
+                    {
+                        FPlatformProcess::Sleep(.01f);
+                        FSlateApplication::Get().Tick();
+                    }
+                    TestTrue(TEXT("Selection fades to event and leaves the old well"),EventFilter->GetBackgroundColor().A >= .99f && AllFilter->GetBackgroundColor().A < .2f);
+                    Pixels.Reset();
+                    if (TestTrue(TEXT("Capture selected event filter"),FSlateApplication::Get().TakeScreenshot(Window->GetContent(),Pixels,Size)))
+                        TestTrue(TEXT("Save selected event filter"),FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/TEXT("ArchiveEventFilter.bmp")),Size.X,Size.Y,Pixels.GetData()));
+                    StaticCastSharedRef<SButton>(AllFilter->TakeWidget())->SimulateClick();
+                    TestTrue(TEXT("Eight material buttons fit the reference view"), Scroll->GetScrollOffsetOfEnd() < 1.f);
+                    // Only this test instance gets a second page of rows to exercise overflow.
+                    TStrongObjectPtr<UUserWidget> More(NewObject<UUserWidget>(GetTransientPackage(),View->GetClass()));
+                    if (!More->Initialize()) return false;
+                    auto* ExtraRows = More->GetWidgetFromName(TEXT("List_MaterialEntries"));
+                    ExtraRows->RemoveFromParent();
+                    Scroll->AddChild(ExtraRows);
+                    FSlateApplication::Get().Tick();
+                    TestTrue(TEXT("A second page extends the scroll range"),Scroll->GetScrollOffsetOfEnd() > 100.f);
+                    Pixels.Reset();
+                    if (TestTrue(TEXT("Capture material overflow"),FSlateApplication::Get().TakeScreenshot(Window->GetContent(),Pixels,Size)))
+                        TestTrue(TEXT("Save material overflow"),FFileHelper::CreateBitmap(*(FPaths::ProjectLogDir()/TEXT("ArchiveMaterialOverflow.bmp")),Size.X,Size.Y,Pixels.GetData()));
+                    auto Slate = Scroll->TakeWidget();
+                    const FPointerEvent Wheel(0,FVector2D::ZeroVector,FVector2D::ZeroVector,{},EKeys::Invalid,-1.f,FModifierKeysState());
+                    TestTrue(TEXT("Material viewport handles the wheel"),Slate->OnMouseWheel(Slate->GetCachedGeometry(),Wheel).IsEventHandled());
+                    TestTrue(TEXT("Wheel advances the material list"),Scroll->GetScrollOffset() > 0.f);
+                    Scroll->ScrollToEnd();
+                    FSlateApplication::Get().Tick();
+                    TestTrue(TEXT("Final material row can be reached"),FMath::IsNearlyEqual(Scroll->GetScrollOffset(),Scroll->GetScrollOffsetOfEnd(),1.f));
+                    ExtraRows->RemoveFromParent();
+                }
+			}
+		}
+		Widget->ClickPreviewButtonForTesting();
+	}
+	return true;
+}
+
 #endif

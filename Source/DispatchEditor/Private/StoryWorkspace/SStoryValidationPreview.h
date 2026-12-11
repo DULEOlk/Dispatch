@@ -11,6 +11,7 @@ class UDayDefinition;
 class UStoryCampaignDefinition;
 class IDetailsView;
 class FProperty;
+class SWindow;
 
 template <typename OptionType>
 class SComboBox;
@@ -23,7 +24,8 @@ enum class EStoryWorkspacePreviewType : uint8
 	// Legacy internal value, no longer offered by the preview selector.
 	ClueNotebook,
 	CommissionDispatch,
-	PlayerNotebook
+	PlayerNotebook,
+	ArchiveDesk
 };
 
 class SStoryValidationPreview : public SCompoundWidget
@@ -51,6 +53,9 @@ public:
 	bool SelectDayForTesting(UDayDefinition* Day);
 	bool SetClueCheckedForTesting(UClueDefinition* Clue, bool bChecked);
 	bool IsClueCheckedForTesting(const UClueDefinition* Clue) const;
+	void ClickPreviewButtonForTesting() { HandlePreviewButtonClicked(); }
+	bool IsArchiveDeskWindowOpenForTesting() const { return ArchiveDeskPreviewWindow.IsValid(); }
+	TSharedPtr<SWindow> GetArchiveDeskWindowForTesting() const { return ArchiveDeskPreviewWindow.Pin(); }
 	bool CanStartPreviewForTesting() const { return CanStartPreview(); }
 	FStoryCluePreviewRequest BuildRequestForTesting() const { return BuildRequest(); }
 	bool SetPreviewTypeForTesting(EStoryWorkspacePreviewType NewType);
@@ -104,6 +109,7 @@ private:
 	FStoryCommissionPreviewRequest BuildCommissionRequest() const;
 	FStoryNotebookPreviewRequest BuildNotebookRequest() const;
 	bool SetPreviewType(EStoryWorkspacePreviewType NewType);
+	void ToggleArchiveDeskPreview();
 	bool CanStartPreview() const;
 	bool CanUsePreviewButton() const;
 	FReply HandlePreviewButtonClicked();
@@ -117,6 +123,7 @@ private:
 
 	TWeakObjectPtr<UStoryCampaignDefinition> Campaign;
 	TWeakPtr<FStoryUIPreviewCoordinator> PreviewCoordinator;
+	TWeakPtr<SWindow> ArchiveDeskPreviewWindow;
 	FDelegateHandle PropertyChangedHandle;
 	FDelegateHandle PreviewStateChangedHandle;
 	EStoryUIPreviewState PreviewState = EStoryUIPreviewState::Stopped;
